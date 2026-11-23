@@ -771,6 +771,32 @@ async function boot(){
   await send();
  }
 }
+async function refreshCtx(){
+ try{
+  const query=CONV&&CONV.id?"?conversation_id="+encodeURIComponent(CONV.id):"";
+  CTX=await api("/context"+query);
+  const active=CTX.active||{};
+  const who=$("#who");
+  if(who){
+   who.innerHTML=`<b>${esc(ME&&(ME.name||ME.email)||"Dora user")}</b><span>${esc(active.label||"No account connected")}</span>`;
+  }
+  if(CONV){
+   CONV.context=active.account_id?{
+    account_id:active.account_id,provider:active.provider,
+    name:active.name,region:active.region
+   }:null;
+   const button=$("#ctxb");
+   if(button)button.textContent=active.label||"No account connected";
+  }
+ }catch(error){
+  CTX=null;
+  const who=$("#who");
+  if(who&&ME){
+   who.innerHTML=`<b>${esc(ME.name||ME.email)}</b><span>Cloud context unavailable</span>`;
+  }
+  console.warn("Could not refresh cloud context:",error);
+ }
+}
 async function refreshLists(){let d={pinned:[],chats:[],total:0};try{d=await api("/chats?limit="+(window.ALL?100:6))}catch{}
  const row=c=>`<div class="ch ${CONV&&CONV.id===c.id?"on":""}" data-id="${c.id}"><span>${esc(c.title)}</span><button class="dots" data-m="${c.id}" data-p="${c.pinned?1:0}">&#8943;</button></div>`;
  $("#lists").innerHTML=(d.pinned.length?`<div class="sec">Pinned</div>`+d.pinned.map(row).join(""):"")+`<div class="sec">Chats</div>`+(d.chats.map(row).join("")||'<div class="mut sm" style="padding:6px">No chats yet.</div>')+(d.total>d.chats.length+d.pinned.length&&!window.ALL?'<div class="more" id="seeall">See all...</div>':"");
