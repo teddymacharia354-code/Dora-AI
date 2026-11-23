@@ -1,0 +1,155 @@
+# Dora (MVP slice 1): approval-gated AI cloud engineer for AWS
+
+What is **real** in this build:
+- Auth, organizations, admin/member roles, per-org isolation of every query
+- AWS account connect (validated with STS), credentials **Fernet-encrypted at rest**, revoke destroys them
+- Claude agent with tools: list accounts, read-only inspection (`cloud_inspect`), `propose_plan`
+- Agent **cannot execute**. Execution only happens when an **admin approves** a plan:
+  - approval bound to a SHA-256 hash of (account + actions); executor re-checks the hash before running
+  - atomic proposed->approved transition (no double execution), 24h plan expiry
+  - high-impact actions (stop/terminate) need typing `APPROVE <plan id>`
+  - allowlisted actions only: private S3 bucket, EC2 launch (IMDSv2, idempotent ClientToken), stop, terminate (only `ManagedBy=Dora` tagged by default)
+- Executor verifies each action against the real AWS API; a plan is `completed` only if every action verified, otherwise `partial`/`failed` with a per-action report
+- Audit log, job log, cancel between actions
+- **Slice 2: durable queue + migrations**
+  - Approving a plan only *enqueues* a job; a separate `worker` process executes it (no Redis needed, the DB is the queue)
+  - Atomic claim with a lease + heartbeat; multiple workers are safe
+  - If a worker dies mid-job, the lease expires and another worker **resumes** it: already-verified actions are skipped,
+    the in-flight one is re-run (all catalog actions are idempotent). After 3 interruptions the job is failed for human review
+  - Schema managed by Alembic (`0001` initial, `0002` job leases); the API refuses to start on an unmigrated DB
+
+What is **NOT** built yet (the UI/agent say so honestly): WhatsApp/Telegram/Slack/GitHub, Terraform/IaC, monitoring, cost analytics, scheduled jobs, billing, multilingual UI beyond what Claude does in chat, MFA/SSO.
+
+- **Slice 3: Azure and GCP providers** (same approval, queue, execute, verify flow)
+  - Azure (service principal): inspect resource groups, storage accounts (public access/TLS), VMs (power state), NSGs open to the internet.
+    Actions: create resource group, create secure storage account, deallocate VM, delete resource group (Dora-tagged only)
+  - GCP (service-account key): inspect buckets (PAP/uniform access), VMs (external IP), firewalls open to 0.0.0.0/0.
+    Actions: create private bucket, create VM (no external IP, shielded), stop VM, delete VM (label `managed-by=dora` only)
+  - Plans are bound to one account; an action of another provider is rejected at proposal time and again at execution
+  - **Honest status:** the AWS path is the most mature. Azure and GCP code is written against current SDK docs but has not
+    been run against real clouds yet, so expect SDK-level debugging on first contact. Send me the job log/traceback.
+
+- **Slice 4: Terraform engine** (AWS, Azure, GCP accounts)
+  - Chat ("build me a VPC + ...") or the **Terraform tab**: HCL is policy-checked, then `terraform init/plan -out` runs in the **worker**
+    in a throwaway directory with a minimal environment (the app's secrets are never passed to Terraform)
+  - You approve a plan whose digest binds config + the exact saved binary plan + state serial; apply runs **that saved plan file**
+    (so what you reviewed is what runs; Terraform also rejects stale plans). Destroy/replace needs `APPROVE <id>`
+  - State is stored **encrypted** in the DB and snapshotted every few seconds during apply; one job per workspace at a time
+  - Verification: re-plan must be empty (apply) or state must be empty (destroy). Otherwise the plan ends `partial`, never "completed"
+  - Interrupted applies are **not** auto-resumed (half-applied plans cannot be replayed safely); state snapshot is kept
+  - Policy (`app/tfpolicy.py`, parses a real token stream, fail-closed): only the account's provider + `random`; no modules, provisioners,
+    backends, `import`, `external`/`http`/`local` data sources, `file()`/`templatefile()`, provider credentials or project/subscription overrides
+  - **Honest status:** the policy scanner is unit-tested (17 attack patterns rejected). The runner (init/plan/apply/verify) has NOT been run
+    against real clouds yet. Expect debugging on first contact. Needs outbound internet from the worker (provider downloads).
+  - **License note:** Terraform >=1.6 is BSL, which restricts building products that compete with HashiCorp's. OpenTofu (MPL) is a drop-in:
+    install `tofu` instead and set `TERRAFORM_BIN=tofu`. Check with a lawyer before commercializing.
+  - Terraform needs wider cloud permissions than the allowlisted actions (per resource type). Grant only what your configs need.
+
+- **Slice 5: chat channels** (Telegram, Slack DMs, WhatsApp Cloud API)
+  - **Linking:** web app > Channels > generate a one-time code (10 min, hashed, single use), send `link CODE` to the bot. Role and org come
+    from the linked user; unlinked chats get nothing but instructions
+  - **Webhooks are verified:** Telegram secret-token header, Slack HMAC signature with 5-minute replay window, WhatsApp HMAC + verify token.
+    Events are de-duplicated, rate-limited (30 msgs / 10 min per identity) and queued in the DB; the worker processes them (survives restarts)
+  - **Slack: DMs only** (answers in shared channels would leak infrastructure info). Telegram: private chats only
+  - **Notifications:** plan ready for approval (to admins), and job results (completed / partial / failed / cancelled) to the requester/approver.
+    Claimed atomically so multiple workers never double-send
+  - **Approvals in chat are OFF by default.** An admin enables them per org; even then only admin users, only non-destructive plans, and the
+    user must echo the plan digest they were shown (`approve 12 ab12cd34`). Destroy/replace/stop/terminate always need the web app
+  - Commands: `plans`, `status <id>`, `approve <id> <digest>`, `reject <id>`, `new`, `unlink`, `help`; anything else goes to the AI
+  - **Not built:** GitHub integration (PR review / plan-on-PR), Slack channels/threads/buttons, voice, WhatsApp templates.
+    **WhatsApp limit:** free-form messages only work within 24h of the user's last message; later notifications need approved templates
+  - **Honest status:** signature checks, code hashing, text splitting and command parsing are unit-tested. The webhook/sender code has not been
+    run against real Telegram/Slack/WhatsApp yet. Expect debugging on first contact.
+
+## Run
+```bash
+cp .env.example .env
+python3 -c "import secrets;print('JWT_SECRET='+secrets.token_urlsafe(48))"        # paste into .env
+python3 -c "from cryptography.fernet import Fernet;print('FERNET_KEY='+Fernet.generate_key().decode())"  # paste
+# add ANTHROPIC_API_KEY in .env
+docker compose up --build   # runs: db -> migrate -> api + worker
+# open http://localhost:8000
+docker compose run --rm api pytest -q      # unit tests
+```
+Without Docker: `pip install -r requirements.txt && export $(grep -v '^#' .env | xargs) && uvicorn app.main:app --reload` (uses SQLite).
+
+### Upgrading from slice 1
+Your slice-1 database was created without migrations. Either wipe the test DB (`docker compose down -v`) or adopt it:
+`docker compose run --rm migrate alembic stamp 0001` then `docker compose up --build` (applies 0002).
+
+### Test crash recovery
+Approve an EC2 launch plan, and while the job log shows it running: `docker compose kill worker` then `docker compose up -d worker`.
+Within ~60s (lease expiry) the job log shows "Attempt 2: resuming after interruption" and finishes with real verification.
+Run `docker compose run --rm api pytest -q` for the queue tests. New migration: `alembic revision --autogenerate -m "msg"`.
+Env knobs: `JOB_LEASE_SECONDS` (60), `JOB_HEARTBEAT_SECONDS` (15), `JOB_POLL_SECONDS` (2), `JOB_MAX_ATTEMPTS` (3).
+
+## Use a throwaway AWS account first
+Create an IAM user for Dora. Read-only policy:
+```json
+{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":["sts:GetCallerIdentity","s3:ListAllMyBuckets","s3:GetBucketPublicAccessBlock","s3:GetEncryptionConfiguration","ec2:Describe*"],"Resource":"*"}]}
+```
+Add this only if you want Dora to execute plans:
+```json
+{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":["s3:CreateBucket","s3:ListBucket","s3:PutBucketPublicAccessBlock","s3:PutEncryptionConfiguration","s3:PutBucketVersioning","s3:GetBucketVersioning","ec2:RunInstances","ec2:CreateTags","ec2:StopInstances","ec2:TerminateInstances"],"Resource":"*"}]}
+```
+(`ec2:RunInstances` needs you to scope resources/conditions further for production.)
+
+## Azure setup (throwaway subscription)
+```bash
+az ad sp create-for-rbac --name dora-sp --role Reader --scopes /subscriptions/<SUB_ID>   # read-only; prints tenant, appId, password
+```
+To allow execution, create a custom role (not Contributor) and assign it to the same service principal:
+```json
+{"Name":"Dora Operator","IsCustom":true,"Description":"Dora allowlisted actions","AssignableScopes":["/subscriptions/<SUB_ID>"],
+ "Actions":["Microsoft.Resources/subscriptions/read","Microsoft.Resources/subscriptions/resourceGroups/*","Microsoft.Storage/storageAccounts/read","Microsoft.Storage/storageAccounts/write","Microsoft.Compute/virtualMachines/read","Microsoft.Compute/virtualMachines/instanceView/read","Microsoft.Compute/virtualMachines/deallocate/action","Microsoft.Network/networkSecurityGroups/read"]}
+```
+## GCP setup (throwaway project)
+```bash
+gcloud iam service-accounts create dora --project <PROJECT>
+gcloud projects add-iam-policy-binding <PROJECT> --member serviceAccount:dora@<PROJECT>.iam.gserviceaccount.com --role roles/viewer
+# to allow execution also grant: roles/storage.admin and roles/compute.instanceAdmin.v1 (scope down for production)
+gcloud iam service-accounts keys create key.json --iam-account dora@<PROJECT>.iam.gserviceaccount.com
+```
+Paste the contents of `key.json` into the Accounts tab, then delete the file. Enable the Compute Engine and Cloud Storage APIs on the project.
+
+## Test script
+1. Register, connect AWS (Accounts tab).
+2. Chat: "Check whether my S3 buckets and security groups are secure." -> expect real inspection findings.
+3. Chat: "Create a private S3 bucket called <unique-name>." -> plan card; Approve; watch job log; check PASS verification in AWS console.
+4. Try approving twice, rejecting, and a stop/terminate plan (needs the typed phrase).
+5. Create a second user via `POST /api/team/members` as member: confirm they cannot approve.
+6. Connect an Azure and a GCP account, ask "audit my storage and network exposure", then approve a create-bucket / storage-account plan and check the PASS verification in each console.
+7. Try a GCP plan on the AWS account (ask Dora to force it): it must be rejected.
+
+### Terraform quick test
+`docker compose up --build` (migrate applies 0003), connect an account, open **Terraform**, keep the sample (change the bucket name),
+workspace `demo`, **Run terraform plan**. When the card shows the plan (+2 to add), approve it and watch the log. Then plan again with the
+same files: expect "No changes". Finally mode **destroy**, approve with `APPROVE <id>`, expect "state is empty". Run `docker compose run --rm api pytest -q`.
+
+## Channel setup
+You need a public HTTPS URL (production host, or `cloudflared tunnel --url http://localhost:8000` / ngrok for testing). Put the vars from `.env.example`
+in `.env`, restart, then:
+- **Telegram:** create a bot with @BotFather; set `TELEGRAM_BOT_TOKEN`, a random `TELEGRAM_WEBHOOK_SECRET` (A-Z a-z 0-9 _ -), optional `TELEGRAM_BOT_USERNAME`. Register:
+  `curl "https://api.telegram.org/bot<TOKEN>/setWebhook" -d url=https://<HOST>/api/channels/telegram/webhook -d secret_token=<SECRET>`
+- **Slack:** create an app; Bot scopes `chat:write`, `im:history`; enable App Home > Messages tab; Event Subscriptions request URL
+  `https://<HOST>/api/channels/slack/events`, subscribe to bot event `message.im`; install, set `SLACK_BOT_TOKEN` and `SLACK_SIGNING_SECRET`
+- **WhatsApp (Meta Cloud API):** set `WHATSAPP_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_APP_SECRET`, `WHATSAPP_VERIFY_TOKEN` (any string you choose);
+  webhook callback `https://<HOST>/api/channels/whatsapp/webhook` with that verify token, subscribe to `messages`
+Then Channels tab > Generate link code > send `link CODE` to the bot. Try: "audit my S3 buckets", then ask for a bucket plan, then `approve <id> <digest>`
+after enabling chat approvals.
+
+## Layout
+`app/agent.py` Claude loop + tools · `app/actions.py` allowlisted actions + verify · `app/executor.py` gated runner
+`app/channels.py` + `channels_api.py` chat channels · `app/approvals.py` shared approval path · `app/terraform.py` runner · `app/tfpolicy.py` HCL policy · `app/tfservice.py` plan creation · `app/worker.py` durable queue worker · `migrations/` Alembic · `app/api.py` REST · `app/aws.py` / `azure_cloud.py` / `gcp_cloud.py` providers · `app/security.py` auth/encryption · `app/static/index.html` UI
+
+## Next slices (suggested order)
+MFA/SSO -> cost/monitoring -> GitHub -> scheduled jobs.
+
+---
+# v3 additions (generic OpenTofu backend, persistent memory, files, new UI)
+See **CHANGES.md** (exactly what changed), **infra/README.md** (what to create: RDS, S3, KMS) and **TESTING.md**.
+- Engine is **OpenTofu** (`TERRAFORM_BIN=tofu`), never Terraform (BSL). Users never see HCL.
+- Any resource on AWS/Azure/GCP; one plan = one user + org + provider + account + region (approval hash v2).
+- Chats persist (last 10 messages in full + rolling summary + long-term memories), searchable from the sidebar.
+- Files/code/user-data become sandboxed `assets/` embedded in the config; secrets are scanned and block deploys.
+- Link codes for WhatsApp/Telegram/Slack are generated in the website (Channels).

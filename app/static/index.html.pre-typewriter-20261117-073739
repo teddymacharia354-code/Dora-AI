@@ -1,0 +1,592 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Dora</title>
+<link rel="icon" href="/static/dora-icon.png">
+<style>
+:root{--bg:#fff;--panel:#fff;--tx:#111;--mut:#667085;--sf:#f5f5f5;--bd:#e5e5e5;--ac:#8b5cf6;--acfg:#fff;--ok:#16a34a;--okfg:#fff;--bad:#b42318;--warn:#b45309;--card:#fff;--ring:#8764d8}
+:root[data-theme=dark]{--bg:#100f14;--panel:#16151b;--tx:#fff;--mut:#8e8e9a;--sf:#1c1c24;--bd:#2a2a32;--ok:#26d367;--okfg:#06210f;--bad:#f87171;--warn:#fbbf24;--card:#100f14;--ring:#8b5cf6}
+*{box-sizing:border-box}html,body{height:100%}
+body{margin:0;font:16px/1.5 Inter,system-ui,-apple-system,"Segoe UI",sans-serif;background:var(--bg);color:var(--tx);-webkit-text-size-adjust:100%}
+button{font:inherit;color:inherit;cursor:pointer}input,textarea,select{font:inherit;color:var(--tx)}
+.hide{display:none!important}.mut{color:var(--mut)}.sm{font-size:13px}.b{font-weight:700}
+#app{display:flex;height:100%}
+#side{width:340px;flex:none;background:var(--panel);border-right:1px solid var(--bd);display:flex;flex-direction:column;padding:20px 20px 16px;overflow:hidden;position:relative}
+#main{flex:1;min-width:0;display:flex;flex-direction:column;padding:16px;background:var(--bg)}
+.brand{display:flex;align-items:center;gap:14px;margin-bottom:18px}.brand img{width:44px;height:44px;border-radius:12px}.brand b{font-size:28px;letter-spacing:.2px}
+.search{position:relative}.search input{width:100%;height:46px;border:2px solid var(--ring);background:var(--sf);border-radius:10px;padding:0 44px 0 14px;outline:none;font-size:15px}
+.search svg{position:absolute;right:14px;top:13px;width:20px;height:20px;stroke:var(--tx);fill:none;stroke-width:2}
+#sres{position:absolute;z-index:20;left:0;right:0;top:50px;background:var(--panel);border:1px solid var(--bd);border-radius:10px;max-height:60vh;overflow:auto;padding:6px;box-shadow:0 8px 24px #0004}
+#sres h6{margin:8px 8px 2px;font-size:12px;color:var(--mut)}#sres a{display:block;padding:7px 8px;border-radius:8px;cursor:pointer}#sres a:hover{background:var(--sf)}
+nav.items{margin-top:14px;display:flex;flex-direction:column;gap:2px}
+.it{display:flex;gap:14px;align-items:center;padding:8px 4px;background:none;border:0;text-align:left;border-radius:10px}.it:hover{background:var(--sf)}
+.ic{width:40px;height:40px;border-radius:50%;border:1px solid var(--bd);display:grid;place-items:center;flex:none}.ic svg{width:19px;height:19px;stroke:var(--tx);fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;opacity:.8}
+.it b{display:block;font-size:17px;line-height:1.2;color:var(--tx)}.it span span{font-size:12px;color:var(--mut)}
+hr{border:0;border-top:1px solid var(--bd);margin:12px 0}
+#lists{flex:1;overflow:auto;min-height:0}
+.sec{font-size:14px;font-weight:700;color:var(--mut);margin:14px 0 6px}
+.ch{display:flex;align-items:center;gap:6px;padding:9px 6px;border-radius:8px;cursor:pointer;font-size:16px}.ch:hover,.ch.on{background:var(--sf)}
+.ch span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.ch .dots{opacity:0;border:0;background:none;padding:0 6px;color:var(--mut)}.ch:hover .dots{opacity:1}
+.more{color:var(--mut);padding:9px 6px;cursor:pointer}
+.foot{display:flex;align-items:center;gap:12px;padding-top:14px}
+.av{width:48px;height:48px;border-radius:50%;background:var(--ac);color:#fff;font-weight:700;display:grid;place-items:center;border:0;flex:none}
+.who{flex:1;min-width:0;text-align:left;background:none;border:0;padding:0}.who b,.who span{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.who b{font-size:15px}.who span{font-size:12px;color:var(--mut)}
+.newb{background:var(--ac);color:#fff;border:0;border-radius:24px;height:48px;padding:0 20px;white-space:nowrap;flex:none;font-weight:700;font-size:16px}
+.pop{position:absolute;z-index:30;background:var(--panel);border:1px solid var(--bd);border-radius:12px;padding:6px;box-shadow:0 8px 24px #0005;min-width:200px}
+.pop button{display:block;width:100%;text-align:left;background:none;border:0;padding:9px 12px;border-radius:8px}.pop button:hover{background:var(--sf)}
+.chat{flex:1;min-height:0;display:flex;flex-direction:column;border:1px solid var(--bd);border-radius:14px;padding:22px 24px 18px;background:var(--panel);max-width:1100px;width:100%;margin:0 auto}
+.chat h1{margin:0;font-size:30px;line-height:1.2}.meta{color:var(--mut);font-size:14px;margin-top:4px;padding-bottom:14px;border-bottom:1px solid var(--bd)}
+.meta button{background:none;border:0;padding:0;color:var(--mut);text-decoration:underline dotted;font-size:14px}
+#msgs{flex:1;overflow:auto;padding:14px 0;min-height:0}
+.you{margin:0 0 14px auto;max-width:78%;width:fit-content;background:var(--sf);border:1px solid var(--bd);border-radius:6px;padding:10px 18px 12px}
+.you .h,.dora .h{font-size:13px;color:var(--mut);font-weight:700}.you .h i,.dora .h i{font-weight:400;font-style:normal}
+.dora{border:1px solid var(--bd);border-radius:6px;padding:16px 22px 18px;margin:0 0 14px;background:var(--card)}
+.dora .h{display:flex;align-items:center;gap:10px;color:var(--tx);margin-bottom:10px}.dora .h img{width:36px;height:36px;border-radius:9px}
+.dora .t{white-space:pre-wrap;word-break:break-word}.dora .t a{color:var(--ac)}
+.dora code,pre{background:var(--sf);border-radius:6px;padding:1px 5px;font:13px ui-monospace,Menlo,monospace}
+pre{display:block;white-space:pre-wrap;word-break:break-word;padding:10px;margin:8px 0}
+.files{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}.chip{font-size:13px;border:1px solid var(--bd);background:var(--sf);border-radius:99px;padding:2px 10px}.chip.bad{color:var(--bad)}
+.pc{margin-top:12px;padding-top:4px}.pc h3{margin:6px 0 14px;font-size:17px}
+.li{display:flex;gap:14px;margin:12px 0;font-size:16px}.li i{font-style:normal;width:16px;flex:none}.li s{text-decoration:none;color:var(--mut)}
+.cost{margin:14px 0 22px;font-size:15px}
+.btns{display:flex;gap:22px;margin-top:6px}.btns button{flex:1;height:60px;border-radius:5px;font-weight:700;font-size:16px}
+.ap{background:var(--ok);color:var(--okfg);border:0}.rj{background:transparent;border:1px solid var(--tx);color:var(--tx)}
+.btns button:disabled{opacity:.5;cursor:default}
+.note{font-size:14px;margin:8px 0}.err{color:var(--bad)}.okc{color:var(--ok)}.warnc{color:var(--warn)}
+.spin{display:inline-block;width:14px;height:14px;border:2px solid var(--bd);border-top-color:var(--ac);border-radius:50%;animation:s 1s linear infinite;vertical-align:-2px;margin-right:8px}@keyframes s{to{transform:rotate(360deg)}}
+.fix{border:1px solid var(--warn);border-radius:8px;padding:12px 16px;margin-top:10px}.fix ol{margin:8px 0 8px 18px;padding:0}
+.sm-btn{border:1px solid var(--bd);background:var(--sf);border-radius:8px;padding:6px 14px}.sm-btn.p{background:var(--ac);border-color:var(--ac);color:#fff}
+.pastechip{align-self:flex-start;font-size:13px;border:1px solid var(--bd);background:var(--sf);border-radius:4px;padding:5px 12px;margin-top:2px}
+.inp{display:flex;align-items:center;gap:14px;background:var(--sf);border:1px solid var(--bd);border-radius:6px;padding:14px 18px;margin-top:14px}
+.plus{width:40px;height:40px;border-radius:50%;border:1px solid var(--bd);background:var(--panel);font-size:24px;flex:none;line-height:1}
+.inp textarea{flex:1;border:0;background:none;outline:none;resize:none;max-height:160px;padding:6px 0}
+.send{width:50px;height:50px;border-radius:50%;background:var(--ac);border:0;color:#fff;flex:none;display:grid;place-items:center}.send svg{width:24px;height:24px;stroke:#fff;fill:none;stroke-width:2.4}
+.staged{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
+.page{max-width:900px;width:100%;margin:0 auto;overflow:auto}.page h1{font-size:28px;margin:8px 0 4px}
+.card{border:1px solid var(--bd);border-radius:12px;padding:14px 16px;margin:10px 0;background:var(--card)}
+.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.row>.g{flex:1}
+.f{width:100%;height:42px;border:1px solid var(--bd);background:var(--sf);border-radius:8px;padding:0 12px;margin:4px 0;outline:none}textarea.f{height:auto;padding:10px}
+.tag{font-size:12px;padding:2px 9px;border-radius:99px;border:1px solid var(--bd);color:var(--mut)}
+.mask{position:fixed;inset:0;background:#0008;z-index:50;display:grid;place-items:center;padding:16px}
+.modal{background:var(--panel);border:1px solid var(--bd);border-radius:14px;padding:20px;width:min(640px,100%);max-height:90vh;overflow:auto}
+.empty{text-align:center;margin:8vh auto 0;max-width:520px}.empty img{width:92px;border-radius:22px}.empty h2{margin:14px 0 4px}
+.sug{display:flex;gap:8px;flex-wrap:wrap;justify-content:center;margin-top:16px}.sug button{border:1px solid var(--bd);background:var(--sf);border-radius:99px;padding:8px 14px}
+#login{position:fixed;inset:0;z-index:100;background:radial-gradient(120% 70% at 50% 100%,#2d1a13 0%,#181413 45%,#110f10 100%);color:#fff;overflow:auto;display:flex;flex-direction:column;align-items:center;padding:6vh 20px 24px}
+#login .hero{width:min(240px,60vw)}#login h1{font-size:46px;margin:16px 0 0}#login p.tag1{color:#9a9a9a;margin:2px 0 40px;text-align:center}
+.lb{display:flex;align-items:center;gap:20px;width:min(580px,100%);height:58px;border-radius:16px;border:1px solid #3a3a40;background:#1c1c1e;color:#fff;padding:0 32px;margin:0 0 16px;font-weight:500;font-size:18px}
+.lb svg{width:30px;height:30px;flex:none}.lb.g{background:#fff;color:#111;border-color:#fff}
+#login a.sl{text-decoration:underline;color:#6f86f6;margin:10px 0 40px;cursor:pointer}#login .lock{color:#8a8a8a;font-size:15px;margin-top:auto;padding-top:20px}
+#emailbox{width:min(580px,100%);margin-bottom:12px}#emailbox .f{background:#1c1c1e;border-color:#3a3a40;color:#fff;height:50px;border-radius:12px}
+#toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#111;color:#fff;border-radius:10px;padding:10px 16px;z-index:200;max-width:90vw}
+@media(max-width:820px){
+ #side{width:100%;border-right:0}#main{padding:0}.chat{border:0;border-radius:0;padding:14px 14px 12px}
+ body.chatmode #side{display:none}body:not(.chatmode) #main{display:none}
+ .btns{gap:12px}.you{max-width:92%}.chat h1{font-size:24px}.dora{padding:14px}.back{display:inline-block!important}
+}
+.back{display:none;border:0;background:none;font-size:15px;color:var(--ac);padding:0 0 8px}
+
+/* ---------- Dora public landing page ---------- */
+#landing{
+ position:fixed;inset:0;z-index:90;overflow:hidden;
+ color:#10234c;
+ background:linear-gradient(180deg,#63b9f4 0%,#a5dafa 46%,#e4f5ff 100%);
+ font-family:Inter,system-ui,-apple-system,"Segoe UI",sans-serif;
+ isolation:isolate
+}
+#landing *{box-sizing:border-box}
+#landing .sky{
+ position:absolute;inset:0;overflow:hidden;pointer-events:none;z-index:-1
+}
+#landing .sunlight{
+ position:absolute;width:70vw;height:70vw;max-width:900px;max-height:900px;
+ left:50%;top:-48%;transform:translateX(-50%);
+ background:radial-gradient(circle,#fff9 0%,#fff3 34%,transparent 70%);
+ filter:blur(12px)
+}
+#landing .cloud{
+ position:absolute;width:260px;height:76px;border-radius:100px;
+ background:linear-gradient(180deg,#ffffffd9,#ffffff82);
+ filter:blur(1px);opacity:.72;
+ box-shadow:0 18px 38px #478fc522;
+ animation:cloudDrift linear infinite
+}
+#landing .cloud:before,#landing .cloud:after{
+ content:"";position:absolute;border-radius:50%;
+ background:inherit
+}
+#landing .cloud:before{width:115px;height:115px;left:38px;top:-55px}
+#landing .cloud:after{width:145px;height:145px;right:35px;top:-76px}
+#landing .c1{top:20%;left:-300px;animation-duration:85s}
+#landing .c2{top:65%;left:-360px;transform:scale(.72);animation-duration:110s;animation-delay:-42s}
+#landing .c3{top:37%;left:-300px;transform:scale(1.12);animation-duration:125s;animation-delay:-70s}
+#landing .c4{top:82%;left:-300px;transform:scale(.55);animation-duration:95s;animation-delay:-25s}
+@keyframes cloudDrift{from{translate:0 0}to{translate:calc(100vw + 650px) 0}}
+#landing .topbar{
+ position:absolute;top:24px;left:30px;right:30px;
+ display:flex;justify-content:flex-end;align-items:center;gap:10px;z-index:5
+}
+#landing .navpill{
+ border:1px solid #ffffff70;background:#ffffff45;color:#18345f;
+ border-radius:999px;padding:10px 18px;font-size:13px;font-weight:650;
+ text-decoration:none;backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);
+ box-shadow:0 5px 20px #367cb31a;transition:transform .2s,background .2s
+}
+#landing .navpill:hover{transform:translateY(-2px);background:#ffffff80}
+#landing .navpill.login{background:#101d3bd9;color:#fff;border-color:#ffffff40}
+#landing .navpill.start{
+ color:white;border:1px solid #ffffff90;
+ background:linear-gradient(110deg,#7857e9,#659ff4);
+ box-shadow:0 7px 26px #6758dc55
+}
+#landing .hud{
+ position:absolute;z-index:4;width:min(330px,28vw);
+ border:1px solid #b9e7ff9c;border-radius:17px;
+ background:linear-gradient(140deg,#101d3bdc,#172a50c9);
+ color:#f1f7ff;padding:19px 21px;
+ box-shadow:0 16px 45px #174b7950,inset 0 1px #ffffff22;
+ backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);
+ overflow:hidden
+}
+#landing .hud:before{
+ content:"";position:absolute;inset:0;pointer-events:none;opacity:.12;
+ background-image:linear-gradient(#9acfff 1px,transparent 1px),linear-gradient(90deg,#9acfff 1px,transparent 1px);
+ background-size:19px 19px
+}
+#landing .hud>*{position:relative}
+#landing .hud-left{left:30px;top:100px}
+#landing .hud-right{right:30px;bottom:82px}
+#landing .hud-head{display:flex;align-items:center;gap:11px;margin-bottom:13px}
+#landing .hud-mark{
+ width:29px;height:29px;display:grid;grid-template-columns:repeat(3,1fr);
+ gap:3px;padding:4px;border:1px solid #9bdcff80;border-radius:7px
+}
+#landing .hud-mark i{background:#9bdcff;border-radius:1px}
+#landing .hud p{font-size:13px;line-height:1.7;color:#e1edff;margin:0}
+#landing .hud-line{height:2px;width:42px;background:#72caff;margin-top:15px;border-radius:3px}
+#landing .demo-stage{
+ position:absolute;left:50%;top:49%;transform:translate(-50%,-50%);
+ width:min(610px,48vw);min-height:240px;z-index:3;
+ display:flex;flex-direction:column;justify-content:center;gap:13px;
+ transition:opacity .8s,transform .8s
+}
+#landing .demo-label{
+ align-self:center;font-size:10px;letter-spacing:2px;text-transform:uppercase;
+ color:#315d8a;background:#ffffff65;border:1px solid #ffffff80;
+ border-radius:99px;padding:5px 11px;backdrop-filter:blur(8px)
+}
+#landing .demo-message{
+ max-width:94%;padding:13px 17px;border-radius:15px;
+ font-size:13px;line-height:1.65;box-shadow:0 8px 25px #245b8a19;
+ backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);
+ opacity:0;transform:translateY(12px);
+ animation:demoAppear .7s ease forwards
+}
+#landing .demo-message.user{
+ align-self:flex-end;background:#dce3ffed;color:#243b72;
+ border:1px solid #ffffffb0;border-bottom-right-radius:5px
+}
+#landing .demo-message.dora{
+ align-self:flex-start;background:#f4faffed;color:#304d70;
+ border:1px solid #ffffffc9;border-bottom-left-radius:5px
+}
+#landing .demo-message .who{font-weight:750;font-size:11px;display:block;margin-bottom:4px;color:#58769b}
+#landing .demo-message.user .who{color:#5266a6}
+#landing .demo-typing{align-self:flex-start;background:#f4faffd9;border:1px solid #ffffffb0;border-radius:14px;padding:11px 15px;opacity:0;animation:demoAppear .5s ease 1s forwards}
+#landing .demo-typing i{display:inline-block;width:6px;height:6px;margin:0 2px;border-radius:50%;background:#7199c5;animation:typingDot 1s infinite}
+#landing .demo-typing i:nth-child(2){animation-delay:.15s}
+#landing .demo-typing i:nth-child(3){animation-delay:.3s}
+@keyframes typingDot{0%,60%,100%{opacity:.35;transform:translateY(0)}30%{opacity:1;transform:translateY(-4px)}}
+@keyframes demoAppear{to{opacity:1;transform:translateY(0)}}
+#landing .processing{align-self:center;display:flex;align-items:center;gap:9px;color:#536f91;font-size:11px;opacity:0;animation:demoAppear .5s ease 4s forwards}
+#landing .processing-ring{
+ width:19px;height:19px;border-radius:50%;
+ border:2px solid #ffffff9c;border-top-color:#59c8ff;border-right-color:#8d70f1;
+ animation:landingSpin 1s linear infinite;box-shadow:0 0 12px #75cfff80
+}
+@keyframes landingSpin{to{transform:rotate(360deg)}}
+#landing .demo-message.response{animation:demoAppear .6s ease 4.5s forwards}
+#landing .wolf-stage{
+ position:absolute;left:50%;top:48%;transform:translate(-50%,-45%) scale(.92);
+ width:min(470px,42vw);height:min(410px,48vh);min-height:270px;
+ opacity:0;pointer-events:none;z-index:2;
+ transition:opacity 1.2s ease,transform 1.2s ease
+}
+#landing .wolf-stage.active{opacity:1;transform:translate(-50%,-50%) scale(1);pointer-events:auto}
+#landing .wolf-stage canvas{width:100%;height:100%;display:block}
+#landing .askbar{
+ position:absolute;z-index:6;left:50%;bottom:44px;transform:translateX(-50%);
+ width:min(590px,calc(100% - 40px));height:58px;
+ display:flex;align-items:center;gap:12px;padding:6px 8px 6px 21px;
+ border:1px solid #d9efff;border-radius:999px;
+ background:#122448df;color:#fff;
+ box-shadow:0 12px 40px #174c7c40,inset 0 1px #ffffff30;
+ backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px)
+}
+#landing .askbar input{
+ flex:1;min-width:0;border:0;outline:0;background:transparent;color:#fff;
+ font-size:14px
+}
+#landing .askbar input::placeholder{color:#c2d1e5}
+#landing .askbar button{
+ width:42px;height:42px;border:0;border-radius:50%;
+ display:grid;place-items:center;color:white;
+ background:linear-gradient(135deg,#8058ee,#58a8f5);
+ box-shadow:0 3px 13px #5d83ef66
+}
+#landing .askbar button svg{width:19px;height:19px;stroke:currentColor;fill:none;stroke-width:2}
+#landing .socials{
+ position:absolute;bottom:17px;left:50%;transform:translateX(-50%);
+ display:flex;align-items:center;gap:18px;z-index:5
+}
+#landing .socials a{display:grid;place-items:center;width:25px;height:25px;color:#244c78;opacity:.8;transition:opacity .2s,transform .2s}
+#landing .socials a:hover{opacity:1;transform:translateY(-2px)}
+#landing .socials svg{width:19px;height:19px;fill:currentColor}
+#landing .landing-hidden{opacity:0!important;pointer-events:none!important;transform:translate(-50%,-48%) scale(.96)!important}
+@media(max-width:900px){
+ #landing .hud{width:250px;padding:14px 15px}
+ #landing .hud-left{left:16px;top:88px}
+ #landing .hud-right{right:16px;bottom:90px}
+ #landing .demo-stage{width:min(520px,56vw)}
+ #landing .wolf-stage{width:min(420px,50vw)}
+}
+@media(max-width:640px){
+ #landing .topbar{top:13px;left:12px;right:12px;gap:5px}
+ #landing .navpill{padding:8px 10px;font-size:11px}
+ #landing .hud{width:calc(50% - 22px);padding:11px 12px;border-radius:12px}
+ #landing .hud-left{left:11px;top:72px}
+ #landing .hud-right{right:11px;bottom:104px}
+ #landing .hud p{font-size:10px;line-height:1.5}
+ #landing .hud-head{margin-bottom:7px}
+ #landing .hud-mark{width:23px;height:23px}
+ #landing .hud-line{margin-top:9px}
+ #landing .demo-stage{top:48%;width:calc(100% - 30px);gap:9px}
+ #landing .demo-message{font-size:11px;padding:10px 12px}
+ #landing .wolf-stage{top:47%;width:min(390px,90vw);height:330px}
+ #landing .askbar{bottom:42px;height:54px}
+ #landing .socials{bottom:10px}
+}
+@media(prefers-reduced-motion:reduce){
+ #landing .cloud,#landing .processing-ring,#landing .demo-typing i{animation:none}
+ #landing .demo-message,#landing .demo-typing,#landing .processing{animation:none;opacity:1;transform:none}
+}
+
+</style></head><body>
+
+<div id="landing" class="landing-screen hide">
+ <div class="sky" aria-hidden="true">
+  <div class="sunlight"></div>
+  <div class="cloud c1"></div><div class="cloud c2"></div>
+  <div class="cloud c3"></div><div class="cloud c4"></div>
+ </div>
+ <nav class="topbar" aria-label="Main navigation">
+  <a class="navpill" href="#features" id="landFeatures">Features</a>
+  <a class="navpill" href="/docs" id="landDocs">Documentation</a>
+  <button class="navpill login" id="landLogin">Login</button>
+  <button class="navpill start" id="landStart">Get Started</button>
+ </nav>
+ <section class="hud hud-left">
+  <div class="hud-head"><span class="hud-mark"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span></div>
+  <p>Dora is an autonomous AI that lets you monitor, plan, and deploy cloud infrastructure just by texting.</p>
+  <div class="hud-line"></div>
+ </section>
+ <section class="demo-stage" id="demoStage" aria-label="Illustrative Dora conversation demo">
+  <div class="demo-label">Illustrative demo · Sample interaction</div>
+  <div class="demo-typing"><i></i><i></i><i></i></div>
+  <div class="demo-message user" style="animation-delay:1.8s">
+   <span class="who">You · 1 min ago</span>
+   "List my EC2 instances, while you are at it create an s3 bucket Dora-Buc-1"
+  </div>
+  <div class="processing"><span class="processing-ring"></span><span>Processing... complete</span></div>
+  <div class="demo-message dora response">
+   <span class="who">Dora · 1 min ago</span>
+   "Hello, here are your instances: i-0a12bc34d56ef7890, i-0123ab45cd67ef890, i-0fedcba9876543210. I also created s3 bucket Dora-Buc-1. Currently has no objects. Here is the resource id. Tell me if you'd like me to..."
+   <small style="display:block;margin-top:7px;color:#7189a4">Sample response only. No cloud resources were accessed or created.</small>
+  </div>
+ </section>
+ <div class="wolf-stage" id="wolfStage" aria-label="Animated three-dimensional Dora wolf"></div>
+ <section class="hud hud-right">
+  <div class="hud-head"><span class="hud-mark"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span></div>
+  <p>It supports your favorite cloud providers, AWS, GCP and Azure. You can connect your WhatsApp, Telegram, GitHub or Slack account and still be able to talk to Dora and monitor your resources at all times.</p>
+  <div class="hud-line"></div>
+ </section>
+ <form class="askbar" id="landingAsk">
+  <input id="landingPrompt" type="text" maxlength="4000" autocomplete="off" placeholder="Ask Dora to do something..." aria-label="Ask Dora to do something">
+  <button type="submit" aria-label="Send prompt">
+   <svg viewBox="0 0 24 24"><path d="M5 12h14M13 5l7 7-7 7"/></svg>
+  </button>
+ </form>
+ <div class="socials">
+  <a href="https://www.linkedin.com/" target="_blank" rel="noopener noreferrer" aria-label="LinkedIn">
+   <svg viewBox="0 0 24 24"><path d="M20.45 2H3.55C2.69 2 2 2.68 2 3.52v16.96c0 .84.69 1.52 1.55 1.52h16.9c.86 0 1.55-.68 1.55-1.52V3.52c0-.84-.69-1.52-1.55-1.52zM8 18H5V9h3v9zM6.5 7.75a1.75 1.75 0 1 1 0-3.5 1.75 1.75 0 0 1 0 3.5zM19 18h-3v-4.4c0-1.05-.02-2.4-1.46-2.4-1.46 0-1.69 1.14-1.69 2.32V18h-3V9h2.88v1.23h.04c.4-.76 1.38-1.56 2.84-1.56 3.04 0 3.6 2 3.6 4.6V18z"/></svg>
+  </a>
+  <a href="https://github.com/" target="_blank" rel="noopener noreferrer" aria-label="GitHub">
+   <svg viewBox="0 0 24 24"><path d="M12 .9a11.1 11.1 0 0 0-3.51 21.63c.55.1.76-.24.76-.53v-2.04c-3.1.68-3.76-1.32-3.76-1.32-.5-1.29-1.23-1.63-1.23-1.63-1.01-.69.08-.68.08-.68 1.12.08 1.71 1.15 1.71 1.15 1 .1.78 2.2 3.55 1.67.1-.72.39-1.2.7-1.48-2.48-.28-5.09-1.24-5.09-5.51 0-1.22.44-2.21 1.15-2.99-.12-.28-.5-1.42.11-2.95 0 0 .94-.3 3.05 1.14a10.6 10.6 0 0 1 5.55 0c2.12-1.44 3.05-1.14 3.05-1.14.61 1.53.23 2.67.12 2.95.71.78 1.14 1.77 1.14 2.99 0 4.28-2.61 5.22-5.1 5.5.4.35.75 1.02.75 2.06V22c0 .29.2.64.77.53A11.1 11.1 0 0 0 12 .9z"/></svg>
+  </a>
+ </div>
+</div>
+
+<div id="login" class="hide">
+ <img class="hero" src="/static/dora-hero.png" alt="Dora"><h1>Dora</h1><p class="tag1">Build anything on cloud, just by chatting.</p>
+ <button class="lb g hide" id="bgoogle"><svg viewBox="0 0 48 48"><path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9 3.6l6.7-6.7C35.6 2.4 30.2 0 24 0 14.6 0 6.5 5.4 2.6 13.3l7.8 6.1C12.3 13.6 17.7 9.5 24 9.5z"/><path fill="#4285F4" d="M46.1 24.5c0-1.6-.1-3.1-.4-4.5H24v9h12.4c-.5 2.9-2.2 5.3-4.6 7l7.4 5.7c4.3-4 6.9-9.9 6.9-17.2z"/><path fill="#FBBC05" d="M10.4 28.6c-.5-1.4-.8-2.9-.8-4.6s.3-3.2.8-4.6l-7.8-6.1C.9 16.5 0 20.1 0 24s.9 7.5 2.6 10.7l7.8-6.1z"/><path fill="#34A853" d="M24 48c6.5 0 11.9-2.1 15.9-5.8l-7.4-5.7c-2.1 1.4-4.8 2.3-8.5 2.3-6.3 0-11.7-4.1-13.6-9.9l-7.8 6.1C6.5 42.6 14.6 48 24 48z"/></svg>Continue with Google</button>
+ <button class="lb hide" id="bgithub"><svg viewBox="0 0 24 24" fill="#fff"><path d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"/></svg>Continue with GitHub</button>
+ <button class="lb" id="bemail"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.8"><rect x="2.500" y="5" width="19" height="14" rx="2.500"/><path d="m3 7 9 6 9-6"/></svg>Continue with Email</button>
+ <div id="emailbox" class="hide"><input class="f" id="em" placeholder="Email" autocomplete="username"><input class="f" id="pw" type="password" placeholder="Password (10+ characters)" autocomplete="current-password">
+  <input class="f hide" id="org" placeholder="Organization name"><div class="row"><button class="lb g g1" id="dologin" style="height:50px;margin:6px 0;justify-content:center">Sign in</button></div>
+  <div class="mut sm" id="swm" style="text-align:center;cursor:pointer;color:#6f86f6">New here? Create a workspace</div></div>
+ <div id="lerr" style="color:#f87171;margin-top:6px;text-align:center"></div>
+ <a class="sl" id="signin">Sign in</a><div class="lock"> Your cloud keys are encrypted.</div>
+</div>
+
+<div id="app" class="hide">
+ <aside id="side">
+  <div class="brand"><img src="/static/dora-icon.png" alt=""><b>Dora</b></div>
+  <div class="search"><input id="q" placeholder="Search chats, resources, memories..." autocomplete="off"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.500-3.500"/></svg><div id="sres" class="hide"></div></div>
+  <nav class="items" id="items"></nav><hr>
+  <div id="lists"></div>
+  <div class="foot"><button class="av" id="av">AM</button><button class="who" id="who"><b>-</b><span>-</span></button><button class="newb" id="newb">+ New Chat</button></div>
+ </aside>
+ <section id="main"><div id="view" style="flex:1;min-height:0;display:flex;flex-direction:column"></div></section>
+</div>
+<div id="toast" class="hide"></div>
+<script>
+const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
+let T=localStorage.t||"",ME=null,CTX=null,CONV=null,STAGED=[],TPL=[],PROV={};
+const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const LBL={aws:"AWS",azure:"Azure",gcp:"Google Cloud"};
+async function api(p,o={}){const r=await fetch("/api"+p,{...o,headers:{"Content-Type":"application/json",...(T?{Authorization:"Bearer "+T}:{})},body:o.body&&JSON.stringify(o.body)});
+ const d=await r.json().catch(()=>({}));if(r.status===401&&T&&!p.startsWith("/auth")){localStorage.removeItem("t");location.reload()}
+ if(!r.ok){throw new Error(typeof d.detail==="string"?d.detail:JSON.stringify(d.detail||d))}return d}
+function toast(m,ms=3500){const t=$("#toast");t.textContent=m;t.classList.remove("hide");clearTimeout(toast.h);toast.h=setTimeout(()=>t.classList.add("hide"),ms)}
+const ago=i=>{if(!i)return"";const s=(Date.now()-new Date(i))/1000;return s<45?"now":s<3600?Math.round(s/60)+"m ago":s<86400?Math.round(s/3600)+"h ago":Math.round(s/86400)+"d ago"};
+function fmt(t){let h=esc(t);h=h.replace(/\*\*([^*\n]+)\*\*/g,"<b>$1</b>").replace(/`([^`\n]+)`/g,"<code>$1</code>").replace(/(https?:\/\/[^\s<)]+)/g,'<a href="$1" target="_blank" rel="noopener noreferrer">$1</a>');return h}
+const I={lib:'<path d="M4 5h5v14H4zM11 5h4v14h-4zM17 6l3 .8-3 12.200-3-.8z"/>',mem:'<path d="M12 3a6 6 0 0 0-6 6c0 2 1 3 2 4v3h8v-3c1-1 2-2 2-4a6 6 0 0 0-6-6zM9 20h6"/>',prj:'<path d="M3 7h6l2 2h10v10H3z"/>',cld:'<path d="M7 18a4 4 0 0 1-.5-8 5.500 5.500 0 0 1 10.500 1A3.500 3.500 0 0 1 17 18z"/>',exp:'<circle cx="12" cy="12" r="9"/><path d="m15.500 8.500-2 5-5 2 2-5z"/>'};
+const NAV=[["library","Library","Saved resources & templates","lib"],["memories","Memories","Cloud prefs & past deploys","mem"],["projects","Projects","Portfolio, API, VPC","prj"],["accounts","Cloud Accounts","","cld"],["explore","Explore","Discover templates","exp"]];
+
+/* ---------- theme ---------- */
+function theme(m){if(m)localStorage.th=m;const v=localStorage.th||"auto";document.documentElement.dataset.theme=v==="auto"?(matchMedia("(prefers-color-scheme:dark)").matches?"dark":"light"):v}
+theme();matchMedia("(prefers-color-scheme:dark)").addEventListener("change",()=>theme());
+
+/* ---------- login ---------- */
+let REG=false;
+async function loginInit(){$("#landing").classList.add("hide");$("#login").classList.remove("hide");try{PROV=await api("/auth/providers")}catch{}
+ $("#bgoogle").classList.toggle("hide",!PROV.google);$("#bgithub").classList.toggle("hide",!PROV.github)}
+$("#bgoogle").onclick=()=>location.href="/api/auth/google/start";$("#bgithub").onclick=()=>location.href="/api/auth/github/start";
+const showEmail=reg=>{REG=reg;$("#emailbox").classList.remove("hide");$("#org").classList.toggle("hide",!reg);$("#dologin").textContent=reg?"Create workspace":"Sign in";$("#swm").textContent=reg?"Have an account? Sign in":"New here? Create a workspace"};
+$("#bemail").onclick=()=>showEmail(false);$("#signin").onclick=()=>showEmail(false);$("#swm").onclick=()=>showEmail(!REG);
+$("#dologin").onclick=async()=>{try{$("#lerr").textContent="";const d=await api("/auth/"+(REG?"register":"login"),{method:"POST",body:{email:$("#em").value,password:$("#pw").value,org_name:$("#org").value}});T=d.token;localStorage.t=T;$("#login").classList.add("hide");boot()}catch(e){$("#lerr").textContent=e.message}};
+$("#pw").onkeydown=e=>{if(e.key==="Enter")$("#dologin").click()};
+
+ /* ---------- public landing page ---------- */
+ let landingWolfDispose=null;
+ function showLanding(){
+  $("#login").classList.add("hide");
+  $("#app").classList.add("hide");
+  $("#landing").classList.remove("hide");
+  if(!window.doraLandingTimer){
+   window.doraLandingTimer=setTimeout(async()=>{
+    $("#demoStage").classList.add("landing-hidden");
+    $("#wolfStage").classList.add("active");
+    try{
+     const mod=await import("/static/dora-wolf.js");
+     if(!landingWolfDispose)landingWolfDispose=mod.mountDoraWolf($("#wolfStage"));
+    }catch(e){console.error("Dora wolf could not be loaded:",e)}
+   },8000);
+  }
+ }
+ function showLandingLogin(){
+  $("#landing").classList.add("hide");
+  loginInit();
+ }
+ $("#landLogin").onclick=showLandingLogin;
+ $("#landStart").onclick=showLandingLogin;
+ $("#landFeatures").onclick=e=>{e.preventDefault();$("#landing").querySelector(".hud-left").scrollIntoView({behavior:"smooth",block:"center"})};
+ $("#landingAsk").onsubmit=e=>{
+  e.preventDefault();
+  const prompt=$("#landingPrompt").value.trim();
+  if(!prompt){$("#landingPrompt").focus();return}
+  sessionStorage.setItem("dora_pending_prompt",prompt);
+  if(T){showLandingLogin();boot()}
+  else showLandingLogin();
+ };
+
+/* ---------- boot / sidebar ---------- */
+async function boot(){try{ME=await api("/me")}catch{return loginInit()}
+ $("#login").classList.add("hide");$("#app").classList.remove("hide");
+ $("#av").textContent=(ME.name||ME.email).split(/\s+/).map(w=>w[0]).join("").slice(0,2).toUpperCase();
+ TPL=await api("/templates").catch(()=>[]);await refreshCtx();await refreshLists();await newChat(true);
+ const pending=sessionStorage.getItem("dora_pending_prompt");
+ if(pending&&CONV){
+  sessionStorage.removeItem("dora_pending_prompt");
+  $("#in").value=pending;
+  await send();
+ }}
+async function refreshCtx(){try{CTX=await api("/context"+(CONV?"?conversation_id="+CONV.id:""))}catch{}
+ const a=CTX&&CTX.active;$("#who").innerHTML=`<b>${esc(ME.name||ME.email)}</b><span>${a&&a.name?esc(a.name)+" \u2022 Active":"No account connected"}</span>`;
+ $("#items").innerHTML=NAV.map(([k,t,s,ic])=>`<button class="it" data-k="${k}"><span class="ic"><svg viewBox="0 0 24 24">${I[ic]}</svg></span><span><b>${t}</b><span>${k==="accounts"?(a&&a.name?esc((LBL[a.provider]||"")+" \u2022 "+(a.region||"set region")):"Connect AWS, Azure or GCP"):s}</span></span></button>`).join("");
+ $$("#items .it").forEach(b=>b.onclick=()=>openPage(b.dataset.k))}
+async function refreshLists(){let d={pinned:[],chats:[],total:0};try{d=await api("/chats?limit="+(window.ALL?100:6))}catch{}
+ const row=c=>`<div class="ch ${CONV&&CONV.id===c.id?"on":""}" data-id="${c.id}"><span>${esc(c.title)}</span><button class="dots" data-m="${c.id}" data-p="${c.pinned?1:0}">&#8943;</button></div>`;
+ $("#lists").innerHTML=(d.pinned.length?`<div class="sec">Pinned</div>`+d.pinned.map(row).join(""):"")+`<div class="sec">Chats</div>`+(d.chats.map(row).join("")||'<div class="mut sm" style="padding:6px">No chats yet.</div>')+(d.total>d.chats.length+d.pinned.length&&!window.ALL?'<div class="more" id="seeall">See all...</div>':"");
+ $$("#lists .ch").forEach(r=>r.onclick=e=>{if(e.target.closest(".dots"))return;openChat(+r.dataset.id)});
+ $$("#lists .dots").forEach(b=>b.onclick=e=>{e.stopPropagation();chatMenu(b)});
+ const sa=$("#seeall");if(sa)sa.onclick=()=>{window.ALL=1;refreshLists()}}
+function popup(anchor,items){$$(".pop").forEach(p=>p.remove());const p=document.createElement("div");p.className="pop";const r=anchor.getBoundingClientRect();
+ p.style.left=Math.min(r.left,innerWidth-220)+"px";p.style.top=Math.min(r.bottom+4,innerHeight-items.length*42-20)+"px";p.style.position="fixed";
+ items.forEach(([t,f])=>{const b=document.createElement("button");b.textContent=t;b.onclick=()=>{p.remove();f()};p.append(b)});document.body.append(p)}
+document.addEventListener("click",e=>{if(!e.target.closest(".pop")&&!e.target.closest("#av,.who,.dots,#ctxb"))$$(".pop").forEach(p=>p.remove());if(!e.target.closest(".search"))$("#sres").classList.add("hide")});
+function chatMenu(b){const id=+b.dataset.m,pin=b.dataset.p==="1";popup(b,[[pin?"Unpin":"Pin",async()=>{await api("/chats/"+id,{method:"PATCH",body:{pinned:!pin}});refreshLists()}],
+ ["Rename",async()=>{const t=prompt("Chat name");if(t){await api("/chats/"+id,{method:"PATCH",body:{title:t}});refreshLists();if(CONV&&CONV.id===id)openChat(id)}}],
+ ["Archive",async()=>{await api("/chats/"+id,{method:"PATCH",body:{archived:true}});if(CONV&&CONV.id===id)newChat(true);refreshLists()}]])}
+const userMenu=a=>popup(a,[["Channels (WhatsApp, Telegram, Slack)",()=>openPage("channels")],["Plans",()=>openPage("plans")],["Activity log",()=>openPage("audit")],
+ ["Theme: "+(localStorage.th||"auto"),()=>{theme({auto:"light",light:"dark",dark:"auto"}[localStorage.th||"auto"])}],["Sign out",()=>{localStorage.removeItem("t");location.reload()}]]);
+$("#av").onclick=e=>userMenu(e.currentTarget);$("#who").onclick=e=>userMenu(e.currentTarget);
+$("#newb").onclick=()=>newChat();
+
+/* ---------- search ---------- */
+let sh;$("#q").oninput=()=>{clearTimeout(sh);const q=$("#q").value.trim();if(q.length<2)return $("#sres").classList.add("hide");
+ sh=setTimeout(async()=>{try{const r=await api("/search?q="+encodeURIComponent(q));const g=(t,a,f)=>a.length?`<h6>${t}</h6>`+a.map(f).join(""):"";
+  $("#sres").innerHTML=g("Chats",r.chats,c=>`<a data-c="${c.id}"><b>${esc(c.title)}</b><div class="mut sm">${esc(c.snippet)}</div></a>`)+g("Resources",r.resources,x=>`<a data-p="library"><b>${esc(x.name)}</b> <span class="mut sm">${esc(x.type)}</span><div class="mut sm">${esc(x.identifier)}</div></a>`)+g("Memories",r.memories,m=>`<a data-p="memories"><b>${esc(m.key)}</b><div class="mut sm">${esc(m.value)}</div></a>`)||'<div class="mut" style="padding:10px">Nothing found.</div>';
+  $("#sres").classList.remove("hide");$$("#sres a").forEach(a=>a.onclick=()=>{$("#sres").classList.add("hide");$("#q").value="";a.dataset.c?openChat(+a.dataset.c):openPage(a.dataset.p)})}catch(e){}},250)};
+
+/* ---------- chat ---------- */
+function showChatMode(on){document.body.classList.toggle("chatmode",on)}
+async function newChat(quiet){try{CONV=await api("/chats",{method:"POST",body:{}})}catch(e){toast(e.message);return}
+ STAGED=[];renderChat({...CONV,messages:[],plans:{},attachments:{}},true);refreshCtx();if(!quiet)showChatMode(true);refreshLists()}
+async function openChat(id){const d=await api("/chats/"+id);CONV=d;STAGED=[];renderChat(d);showChatMode(true);refreshCtx();refreshLists()}
+function ctxLabel(){const c=CONV&&CONV.context;return c&&c.name?`${esc(c.name)} \u2022 ${esc(c.region||"region not set")}`:"No account connected"}
+function renderChat(d,empty){const v=$("#view");v.innerHTML=`<div class="chat"><button class="back" id="back">&#8592; Chats</button><h1 id="ct">${esc(d.title||"New chat")}</h1>
+ <div class="meta">Active \u2022 Created ${ago(d.created)||"now"} \u2022 <button id="ctxb">${ctxLabel()}</button></div>
+ <div id="msgs"></div><button class="pastechip" id="paste">+&nbsp; Paste your files</button><div class="staged" id="staged"></div>
+ <div class="inp"><button class="plus" id="plus">+</button><textarea id="in" rows="1" placeholder="Type what you want to build..."></textarea><button class="send" id="send" aria-label="Send"><svg viewBox="0 0 24 24"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button></div></div>`;
+ $("#back").onclick=()=>showChatMode(false);$("#ctxb").onclick=ctxMenu;$("#paste").onclick=$("#plus").onclick=pasteModal;
+ const m=$("#msgs");
+ if(!d.messages.length){m.innerHTML=`<div class="empty"><img src="/static/dora-icon.png" alt=""><h2>What do you want to build?</h2><div class="mut">Tell me in plain words. I'll show you exactly what I'll create and wait for your approval.</div><div class="sug">${TPL.slice(0,4).map(t=>`<button data-p="${esc(t.prompt)}">${esc(t.title)}</button>`).join("")}</div></div>`;
+  $$(".sug button").forEach(b=>b.onclick=()=>{$("#in").value=b.dataset.p;send()})}
+ if(d.has_more)m.insertAdjacentHTML("afterbegin",'<div class="mut sm" style="text-align:center">Showing the latest messages</div>');
+ d.messages.forEach(x=>{x.role==="user"?m.append(youEl(x.content,x.created,(x.attachment_ids||[]).map(i=>d.attachments[i]).filter(Boolean))):m.append(doraEl(x.content,x.created));
+  (x.plan_ids||[]).forEach(id=>d.plans[id]&&m.append(planEl(id)))});
+ m.scrollTop=m.scrollHeight;drawStaged();
+ const ta=$("#in");ta.oninput=()=>{ta.style.height="auto";ta.style.height=Math.min(ta.scrollHeight,160)+"px"};ta.onkeydown=e=>{if(e.key==="Enter"&&!e.shiftKey&&!e.isComposing){e.preventDefault();send()}};$("#send").onclick=send}
+function youEl(t,when,files){const d=document.createElement("div");d.className="you";d.innerHTML=`<div class="h">You \u2022 <i>${ago(when)||"now"}</i></div><div class="t" style="white-space:pre-wrap;word-break:break-word">${esc(t)}</div>`+(files&&files.length?`<div class="files">${files.map(f=>`<span class="chip ${f.status!=="ok"?"bad":""}">${esc(f.name)}</span>`).join("")}</div>`:"");return d}
+function doraEl(t,when,thinking){const d=document.createElement("div");d.className="dora";d.innerHTML=`<div class="h"><img src="/static/dora-icon.png" alt="">Dora <span class="mut sm" style="font-weight:400">\u2022 ${ago(when)||"now"}</span></div><div class="t">${thinking?'<span class="spin"></span>Thinking...':fmt(t)}</div>`;return d}
+async function send(){const ta=$("#in");const t=ta.value.trim();if(!t&&!STAGED.length)return;const text=t||"Please use the attached files.";
+ if(STAGED.some(s=>s.busy))return toast("Wait for the file to finish checking");
+ const ids=STAGED.filter(s=>s.status==="ok").map(s=>s.id),files=STAGED.slice();ta.value="";ta.style.height="auto";STAGED=[];drawStaged();
+ const m=$("#msgs");$(".empty")&&$(".empty").remove();m.append(youEl(text,null,files));const w=doraEl("",null,true);m.append(w);m.scrollTop=m.scrollHeight;$("#send").disabled=true;
+ try{const d=await api("/chat",{method:"POST",body:{message:text,conversation_id:CONV.id,attachment_ids:ids}});
+  w.querySelector(".t").innerHTML=fmt(d.reply);CONV.title=d.title;CONV.context=d.context;$("#ct").textContent=d.title||"New chat";$("#ctxb").innerHTML=ctxLabel();
+  d.plan_ids.forEach(id=>m.append(planEl(id)));m.scrollTop=m.scrollHeight;refreshLists();refreshCtx()}
+ catch(e){w.querySelector(".t").innerHTML='<span class="err">'+esc(e.message)+"</span>"}$("#send").disabled=false}
+async function ctxMenu(e){const b=e.currentTarget;const c=await api("/context?conversation_id="+CONV.id);const a=c.active;
+ const mk=document.createElement("div");mk.className="mask";mk.innerHTML=`<div class="modal"><h3 style="margin-top:0">Account and region for this chat</h3><p class="mut sm">This applies to this chat only. Other chats keep their own.</p>
+ ${c.accounts.length?`<select class="f" id="xa">${c.accounts.map(x=>`<option value="${x.id}" ${x.id===a.account_id?"selected":""}>${esc(x.name)} (${esc(LBL[x.provider])})</option>`).join("")}</select>
+ <input class="f" id="xr" placeholder="Region (e.g. us-east-1, westeurope, europe-west1)" value="${esc(a.region||"")}">
+ <label class="sm"><input type="checkbox" id="xd"> Make this my default</label><div id="xe" class="err sm"></div>
+ <div class="row" style="margin-top:10px"><button class="sm-btn p" id="xok">Apply</button><button class="sm-btn" id="xno">Cancel</button></div>`:`<p>No account is connected yet.</p><button class="sm-btn p" id="xgo">Connect a cloud account</button> <button class="sm-btn" id="xno">Close</button>`}</div>`;
+ document.body.append(mk);$("#xno").onclick=()=>mk.remove();if($("#xgo"))$("#xgo").onclick=()=>{mk.remove();openPage("accounts")};
+ if($("#xok"))$("#xok").onclick=async()=>{try{CONV=Object.assign(CONV,await api("/chats/"+CONV.id+"/context",{method:"PUT",body:{account_id:+$("#xa").value,region:$("#xr").value||null,make_default:$("#xd").checked}}));
+  mk.remove();$("#ctxb").innerHTML=ctxLabel();refreshCtx();toast("Switched for this chat")}catch(er){$("#xe").textContent=er.message}}}
+
+/* ---------- files ---------- */
+const b64=buf=>{let s="";const u=new Uint8Array(buf);for(let i=0;i<u.length;i+=0x8000)s+=String.fromCharCode.apply(null,u.subarray(i,i+0x8000));return btoa(s)};
+async function upload(name,body){const s={name,busy:true,status:"ok"};STAGED.push(s);drawStaged();
+ try{const r=await api("/files",{method:"POST",body:{name,conversation_id:CONV&&CONV.id,...body}});Object.assign(s,r,{busy:false});if(r.message)toast(r.message,7000)}catch(e){s.busy=false;s.status="error";s.err=e.message;toast(e.message,6000)}drawStaged()}
+function drawStaged(){const el=$("#staged");if(!el)return;el.innerHTML=STAGED.map((s,i)=>`<span class="chip ${s.status!=="ok"?"bad":""}">${s.busy?'<span class="spin"></span>':s.status==="ok"?"\u2713 ":"\u26A0 "}${esc(s.name)} <a data-x="${i}" style="cursor:pointer">&times;</a></span>`).join("");$$("#staged [data-x]").forEach(a=>a.onclick=()=>{STAGED.splice(+a.dataset.x,1);drawStaged()})}
+function pasteModal(){const mk=document.createElement("div");mk.className="mask";mk.innerHTML=`<div class="modal"><h3 style="margin-top:0">Paste your files</h3><p class="mut sm">Paste code, user-data or any text, or choose files. I check them for secrets first; a file with a secret is blocked.</p>
+ <input class="f" id="pn" placeholder="File name (e.g. user-data.sh)" value="pasted.txt"><textarea class="f" id="pt" rows="9" placeholder="Paste here..."></textarea>
+ <div class="row"><input type="file" id="pf" multiple><span class="g"></span><button class="sm-btn" id="pc">Cancel</button><button class="sm-btn p" id="pa">Add</button></div></div>`;
+ document.body.append(mk);$("#pc").onclick=()=>mk.remove();
+ $("#pa").onclick=async()=>{const t=$("#pt").value,fs=[...$("#pf").files];mk.remove();if(t.trim())upload($("#pn").value||"pasted.txt",{content:t});for(const f of fs){upload(f.name,{base64:b64(await f.arrayBuffer())})}}}
+document.addEventListener("paste",e=>{const f=e.clipboardData&&[...e.clipboardData.files];if(f&&f.length&&$("#in")){f.forEach(async x=>upload(x.name||"pasted-file",{base64:b64(await x.arrayBuffer())}))}});
+
+/* ---------- plan cards ---------- */
+const AC=/\b(s3|ec2|vpc|iam|rds|acm|kms|sns|sqs|ebs|efs|alb|elb|ssm|nat|dns|waf|api|vm|db|cdn|nsg|sql|vpn)\b/gi;
+const nice=t=>{let s=String(t||"").replace(/^(aws|azurerm|google|random|archive)_/,"").replace(/_/g," ").replace(AC,m=>m.toUpperCase());return s.charAt(0).toUpperCase()+s.slice(1)};
+const verb={create:"",update:" (will change)",delete:" (will be removed)",replace:" (will be replaced)"};
+function resLine(a,i){if(!a.address)return`<div class="li"><i>${i+1}</i><span>${esc(nice(a.type))} <s>${esc(JSON.stringify(a.params||{}).slice(0,100))}</s></span></div>`;
+ const nm=a.address.split(".").pop().replace(/\[.*\]/,"");const k=a.actions.includes("create")&&a.actions.includes("delete")?"replace":a.actions[0];
+ return`<div class="li"><i>${i+1}</i><span>${esc(nice(a.type))} <s>\u2014 ${esc(nm)}${verb[k]||""}</s></span></div>`}
+function planEl(id){const d=document.createElement("div");d.className="dora";d.dataset.plan=id;d.innerHTML=`<div class="h"><img src="/static/dora-icon.png" alt="">Dora <span class="mut sm" style="font-weight:400">\u2022 now</span></div><div class="pc"><span class="spin"></span>Preparing your plan...</div>`;
+ const run=async()=>{let p;try{p=await api("/plans/"+id+"/view")}catch(e){d.querySelector(".pc").innerHTML='<span class="err">'+esc(e.message)+"</span>";return}
+  drawPlan(d,p,run);const mm=$("#msgs");if(mm&&!d._s){d._s=1;mm.scrollTop=mm.scrollHeight}if(["planning","approved","executing"].includes(p.status)||(p.job&&["queued","running"].includes(p.job.status)))d._t=setTimeout(run,2500)};
+ run();return d}
+function drawPlan(d,p,run){const pc=d.querySelector(".pc"),admin=ME.role==="admin",prov=LBL[p.provider]||"your cloud",st=p.status;
+ const head=`<div class="mut sm">Plan #${p.id} on ${esc(p.account_name||"")} \u2022 ${esc(p.region||"")}</div>`;
+ if(st==="planning")return pc.innerHTML=`<span class="spin"></span>Preparing your plan...<div class="mut sm">${esc((p.job&&p.job.log_tail||[]).slice(-1)[0]||"")}</div>`;
+ if(st==="proposed"){const sum=(p.summary||"").split("\n\nPlan:")[0];
+  pc.innerHTML=`${head}<h3>${p.tf&&p.tf.mode==="destroy"?`I'll remove the following from ${esc(prov)}:`:`I'll create the following on ${esc(prov)}:`}</h3>
+  ${sum?`<div class="t" style="margin-bottom:10px">${fmt(sum)}</div>`:""}${p.actions.map(resLine).join("")}
+  ${p.assets&&p.assets.length?`<div class="li"><i>+</i><span>${p.assets.map(a=>esc(a.replace(/^assets\//,""))).join(" \u2022 ")}</span></div>`:""}
+  ${p.risks.length?`<div class="note warnc">${p.risks.map(r=>"\u2022 "+esc(r)).join("<br>")}</div>`:""}
+  <div class="cost">Cost: ${p.est_monthly_cost!=null?`~$${esc(p.est_monthly_cost)} / month (estimate)`:"I couldn't estimate this"}. ${p.cost_assumptions?esc(p.cost_assumptions)+" ":""}I will not deploy until you approve.</div>
+  ${admin?`${p.needs_confirm?`<div class="note">This is high-impact. Type <b>${esc(p.confirm_phrase)}</b> to confirm:</div><input class="f cf">`:""}<div class="btns"><button class="ap">Approve</button><button class="rj">Reject</button></div><div class="note err em"></div>`:'<div class="note mut">An admin has to approve this plan.</div>'}`;
+  if(admin){const err=m=>pc.querySelector(".em").textContent=m||"";
+   pc.querySelector(".ap").onclick=async()=>{try{err();pc.querySelectorAll("button").forEach(b=>b.disabled=true);await api(`/plans/${p.id}/approve`,{method:"POST",body:{plan_hash:p.plan_hash,confirm:(pc.querySelector(".cf")||{}).value||""}});run()}catch(e){err(e.message);pc.querySelectorAll("button").forEach(b=>b.disabled=false)}};
+   pc.querySelector(".rj").onclick=async()=>{try{await api(`/plans/${p.id}/reject`,{method:"POST"});run()}catch(e){err(e.message)}}}return}
+ if(st==="rejected"||st==="expired")return pc.innerHTML=`${head}<div class="mut">${st==="rejected"?"You rejected this plan. Nothing was changed.":"This plan expired. Ask me again and I'll prepare it fresh."}</div>`;
+ if(st==="approved"||st==="executing")return pc.innerHTML=`${head}<h3><span class="spin"></span>Building it now...</h3><div class="mut sm">${esc((p.job&&p.job.log_tail||[]).slice(-1)[0]||"Queued")}</div><div class="row" style="margin-top:8px"><button class="sm-btn cx">Cancel</button></div>`,pc.querySelector(".cx").onclick=()=>api(`/plans/${p.id}/cancel`,{method:"POST"}).catch(e=>toast(e.message));
+ const v=(p.job&&p.job.verification||[]).map(x=>x.detail).filter(Boolean).join(" ");const outs=Object.entries(p.outputs||{});
+ if(st==="completed")return pc.innerHTML=`${head}<h3 class="okc">&#10003; Done</h3><div>${esc(v||"Everything is in place.")}</div>
+  ${outs.length?`<div style="margin-top:10px">${outs.map(([k,x])=>{const s=typeof x==="string"?x:JSON.stringify(x);return`<div class="li" style="margin:6px 0"><i></i><span><b>${esc(k)}</b> <s>${/^https?:\/\//.test(s)?`<a href="${esc(s)}" target="_blank" rel="noopener noreferrer" style="color:var(--ac)">${esc(s)}</a>`:s.startsWith("www.")||/\.(cloudfront\.net|amazonaws\.com)$/.test(s)?`<a href="https://${esc(s)}" target="_blank" rel="noopener noreferrer" style="color:var(--ac)">${esc(s)}</a>`:esc(s)}</s></span></div>`}).join("")}</div>`:""}`;
+ const fix=p.permission_fix;
+ pc.innerHTML=`${head}<h3 class="${st==="blocked"?"warnc":"err"}">${st==="blocked"?"I need a bit more access first":st==="cancelled"?"Cancelled":"That didn't finish"}</h3><div>${esc(v||(p.job&&p.job.log_tail||[]).slice(-1)[0]||"")}</div>
+  ${fix?`<div class="fix"><b>${esc(fix.title)}</b><ol>${fix.steps.map(s=>`<li>${esc(s)}</li>`).join("")}</ol>${fix.policy?`<pre>${esc(fix.policy)}</pre><button class="sm-btn cp">Copy</button>`:""}</div>`:""}
+  ${["blocked","failed","partial"].includes(st)?`<div class="row" style="margin-top:10px"><button class="sm-btn p rt">Retry</button></div><div class="note err em"></div>`:""}`;
+ const cp=pc.querySelector(".cp");if(cp)cp.onclick=()=>navigator.clipboard.writeText(fix.policy).then(()=>toast("Copied"));
+ const rt=pc.querySelector(".rt");if(rt)rt.onclick=async()=>{try{rt.disabled=true;const n=await api(`/plans/${p.id}/retry`,{method:"POST"});$("#msgs").append(planEl(n.id));$("#msgs").scrollTop=1e9;rt.remove()}catch(e){rt.disabled=false;pc.querySelector(".em").textContent=e.message}}}
+
+/* ---------- pages ---------- */
+async function openPage(k){showChatMode(true);const v=$("#view");v.innerHTML=`<div class="page"><button class="back" onclick="showChatMode(false)">&#8592; Back</button><div id="pg"><span class="spin"></span></div></div>`;
+ try{await({library:pLibrary,memories:pMemories,projects:pProjects,accounts:pAccounts,explore:pExplore,channels:pChannels,plans:pPlans,audit:pAudit}[k])($("#pg"))}catch(e){$("#pg").innerHTML='<div class="err">'+esc(e.message)+"</div>"}}
+const openFromChat=id=>id?openChat(id):0;
+async function pLibrary(el){const r=await api("/library");el.innerHTML=`<h1>Library</h1><p class="mut">Resources Dora has built for you.</p>`+(r.map(x=>`<div class="card"><div class="row"><b class="g">${esc(x.name)}</b><span class="tag">${esc(x.type)}</span><span class="tag">${esc(LBL[x.provider]||x.provider)} \u2022 ${esc(x.region)}</span></div><div class="mut sm" style="word-break:break-all">${esc(x.identifier)}</div>${x.conversation_id?`<a class="sm" style="color:var(--ac);cursor:pointer" data-c="${x.conversation_id}">Open the chat</a>`:""}</div>`).join("")||'<div class="card mut">Nothing built yet. Start a chat and ask for something.</div>');
+ el.querySelectorAll("[data-c]").forEach(a=>a.onclick=()=>openChat(+a.dataset.c))}
+async function pMemories(el){const m=await api("/memories");const g={pref:"Preferences",deploy:"Past deploys",note:"Notes"};
+ el.innerHTML=`<h1>Memories</h1><p class="mut">What I remember about your cloud setup. You can edit or delete anything.</p><div class="card"><div class="row"><input class="f g" id="mk" placeholder="Topic (e.g. default region)"><input class="f g" id="mv" placeholder="What to remember"><button class="sm-btn p" id="ma">Add</button></div><div class="err sm" id="me"></div></div>`+
+ Object.keys(g).map(k=>{const r=m.filter(x=>x.kind===k);return r.length?`<div class="sec">${g[k]}</div>`+r.map(x=>`<div class="card"><div class="row"><b class="g">${esc(x.key)}</b><button class="sm-btn" data-e="${x.id}">Edit</button><button class="sm-btn" data-d="${x.id}">Delete</button></div><div class="mut">${esc(x.value)}</div></div>`).join(""):""}).join("")||'<div class="mut">Nothing yet.</div>';
+ $("#ma").onclick=async()=>{try{await api("/memories",{method:"POST",body:{kind:"note",key:$("#mk").value,value:$("#mv").value}});pMemories(el)}catch(e){$("#me").textContent=e.message}};
+ el.querySelectorAll("[data-d]").forEach(b=>b.onclick=async()=>{await api("/memories/"+b.dataset.d,{method:"DELETE"});pMemories(el)});
+ el.querySelectorAll("[data-e]").forEach(b=>b.onclick=async()=>{const x=m.find(y=>y.id==b.dataset.e),v=prompt("Edit",x.value);if(v){try{await api("/memories/"+x.id,{method:"PUT",body:{kind:x.kind,key:x.key,value:v}});pMemories(el)}catch(e){toast(e.message)}}})}
+async function pProjects(el){const p=await api("/projects");el.innerHTML=`<h1>Projects</h1><p class="mut">Everything I've built, grouped by project.</p>`+(p.map(x=>`<div class="card"><div class="row"><b class="g">${esc(x.name)}</b><span class="tag">${esc(LBL[x.provider])} \u2022 ${esc(x.region||"")}</span><span class="tag">${x.deployed?x.resources+" resources":"not deployed"}</span></div><div class="mut sm">${esc(x.account)} \u2022 last: ${esc(x.last_status||"-")}</div>${Object.entries(x.outputs).map(([k,v])=>`<div class="sm"><b>${esc(k)}</b> <span class="mut" style="word-break:break-all">${esc(typeof v==="string"?v:JSON.stringify(v))}</span></div>`).join("")}${x.conversation_id?`<a class="sm" style="color:var(--ac);cursor:pointer" data-c="${x.conversation_id}">Open the chat</a>`:""}</div>`).join("")||'<div class="card mut">No projects yet.</div>');
+ el.querySelectorAll("[data-c]").forEach(a=>a.onclick=()=>openChat(+a.dataset.c))}
+async function pExplore(el){el.innerHTML=`<h1>Explore</h1><p class="mut">Start from an idea.</p>`+TPL.map(t=>`<div class="card"><div class="row"><div class="g"><b>${esc(t.title)}</b><div class="mut sm">${esc(t.subtitle)}</div></div><button class="sm-btn p" data-t="${t.id}">Start</button></div></div>`).join("");
+ el.querySelectorAll("[data-t]").forEach(b=>b.onclick=async()=>{await newChat();$("#in").value=TPL.find(t=>t.id==b.dataset.t).prompt;send()})}
+async function pAccounts(el){const as=await api("/accounts");const mine=a=>a.owner_user_id===ME.id;
+ el.innerHTML=`<h1>Cloud Accounts</h1><p class="mut">Private to you unless you share them. Each chat picks its own account and region.</p>`+(as.map(a=>`<div class="card"><div class="row"><b class="g">${esc(a.name)}</b><span class="tag">${esc(LBL[a.provider])}</span><span class="tag">${esc(a.region)}</span></div><div class="mut sm">${esc(a.provider_account_id)}</div>
+  <div class="row" style="margin-top:8px"><button class="sm-btn" data-u="${a.id}">Use in this chat</button><button class="sm-btn" data-df="${a.id}">Set as my default</button>${mine(a)?`<label class="sm"><input type="checkbox" data-s="${a.id}" ${a.shared?"checked":""}> Shared with my organization</label>`:'<span class="mut sm">Shared with you</span>'}${ME.role==="admin"?`<button class="sm-btn" style="color:var(--bad)" data-r="${a.id}">Revoke</button>`:""}</div></div>`).join("")||'<div class="card mut">No accounts connected yet.</div>');
+ el.querySelectorAll("[data-u]").forEach(b=>b.onclick=async()=>{try{if(!CONV)await newChat(true);await api("/chats/"+CONV.id+"/context",{method:"PUT",body:{account_id:+b.dataset.u}});toast("Switched for this chat");refreshCtx()}catch(e){toast(e.message)}});
+ el.querySelectorAll("[data-df]").forEach(b=>b.onclick=async()=>{try{if(!CONV)await newChat(true);await api("/chats/"+CONV.id+"/context",{method:"PUT",body:{account_id:+b.dataset.df,make_default:true}});toast("Saved as your default");refreshCtx()}catch(e){toast(e.message)}});
+ el.querySelectorAll("[data-s]").forEach(c=>c.onchange=()=>api(`/accounts/${c.dataset.s}/share`,{method:"PUT",body:{shared:c.checked}}).catch(e=>{toast(e.message);c.checked=!c.checked}));
+ el.querySelectorAll("[data-r]").forEach(b=>b.onclick=async()=>{if(confirm("Revoke this account? Stored credentials are deleted.")){await api("/accounts/"+b.dataset.r,{method:"DELETE"}).catch(e=>toast(e.message));pAccounts(el);refreshCtx()}});
+ if(ME.role!=="admin")return el.insertAdjacentHTML("beforeend",'<p class="mut sm">Only admins can connect new accounts.</p>');
+ el.insertAdjacentHTML("beforeend",`<div class="card"><h3 style="margin-top:0">Connect a cloud account</h3><p class="mut sm">Use a dedicated least-privilege identity. Keys are encrypted and never shown again.</p>
+ <select class="f" id="pv"><option value="aws">AWS</option><option value="azure">Azure</option><option value="gcp">Google Cloud</option></select><input class="f" id="an" placeholder="Name (e.g. AWS prod)">
+ <div id="f-aws"><input class="f" id="ar" value="us-east-1" placeholder="Default region"><input class="f" id="ak" placeholder="Access key ID" autocomplete="off"><input class="f" id="as" type="password" placeholder="Secret access key" autocomplete="off"><input class="f" id="at" type="password" placeholder="Session token (optional)" autocomplete="off"></div>
+ <div id="f-azure" class="hide"><input class="f" id="zt" placeholder="Tenant ID"><input class="f" id="zc" placeholder="Client (app) ID"><input class="f" id="zs" type="password" placeholder="Client secret" autocomplete="off"><input class="f" id="zb" placeholder="Subscription ID"></div>
+ <div id="f-gcp" class="hide"><textarea class="f" id="gj" rows="5" placeholder="Paste service account JSON key" autocomplete="off"></textarea></div>
+ <label class="sm"><input type="checkbox" id="sh"> Share with my organization</label><div class="err sm" id="ce"></div><button class="sm-btn p" id="cn" style="margin-top:8px">Validate and connect</button></div>`);
+ const sw=()=>["aws","azure","gcp"].forEach(k=>$("#f-"+k).classList.toggle("hide",$("#pv").value!==k));$("#pv").onchange=sw;
+ $("#cn").onclick=async()=>{try{$("#ce").textContent="";const v=$("#pv").value,body={provider:v,name:$("#an").value,shared:$("#sh").checked};
+  if(v==="aws")Object.assign(body,{region:$("#ar").value,access_key_id:$("#ak").value,secret_access_key:$("#as").value,session_token:$("#at").value});
+  if(v==="azure")Object.assign(body,{tenant_id:$("#zt").value,client_id:$("#zc").value,client_secret:$("#zs").value,subscription_id:$("#zb").value});
+  if(v==="gcp")body.service_account_json=$("#gj").value;await api("/accounts",{method:"POST",body});await refreshCtx();pAccounts(el)}catch(e){$("#ce").textContent=e.message}}}
+async function pChannels(el){const c=await api("/channels");const n={telegram:"Telegram",slack:"Slack (DMs only)",whatsapp:"WhatsApp"};
+ el.innerHTML=`<h1>Channels</h1><p class="mut">Talk to Dora from WhatsApp, Telegram or Slack. They use the same account, region and approvals as the website.</p>
+ <div class="card">${Object.keys(n).map(k=>`<div class="row"><b class="g">${n[k]}</b><span class="tag">${c.configured[k]?"enabled":"not set up on this server"}</span></div>`).join("")}
+ <div class="row" style="margin-top:12px"><button class="sm-btn p" id="lc">Generate link code</button></div><div id="lco" class="mut" style="margin-top:8px"></div></div>
+ <div class="card"><b>Your linked chats</b>${c.links.map(l=>`<div class="row"><span class="g">${esc(l.channel)} \u2022 ${ago(l.created)}</span><button class="sm-btn" data-u="${l.id}">Unlink</button></div>`).join("")||'<div class="mut sm">None yet.</div>'}</div>
+ ${ME.role==="admin"?`<div class="card"><label><input type="checkbox" id="ca" ${c.chat_approvals?"checked":""}> Let admins approve <b>non-destructive</b> plans from chat. Destroy, replace, stop and terminate always need the website.</label></div>`:""}`;
+ $("#lc").onclick=async()=>{try{const d=await api("/channels/link-code",{method:"POST"});$("#lco").innerHTML=`Send this to the bot within ${d.expires_minutes} minutes (one-time):<pre id="lk">link ${esc(d.code)}</pre><button class="sm-btn" id="lcp">Copy</button> ${c.telegram_bot?`<a style="color:var(--ac)" href="https://t.me/${esc(c.telegram_bot)}?start=${esc(d.code)}" target="_blank" rel="noopener">Open Telegram bot</a>`:""}`;$("#lcp").onclick=()=>navigator.clipboard.writeText("link "+d.code).then(()=>toast("Copied"))}catch(e){toast(e.message)}};
+ el.querySelectorAll("[data-u]").forEach(b=>b.onclick=async()=>{await api("/channels/links/"+b.dataset.u,{method:"DELETE"}).catch(e=>toast(e.message));pChannels(el)});
+ const ca=$("#ca");if(ca)ca.onchange=()=>api("/channels/settings",{method:"PUT",body:{chat_approvals:ca.checked}}).catch(e=>{toast(e.message);ca.checked=!ca.checked})}
+async function pPlans(el){const ps=await api("/plans");el.innerHTML=`<h1>Plans</h1>`+(ps.map(p=>`<div class="card"><div class="row"><b class="g">#${p.id} ${esc(p.title)}</b><span class="tag">${esc(p.status)}</span></div><div class="mut sm">${esc(LBL[p.provider]||"")} ${esc(p.region||"")} \u2022 ${ago(p.created)}</div>${p.conversation_id?`<a class="sm" style="color:var(--ac);cursor:pointer" data-c="${p.conversation_id}">Open the chat</a>`:""}</div>`).join("")||'<div class="card mut">No plans yet.</div>');
+ el.querySelectorAll("[data-c]").forEach(a=>a.onclick=()=>openChat(+a.dataset.c))}
+async function pAudit(el){const a=await api("/audit");el.innerHTML=`<h1>Activity log</h1>`+a.map(x=>`<div class="card mut sm">${esc(x.ts)} \u2022 <b>${esc(x.event)}</b> \u2022 user ${esc(x.user_id)}<pre>${esc(JSON.stringify(x.detail))}</pre></div>`).join("")}
+
+/* ---------- start ---------- */
+(function(){const h=location.hash;if(h.startsWith("#token=")){T=h.slice(7);localStorage.t=T;history.replaceState(null,"",location.pathname)}
+ else if(h.startsWith("#error=")){history.replaceState(null,"",location.pathname);window._e=decodeURIComponent(h.slice(7).replace(/\+/g," "))}
+ if(window._e){loginInit().then(()=>{$("#lerr").textContent=window._e})}
+ else if(T)boot();
+ else showLanding()})();
+</script></body></html>

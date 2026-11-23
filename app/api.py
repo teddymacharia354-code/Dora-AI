@@ -1,0 +1,335 @@
+import re
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
+from sqlalchemy import update
+from sqlalchemy.orm import Session
+import json
+from . import aws, azure_cloud, bindings, gcp_cloud, memory, models, secretscan
+from .agent import chat_turn
+from .config import settings
+from .db import get_db
+from .planning import is_expired, plan_digest
+from . import approvals, tfservice
+from .security import (create_token, current_user, decrypt_json, encrypt_json, hash_password,
+                       require_admin, verify_password)
+
+router = APIRouter(prefix="/api")
+EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+
+def _email(v: str) -> str:
+    v = v.strip().lower()
+    if not EMAIL_RE.match(v):
+        raise HTTPException(422, "invalid email")
+    return v
+
+
+# ---------- auth ----------
+class RegisterIn(BaseModel):
+    email: str
+    password: str = Field(min_length=10, max_length=200)
+    org_name: str = Field(min_length=1, max_length=100)
+
+
+class LoginIn(BaseModel):
+    email: str
+    password: str
+
+
+@router.post("/auth/register")
+def register(b: RegisterIn, db: Session = Depends(get_db)):
+    email = _email(b.email)
+    if db.query(models.User).filter_by(email=email).first():
+        raise HTTPException(409, "email already registered")
+    org = models.Org(name=b.org_name.strip())
+    db.add(org)
+    db.flush()
+    u = models.User(email=email, password_hash=hash_password(b.password), org_id=org.id, role="admin")
+    db.add(u)
+    db.flush()
+    models.audit(db, org.id, u.id, "org.created")
+    db.commit()
+    return {"token": create_token(u.id)}
+
+
+@router.post("/auth/login")
+def login(b: LoginIn, db: Session = Depends(get_db)):
+    u = db.query(models.User).filter_by(email=b.email.strip().lower()).first()
+    if not u or not verify_password(b.password, u.password_hash):
+        raise HTTPException(401, "invalid credentials")
+    models.audit(db, u.org_id, u.id, "login")
+    db.commit()
+    return {"token": create_token(u.id)}
+
+
+@router.get("/me")
+def me(u: models.User = Depends(current_user), db: Session = Depends(get_db)):
+    org = db.get(models.Org, u.org_id)
+    name = u.name or u.email.split("@")[0].replace(".", " ").replace("_", " ").title()
+    return {"id": u.id, "email": u.email, "role": u.role, "org": org.name, "name": name,
+            "default_account_id": u.default_account_id, "default_region": u.default_region}
+
+
+# ---------- team ----------
+class MemberIn(BaseModel):
+    email: str
+    password: str = Field(min_length=10, max_length=200)
+    role: str = "member"
+
+
+@router.get("/team/members")
+def members(u: models.User = Depends(current_user), db: Session = Depends(get_db)):
+    return [{"id": x.id, "email": x.email, "role": x.role}
+            for x in db.query(models.User).filter_by(org_id=u.org_id).all()]
+
+
+@router.post("/team/members")
+def add_member(b: MemberIn, u: models.User = Depends(require_admin), db: Session = Depends(get_db)):
+    if b.role not in ("admin", "member"):
+        raise HTTPException(422, "role must be admin or member")
+    email = _email(b.email)
+    if db.query(models.User).filter_by(email=email).first():
+        raise HTTPException(409, "email already registered")
+    n = models.User(email=email, password_hash=hash_password(b.password), org_id=u.org_id, role=b.role)
+    db.add(n)
+    db.flush()
+    models.audit(db, u.org_id, u.id, "member.added", member_id=n.id, role=b.role)
+    db.commit()
+    return {"id": n.id}
+
+
+# ---------- cloud accounts ----------
+class AccountIn(BaseModel):
+    provider: str
+    name: str = Field(min_length=1, max_length=100)
+    region: str = "us-east-1"
+    access_key_id: str = ""
+    secret_access_key: str = ""
+    session_token: str = ""
+    tenant_id: str = ""
+    client_id: str = ""
+    client_secret: str = ""
+    subscription_id: str = ""
+    service_account_json: str = ""
+    shared: bool = False  # private to the person who connects it unless shared with the organization
+
+
+def _acct(a):
+    return {"id": a.id, "provider": a.provider, "name": a.name, "region": a.region,
+            "provider_account_id": a.provider_account_id, "status": a.status,
+            "owner_user_id": a.owner_user_id, "shared": a.shared}
+
+
+@router.get("/accounts")
+def accounts(u: models.User = Depends(current_user), db: Session = Depends(get_db)):
+    return [_acct(a) for a in bindings.usable_accounts(db, u)]  # never lists another user's private account
+
+
+class ShareIn(BaseModel):
+    shared: bool
+
+
+@router.put("/accounts/{aid}/share")
+def share_account(aid: int, b: ShareIn, u: models.User = Depends(current_user), db: Session = Depends(get_db)):
+    a = db.get(models.CloudAccount, aid)
+    if not a or a.org_id != u.org_id or (a.owner_user_id != u.id and not (u.role == "admin" and a.owner_user_id is None)):
+        raise HTTPException(404, "not found")
+    a.shared = b.shared
+    models.audit(db, u.org_id, u.id, "account.shared" if b.shared else "account.unshared", account_id=a.id)
+    db.commit()
+    return _acct(a)
+
+
+@router.post("/accounts")
+def connect(b: AccountIn, u: models.User = Depends(require_admin), db: Session = Depends(get_db)):
+    if b.provider not in ("aws", "azure", "gcp"):
+        raise HTTPException(422, "provider must be aws, azure or gcp")
+    try:
+        if b.provider == "aws":
+            creds = {"access_key_id": b.access_key_id.strip(), "secret_access_key": b.secret_access_key.strip(),
+                     "session_token": b.session_token.strip(), "region": b.region.strip()}
+            pid, region = aws.whoami(creds)["Account"], creds["region"]
+        elif b.provider == "azure":
+            creds = {"tenant_id": b.tenant_id.strip(), "client_id": b.client_id.strip(),
+                     "client_secret": b.client_secret.strip(), "subscription_id": b.subscription_id.strip()}
+            pid, region = azure_cloud.validate(creds)["id"], "global"
+        else:
+            creds = {"service_account_info": json.loads(b.service_account_json)}
+            pid, region = gcp_cloud.validate(creds)["project_id"], "global"
+    except Exception as e:  # message is trimmed; credentials are never included in SDK errors
+        raise HTTPException(400, f"{b.provider} rejected these credentials: {type(e).__name__}: {str(e)[:200]}")
+    a = models.CloudAccount(org_id=u.org_id, provider=b.provider, name=b.name, region=region,
+                            provider_account_id=pid, creds_enc=encrypt_json(creds),
+                            owner_user_id=u.id, shared=bool(b.shared))
+    db.add(a)
+    db.flush()
+    models.audit(db, u.org_id, u.id, "account.connected", account_id=a.id, provider=b.provider, provider_account_id=pid)
+    db.commit()
+    return _acct(a)
+
+
+@router.delete("/accounts/{aid}")
+def revoke(aid: int, u: models.User = Depends(require_admin), db: Session = Depends(get_db)):
+    a = db.get(models.CloudAccount, aid)
+    if not a or a.org_id != u.org_id:
+        raise HTTPException(404, "not found")
+    if u.default_account_id == a.id:
+        u.default_account_id = None
+    a.status, a.creds_enc = "revoked", None  # credentials are destroyed
+    models.audit(db, u.org_id, u.id, "account.revoked", account_id=aid)
+    db.commit()
+    return {"ok": True}
+
+
+# ---------- chat ----------
+class ChatIn(BaseModel):
+    message: str = Field(min_length=1, max_length=20000)
+    conversation_id: int | None = None
+    attachment_ids: list[int] = []
+
+
+@router.post("/chat")
+def chat(b: ChatIn, u: models.User = Depends(current_user), db: Session = Depends(get_db)):
+    if not settings.anthropic_api_key:
+        raise HTTPException(503, "ANTHROPIC_API_KEY is not configured on the server")
+    if b.conversation_id:
+        conv = db.get(models.Conversation, b.conversation_id)
+        if not conv or conv.user_id != u.id:
+            raise HTTPException(404, "conversation not found")
+    else:
+        conv = models.Conversation(org_id=u.org_id, user_id=u.id)
+        db.add(conv)
+        db.commit()  # persist before tools run (tool errors roll back the session)
+    text, found = secretscan.redact(b.message)  # secrets are never stored or sent to the model
+    atts = []
+    for aid in b.attachment_ids[:10]:
+        att = db.get(models.Attachment, aid)
+        if att and att.org_id == u.org_id and att.user_id == u.id:
+            att.conversation_id = conv.id
+            atts.append(att)
+    db.commit()
+    try:
+        reply, plan_ids = chat_turn(db, u, conv, text, atts)
+    except Exception as e:
+        db.rollback()
+        raise HTTPException(502, f"agent error: {type(e).__name__}: {e}")
+    if found:
+        reply = ("Heads up: your message contained " + secretscan.describe(found) +
+                 ". I removed it before saving or using it, and I won't deploy secrets. Rotate it if it was real.\n\n" + reply)
+    memory.save_turn(db, u, conv, text, reply, plan_ids, [a.id for a in atts])
+    return {"conversation_id": conv.id, "reply": reply, "plan_ids": plan_ids, "title": conv.title,
+            "context": bindings.describe(bindings.resolve(db, u, conv))}
+
+
+# ---------- plans & approvals ----------
+def _plan(p):
+    return {"id": p.id, "account_id": p.account_id, "title": p.title, "summary": p.summary, "actions": p.actions,
+            "risks": p.risks, "est_monthly_cost": p.est_monthly_cost, "cost_assumptions": p.cost_assumptions,
+            "needs_confirm": p.needs_confirm, "plan_hash": p.plan_hash, "kind": p.kind, "tf": p.tf, "status": p.status,
+            "approved_by": p.approved_by, "created": p.created.isoformat(),
+            "provider": p.provider, "region": p.region, "retry_of": p.retry_of, "conversation_id": p.conversation_id,
+            "confirm_phrase": f"APPROVE {p.id}" if p.needs_confirm else None}
+
+
+def _get_plan(db, u, pid) -> models.Plan:
+    p = db.get(models.Plan, pid)
+    if not p or p.org_id != u.org_id:
+        raise HTTPException(404, "plan not found")
+    return p
+
+
+@router.get("/plans")
+def plans(u: models.User = Depends(current_user), db: Session = Depends(get_db)):
+    rows = db.query(models.Plan).filter_by(org_id=u.org_id).order_by(models.Plan.id.desc()).limit(100).all()
+    return [_plan(p) for p in rows]
+
+
+@router.get("/plans/{pid}")
+def plan(pid: int, u: models.User = Depends(current_user), db: Session = Depends(get_db)):
+    return _plan(_get_plan(db, u, pid))
+
+
+class ApproveIn(BaseModel):
+    plan_hash: str
+    confirm: str = ""
+
+
+@router.post("/plans/{pid}/approve")
+def approve(pid: int, b: ApproveIn, u: models.User = Depends(require_admin), db: Session = Depends(get_db)):
+    try:
+        return {"job_id": approvals.approve(db, u, pid, b.plan_hash, b.confirm, via="web")}
+    except approvals.ApprovalError as e:
+        raise HTTPException(e.status, e.msg)
+
+
+@router.post("/plans/{pid}/reject")
+def reject(pid: int, u: models.User = Depends(require_admin), db: Session = Depends(get_db)):
+    try:
+        approvals.reject(db, u, pid, via="web")
+    except approvals.ApprovalError as e:
+        raise HTTPException(e.status, e.msg)
+    return {"ok": True}
+
+
+# ---------- jobs ----------
+def _job(j):
+    return {"id": j.id, "plan_id": j.plan_id, "status": j.status, "log": j.log,
+            "verification": j.verification, "attempts": j.attempts, "started": j.started and j.started.isoformat(),
+            "finished": j.finished and j.finished.isoformat()}
+
+
+@router.get("/plans/{pid}/job")
+def plan_job(pid: int, u: models.User = Depends(current_user), db: Session = Depends(get_db)):
+    _get_plan(db, u, pid)
+    j = db.query(models.Job).filter_by(plan_id=pid).order_by(models.Job.id.desc()).first()
+    if not j:
+        raise HTTPException(404, "no job yet")
+    return _job(j)
+
+
+@router.post("/plans/{pid}/cancel")
+def cancel(pid: int, u: models.User = Depends(require_admin), db: Session = Depends(get_db)):
+    _get_plan(db, u, pid)
+    j = db.query(models.Job).filter_by(plan_id=pid).order_by(models.Job.id.desc()).first()
+    if not j or j.status not in ("queued", "running"):
+        raise HTTPException(409, "no running job")
+    j.cancel_requested = True
+    models.audit(db, u.org_id, u.id, "job.cancel_requested", job_id=j.id)
+    db.commit()
+    return {"ok": True}
+
+
+@router.get("/audit")
+def audit_log(u: models.User = Depends(current_user), db: Session = Depends(get_db)):
+    rows = db.query(models.Audit).filter_by(org_id=u.org_id).order_by(models.Audit.id.desc()).limit(100).all()
+    return [{"id": a.id, "user_id": a.user_id, "event": a.event, "detail": a.detail, "ts": a.ts.isoformat()}
+            for a in rows]
+
+
+# ---------- terraform ----------
+class TfProposeIn(BaseModel):
+    account_id: int
+    workspace: str
+    files: dict = {}
+    mode: str = "apply"
+    title: str = ""
+    summary: str = ""
+
+
+@router.post("/tf/propose")
+def tf_propose(b: TfProposeIn, u: models.User = Depends(current_user), db: Session = Depends(get_db)):
+    a = db.get(models.CloudAccount, b.account_id)
+    if not a or a.org_id != u.org_id or a.status != "active":
+        raise HTTPException(404, "account not found")
+    try:
+        p = tfservice.propose(db, u, a, b.workspace, b.files, b.mode, b.title, b.summary)
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+    return _plan(p)
+
+
+@router.get("/tf/workspaces")
+def tf_workspaces(u: models.User = Depends(current_user), db: Session = Depends(get_db)):
+    rows = db.query(models.TfWorkspace).filter_by(org_id=u.org_id).all()
+    return [{"id": w.id, "name": w.name, "account_id": w.account_id, "files": w.files,
+             "has_state": bool(w.state_enc), "state_serial": w.state_serial} for w in rows]
