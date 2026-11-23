@@ -775,19 +775,24 @@ async function refreshCtx(){
  try{
   const query=CONV&&CONV.id?"?conversation_id="+encodeURIComponent(CONV.id):"";
   CTX=await api("/context"+query);
-  const active=CTX.active||{};
+  const a=CTX.active||{};
   const who=$("#who");
   if(who){
-   who.innerHTML=`<b>${esc(ME&&(ME.name||ME.email)||"Dora user")}</b><span>${esc(active.label||"No account connected")}</span>`;
+   who.innerHTML=`<b>${esc(ME&&(ME.name||ME.email)||"Dora user")}</b><span>${esc(a.label||"No account connected")}</span>`;
   }
   if(CONV){
-   CONV.context=active.account_id?{
-    account_id:active.account_id,provider:active.provider,
-    name:active.name,region:active.region
+   CONV.context=a.account_id?{
+    account_id:a.account_id,provider:a.provider,
+    name:a.name,region:a.region
    }:null;
+   const label=a.label||"No account connected";
    const button=$("#ctxb");
-   if(button)button.textContent=active.label||"No account connected";
+   if(button)button.textContent=label;
+   const context=$("#ctx");
+   if(context)context.innerHTML=ctxLabel();
   }
+  $("#items").innerHTML=NAV.map(([k,t,s,ic])=>`<button class="it" data-k="${k}"><span class="ic"><svg viewBox="0 0 24 24">${I[ic]}</svg></span><span><b>${t}</b><span>${k==="accounts"?(a&&a.name?esc((LBL[a.provider]||"")+" \\u2022 "+(a.region||"set region")):"Connect AWS, Azure or GCP"):s}</span></span></button>`).join("");
+  $("#items .it").forEach(b=>b.onclick=()=>openPage(b.dataset.k));
  }catch(error){
   CTX=null;
   const who=$("#who");
