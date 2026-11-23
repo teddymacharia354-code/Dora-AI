@@ -3,6 +3,8 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Dora</title>
 <link rel="icon" href="/static/dora-icon.png">
+<link rel="manifest" href="/static/manifest.webmanifest">
+<meta name="theme-color" content="#07111f">
 <style>
 :root{--bg:#fff;--panel:#fff;--tx:#111;--mut:#667085;--sf:#f5f5f5;--bd:#e5e5e5;--ac:#8b5cf6;--acfg:#fff;--ok:#16a34a;--okfg:#fff;--bad:#b42318;--warn:#b45309;--card:#fff;--ring:#8764d8}
 :root[data-theme=dark]{--bg:#100f14;--panel:#16151b;--tx:#fff;--mut:#8e8e9a;--sf:#1c1c24;--bd:#2a2a32;--ok:#26d367;--okfg:#06210f;--bad:#f87171;--warn:#fbbf24;--card:#100f14;--ring:#8b5cf6}
@@ -437,7 +439,23 @@ body{overflow:hidden}
  #workspaceMenu{display:block}
 }
 
+
+#connectionStatus{
+ position:fixed;top:14px;right:16px;z-index:220;
+ display:flex;align-items:center;gap:8px;padding:8px 12px;
+ border:1px solid rgba(151,190,226,.24);border-radius:999px;
+ background:rgba(10,25,43,.92);color:#eaf3ff;
+ box-shadow:0 6px 22px rgba(0,0,0,.2);
+ font:600 12px/1.2 Inter,system-ui,sans-serif;
+ backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);
+}
+#connectionStatus .dot{width:8px;height:8px;border-radius:50%;background:#e0a33b;flex:none}
+#connectionStatus[data-state="online"] .dot{background:#35cf83}
+#connectionStatus[data-state="offline"] .dot{background:#f07878}
+#connectionStatus[data-state="unreachable"] .dot{background:#e0a33b}
+@media(max-width:520px){#connectionStatus{top:62px;right:10px;padding:7px 10px;font-size:11px}}
 </style></head><body>
+<div id="connectionStatus" data-state="checking" role="status" aria-live="polite"><span class="dot"></span><span id="connectionStatusText">Checking Dora connection…</span></div>
 
 <div id="landing" class="landing-screen hide">
  <div class="sky" aria-hidden="true">
@@ -531,6 +549,49 @@ const NAV=[["library","Library","Saved resources & templates","lib"],["memories"
 /* ---------- theme ---------- */
 function theme(m){if(m)localStorage.th=m;const v=localStorage.th||"auto";document.documentElement.dataset.theme=v==="auto"?(matchMedia("(prefers-color-scheme:dark)").matches?"dark":"light"):v}
 theme();matchMedia("(prefers-color-scheme:dark)").addEventListener("change",()=>theme());
+
+/* ---------- offline shell + real backend reachability ---------- */
+function setConnectionState(state,label){
+ const el=$("#connectionStatus"),textEl=$("#connectionStatusText");
+ if(!el||!textEl)return;
+ el.dataset.state=state;
+ textEl.textContent=label;
+}
+let connectionCheckRunning=false;
+async function checkDoraConnection(){
+ if(connectionCheckRunning)return;
+ if(!navigator.onLine){
+  setConnectionState("offline","Offline · saved app shell");
+  return;
+ }
+ connectionCheckRunning=true;
+ const controller=new AbortController();
+ const timeout=setTimeout(()=>controller.abort(),5000);
+ try{
+  const response=await fetch("/health",{method:"GET",cache:"no-store",headers:{Accept:"application/json"},signal:controller.signal});
+  if(!response.ok)throw new Error("Health check failed");
+  const result=await response.json();
+  if(result&&result.ok===true)setConnectionState("online","Online · Dora reachable");
+  else throw new Error("Unexpected health response");
+ }catch{
+  setConnectionState("unreachable","Server unavailable · local shell");
+ }finally{
+  clearTimeout(timeout);
+  connectionCheckRunning=false;
+ }
+}
+window.addEventListener("online",checkDoraConnection);
+window.addEventListener("offline",()=>setConnectionState("offline","Offline · saved app shell"));
+document.addEventListener("visibilitychange",()=>{if(!document.hidden)checkDoraConnection()});
+checkDoraConnection();
+setInterval(checkDoraConnection,30000);
+
+if("serviceWorker" in navigator && window.isSecureContext){
+ navigator.serviceWorker.register("/service-worker.js",{scope:"/"})
+  .then(()=>checkDoraConnection())
+  .catch(error=>console.warn("Dora offline shell registration failed:",error));
+}
+
 
 /* ---------- login ---------- */
 let REG=false;
