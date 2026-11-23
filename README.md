@@ -35,7 +35,7 @@ If the device has no Gemini Nano (unsupported browser), Dora still answers offli
 ## Firebase services used
 
 - **Firebase AI Logic hybrid SDK** (`firebase/ai`, `getGenerativeModel` with `mode`), Gemini Developer API backend
-- **App Check** (reCAPTCHA Enterprise or v3; debug token for local development). Required: AI Logic rejects calls without it
+- **App Check** (optional in code: reCAPTCHA Enterprise, v3 or the debug provider). Currently **not enforced** for the demo, because reCAPTCHA Enterprise / Fraud Defense needs billing; turning it on is a config change only
 - **Remote Config** for `cloud_model` and `snapshot_minutes`
 - **Google Analytics for Firebase** events: `cloud_turn`, `offline_turn`, `offline_ai_enabled`
 - PWA: service worker caches the app shell and Firebase modules so Dora opens with no network
@@ -45,8 +45,8 @@ The FastAPI backend never sees a Gemini key. It runs the tools (inspection, plan
 ## Hybrid AI setup
 
 1. Firebase console > your project > **AI Logic** > Get started > Gemini Developer API.
-2. **App Check** > register the web app with reCAPTCHA Enterprise (or v3), add your domain, put the site key in `APPCHECK_RECAPTCHA_ENTERPRISE_KEY` (or `APPCHECK_RECAPTCHA_V3_KEY`). Then enforce App Check for AI Logic.
-3. Local development: App Check > Manage debug tokens > add one, put it in `APPCHECK_DEBUG_TOKEN`. Never set it on a public host.
+2. **App Check (optional).** With no key set, Dora sends no App Check token, so in Firebase console > App Check > APIs, Firebase AI Logic must be **Unenforced**. To use it: put a reCAPTCHA Enterprise site key in `APPCHECK_RECAPTCHA_ENTERPRISE_KEY` (needs billing), or for development add a token under App Check > Apps > Manage debug tokens and set `APPCHECK_DEBUG_TOKEN` (never on a public host). Then enforce.
+3. Any of these can be added later without code changes.
 4. Offline AI: desktop Chrome 139+ with the Prompt API. Open the status pill in the chat header and click **Enable offline AI** to download Gemini Nano.
 5. Using your own Firebase project? Set the `FIREBASE_*` values in `.env` (web config values are public identifiers, not secrets).
 
@@ -135,7 +135,7 @@ What is **NOT** built yet (the UI/agent say so honestly): WhatsApp/Telegram/Slac
 cp .env.example .env
 python3 -c "import secrets;print('JWT_SECRET='+secrets.token_urlsafe(48))"        # paste into .env
 python3 -c "from cryptography.fernet import Fernet;print('FERNET_KEY='+Fernet.generate_key().decode())"  # paste
-# Firebase web config defaults are built in; add an App Check site key (see Hybrid AI setup). GROQ_API_KEY only for chat channels.
+# Firebase web config defaults are built in; App Check is optional (see Hybrid AI setup). GROQ_API_KEY only for chat channels.
 docker compose up --build   # runs: db -> migrate -> api + worker
 # open http://localhost:8000
 docker compose run --rm api pytest -q      # unit tests

@@ -149,12 +149,17 @@ async function loadFirebase() {
     import(`${FB}/firebase-app.js`), import(`${FB}/firebase-ai.js`), import(`${FB}/firebase-app-check.js`)]);
   const app = appMod.initializeApp(H.cfg.firebase);
   const k = H.cfg.appcheck || {};
-  if (k.debug_token) self.FIREBASE_APPCHECK_DEBUG_TOKEN = k.debug_token; // local development only
-  try {
-    const provider = k.enterprise_key ? new acMod.ReCaptchaEnterpriseProvider(k.enterprise_key)
-      : new acMod.ReCaptchaV3Provider(k.v3_key || "debug-token-only");
-    acMod.initializeAppCheck(app, { provider, isTokenAutoRefreshEnabled: true });
-  } catch (e) { console.warn("App Check", e); }
+  // App Check is optional: only initialized when a site key or a debug token is configured.
+  // With nothing configured, requests go out without a token (works only while App Check is NOT enforced for AI Logic).
+  if (k.enterprise_key || k.v3_key || k.debug_token) {
+    if (k.debug_token) self.FIREBASE_APPCHECK_DEBUG_TOKEN = k.debug_token; // debug provider, local development only
+    try {
+      const provider = k.enterprise_key ? new acMod.ReCaptchaEnterpriseProvider(k.enterprise_key)
+        : new acMod.ReCaptchaV3Provider(k.v3_key || "debug-token-only");
+      acMod.initializeAppCheck(app, { provider, isTokenAutoRefreshEnabled: true });
+      H.appCheck = k.enterprise_key ? "enterprise" : k.v3_key ? "recaptcha-v3" : "debug";
+    } catch (e) { console.warn("App Check", e); }
+  } else H.appCheck = "off";
   // Remote Config: change the cloud model or snapshot interval without redeploying.
   try {
     const rcMod = await import(`${FB}/firebase-remote-config.js`);
@@ -304,7 +309,7 @@ export async function turn({ text, conversationId, attachmentIds = [], onStep })
   catch (e) {
     if (!navigator.onLine) { setOnline(false); return offlineTurn(text); }
     const m = String(e.message || e);
-    if (/App Check/i.test(m)) throw new Error("Cloud AI is blocked by Firebase App Check. Register this site in Firebase console → App Check (reCAPTCHA) or add a debug token, then try again.");
+    if (/App Check/i.test(m)) throw new Error("Cloud AI is blocked by Firebase App Check. In Firebase console → App Check → APIs, set Firebase AI Logic to Unenforced, or add a debug token (APPCHECK_DEBUG_TOKEN).");
     throw new Error("AI error: " + m);
   }
   track("cloud_turn", { plans: r.planIds.length });
