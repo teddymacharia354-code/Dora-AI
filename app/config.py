@@ -6,8 +6,8 @@ class Settings:
     database_url = os.getenv("DATABASE_URL", "sqlite:///./dora.db")
     jwt_secret = os.getenv("JWT_SECRET", "")
     fernet_key = os.getenv("FERNET_KEY", "")
+    # Optional: only for the server-side loop used by chat channels. The web app's AI runs on Firebase AI Logic.
     groq_api_key = os.getenv("GROQ_API_KEY", "")
-    anthropic_api_key = groq_api_key  # alias: old checks still pass
     model = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
     token_ttl = int(os.getenv("TOKEN_TTL_SECONDS", "28800"))
     plan_ttl_hours = int(os.getenv("PLAN_TTL_HOURS", "24"))
@@ -34,7 +34,6 @@ class Settings:
     s3_secret_access_key = os.getenv("S3_SECRET_ACCESS_KEY", "")
     max_upload_bytes = int(os.getenv("MAX_UPLOAD_BYTES", str(5 * 1024 * 1024)))
     # ---- v3: agent ----
-    agent_web_search = os.getenv("AGENT_WEB_SEARCH", "true").lower() == "true"
     recent_messages = int(os.getenv("MEMORY_RECENT_MESSAGES", "10"))  # kept in FULL detail per chat
     summary_batch = int(os.getenv("MEMORY_SUMMARY_BATCH", "4"))        # fold older messages in batches of this size
     # ---- v3: social login (buttons appear only when configured) ----
@@ -42,6 +41,22 @@ class Settings:
     google_client_secret = os.getenv("GOOGLE_CLIENT_SECRET", "")
     github_client_id = os.getenv("GITHUB_CLIENT_ID", "")
     github_client_secret = os.getenv("GITHUB_CLIENT_SECRET", "")
+
+    # ---- Firebase AI Logic (hybrid on-device + cloud). Web config values are public identifiers, not secrets. ----
+    firebase_api_key = (os.getenv("FIREBASE_API_KEY") or "AIzaSyCr_n5nSwD2w7iiKRhCZ_2hEyhPhVlwXds")
+    firebase_auth_domain = (os.getenv("FIREBASE_AUTH_DOMAIN") or "dora-ai-6ccc9.firebaseapp.com")
+    firebase_project_id = (os.getenv("FIREBASE_PROJECT_ID") or "dora-ai-6ccc9")
+    firebase_storage_bucket = (os.getenv("FIREBASE_STORAGE_BUCKET") or "dora-ai-6ccc9.firebasestorage.app")
+    firebase_messaging_sender_id = (os.getenv("FIREBASE_MESSAGING_SENDER_ID") or "522506758567")
+    firebase_app_id = (os.getenv("FIREBASE_APP_ID") or "1:522506758567:web:88c62ea4a4b255ed7a6e82")
+    firebase_measurement_id = (os.getenv("FIREBASE_MEASUREMENT_ID") or "G-D6E325PBNZ")
+    # App Check (required by Firebase AI Logic). Production: reCAPTCHA Enterprise site key.
+    # Local development: a debug token registered in the Firebase console. NEVER set the debug token on a public host.
+    appcheck_recaptcha_enterprise_key = os.getenv("APPCHECK_RECAPTCHA_ENTERPRISE_KEY", "")
+    appcheck_recaptcha_v3_key = os.getenv("APPCHECK_RECAPTCHA_V3_KEY", "")
+    appcheck_debug_token = os.getenv("APPCHECK_DEBUG_TOKEN", "")
+    cloud_model = (os.getenv("FIREBASE_CLOUD_MODEL") or "gemini-3.5-flash")
+    snapshot_minutes = int(os.getenv("SNAPSHOT_MINUTES") or "5")
 
     def validate(self):
         if len(self.jwt_secret) < 32:

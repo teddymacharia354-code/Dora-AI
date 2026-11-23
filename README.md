@@ -1,22 +1,78 @@
-# Dora-AI
+# Dora AI
 
-**Build anything on cloud, just by chatting.**
+**Build anything on cloud, just by chatting. Even when you're offline.**
 
-Built by Teddy Macharia, Kenya.
+Built by Teddy Macharia, Nyahururu, Kenya. Licensed under Apache 2.0.
 
-> Self-host free. Dora Cloud (hosted) coming soon.
+Dora is an AI cloud engineer. You chat, Dora plans, you approve, Dora deploys on AWS, Azure or GCP. Nothing is ever created without your approval.
 
-Dora is an AI cloud engineer. You chat, Dora plans, you approve, Dora deploys on AWS / Azure / GCP. Works on Web, WhatsApp, Telegram and Slack.
+**Built for #BuildHybridAI 2026 with the Firebase AI Logic hybrid SDK.**
 
-**Built for #BuildHybridAI 2026 with Firebase AI Logic.**
+## Why hybrid
+
+Cloud engineers lose connectivity all the time: on a matatu, during a power cut, on a flight, on an expensive mobile data plan. Dora keeps working:
+
+| | Online | Offline |
+|---|---|---|
+| AI | Gemini in the cloud through Firebase AI Logic (`InferenceMode.ONLY_IN_CLOUD`) with function calling to Dora's tools | Gemini Nano on the device (`InferenceMode.ONLY_ON_DEVICE`, Chrome Prompt API) with a JSON `responseConstraint` |
+| Your cloud | Live read-only inspection of AWS, Azure, GCP | Answers from the last encrypted snapshot, clearly labelled with its time |
+| Build requests | Plan, then wait for approval | Saved as a draft on the device. Nothing is created |
+| Reconnect | Dora takes a fresh snapshot, shows what changed while you were away and asks whether to continue each draft | |
+
+Every Dora reply shows where it came from: **Cloud • Gemini**, **On-device • Gemini Nano** or **Offline • from snapshot**.
+
+## How the offline flow works
+
+1. **Snapshots while online.** Every few minutes (`SNAPSHOT_MINUTES`, overridable with Remote Config) the browser calls `GET /api/hybrid/snapshot`, a read-only inspection of all connected accounts compacted into short rows. Dora keeps exactly two: `current` and `previous`. A new snapshot replaces the oldest, so storage never grows.
+2. **Stored encrypted.** Snapshots and drafts live in IndexedDB, encrypted with AES-GCM using a non-extractable WebCrypto key, separated per user and wiped on sign-out.
+3. **Offline questions.** "What's running in my AWS?" is answered by Gemini Nano from the relevant snapshot rows, prefixed with "You're offline. From your last snapshot (time)".
+4. **Offline build requests.** "Create a portfolio website" is classified by Nano (`intent: build`) and saved as a draft. Dora never approves or deploys offline.
+5. **Back online.** A `/health` probe plus browser online events detect the reconnect. Dora takes a fresh snapshot, diffs it against the old one (new, removed and changed resources), sends a notification and shows a "You're back online" dialog with the drafts: **Continue**, **Discard** or **Later**.
+6. **Continue = re-plan with fresh data.** The draft is sent to cloud Gemini with an instruction to check the current cloud first, then propose a plan. You still approve it as normal.
+
+If the device has no Gemini Nano (unsupported browser), Dora still answers offline with a deterministic summary from the snapshot and still saves drafts.
+
+## Firebase services used
+
+- **Firebase AI Logic hybrid SDK** (`firebase/ai`, `getGenerativeModel` with `mode`), Gemini Developer API backend
+- **App Check** (optional in code: reCAPTCHA Enterprise, v3 or the debug provider). Currently **not enforced** for the demo, because reCAPTCHA Enterprise / Fraud Defense needs billing; turning it on is a config change only
+- **Remote Config** for `cloud_model` and `snapshot_minutes`
+- **Google Analytics for Firebase** events: `cloud_turn`, `offline_turn`, `offline_ai_enabled`
+- PWA: service worker caches the app shell and Firebase modules so Dora opens with no network
+
+The FastAPI backend never sees a Gemini key. It runs the tools (inspection, plans, OpenTofu) and enforces the approval rules; the model runs in Firebase (cloud) or in Chrome (device).
+
+## Hybrid AI setup
+
+1. Firebase console > your project > **AI Logic** > Get started > Gemini Developer API.
+2. **App Check (optional).** With no key set, Dora sends no App Check token, so in Firebase console > App Check > APIs, Firebase AI Logic must be **Unenforced**. To use it: put a reCAPTCHA Enterprise site key in `APPCHECK_RECAPTCHA_ENTERPRISE_KEY` (needs billing), or for development add a token under App Check > Apps > Manage debug tokens and set `APPCHECK_DEBUG_TOKEN` (never on a public host). Then enforce.
+3. Any of these can be added later without code changes.
+4. Offline AI: desktop Chrome 139+ with the Prompt API. Open the status pill in the chat header and click **Enable offline AI** to download Gemini Nano.
+5. Using your own Firebase project? Set the `FIREBASE_*` values in `.env` (web config values are public identifiers, not secrets).
+
+Try it: chat online, open DevTools > Network > Offline, ask "what's running in my AWS?" and "create a portfolio website", then go back online.
+
+## What was built during the hackathon
+
+- Moved Dora's web AI from a server-side Groq loop to Firebase AI Logic (cloud Gemini with function calling, on-device Gemini Nano offline)
+- `/api/hybrid/*` endpoints: turn start/finish, tool execution, snapshot
+- Encrypted snapshot rotation, offline drafts, reconnect diff and resume flow, source badges, PWA
+- App Check, Remote Config and Analytics integration
+- Tests in `tests/test_hybrid.py`; fixed a UI crash (`refreshCtx` missing) and a failing core test
+- Telegram, Slack and WhatsApp channels still use the optional server-side Groq loop (`GROQ_API_KEY`)
+
+## Platform status
+
+- Web: hybrid (cloud + on-device). Chat channels: cloud only.
+- Future work: Firestore sync of drafts across devices (needs Firebase Auth), Android with on-device Gemini.
 
 ---
-# Dora (MVP slice 1): approval-gated AI cloud engineer for AWS
+# Engineering details (slices 1 to 5)
 
 What is **real** in this build:
 - Auth, organizations, admin/member roles, per-org isolation of every query
 - AWS account connect (validated with STS), credentials **Fernet-encrypted at rest**, revoke destroys them
-- Claude agent with tools: list accounts, read-only inspection (`cloud_inspect`), `propose_plan`
+- AI agent with tools: list accounts, read-only inspection (`cloud_inspect`), `propose_plan`
 - Agent **cannot execute**. Execution only happens when an **admin approves** a plan:
   - approval bound to a SHA-256 hash of (account + actions); executor re-checks the hash before running
   - atomic proposed->approved transition (no double execution), 24h plan expiry
@@ -31,7 +87,7 @@ What is **real** in this build:
     the in-flight one is re-run (all catalog actions are idempotent). After 3 interruptions the job is failed for human review
   - Schema managed by Alembic (`0001` initial, `0002` job leases); the API refuses to start on an unmigrated DB
 
-What is **NOT** built yet (the UI/agent say so honestly): WhatsApp/Telegram/Slack/GitHub, Terraform/IaC, monitoring, cost analytics, scheduled jobs, billing, multilingual UI beyond what Claude does in chat, MFA/SSO.
+What is **NOT** built yet (the UI/agent say so honestly): WhatsApp/Telegram/Slack/GitHub, Terraform/IaC, monitoring, cost analytics, scheduled jobs, billing, MFA/SSO.
 
 - **Slice 3: Azure and GCP providers** (same approval, queue, execute, verify flow)
   - Azure (service principal): inspect resource groups, storage accounts (public access/TLS), VMs (power state), NSGs open to the internet.
@@ -79,7 +135,7 @@ What is **NOT** built yet (the UI/agent say so honestly): WhatsApp/Telegram/Slac
 cp .env.example .env
 python3 -c "import secrets;print('JWT_SECRET='+secrets.token_urlsafe(48))"        # paste into .env
 python3 -c "from cryptography.fernet import Fernet;print('FERNET_KEY='+Fernet.generate_key().decode())"  # paste
-# add ANTHROPIC_API_KEY in .env
+# Firebase web config defaults are built in; App Check is optional (see Hybrid AI setup). GROQ_API_KEY only for chat channels.
 docker compose up --build   # runs: db -> migrate -> api + worker
 # open http://localhost:8000
 docker compose run --rm api pytest -q      # unit tests
@@ -152,7 +208,7 @@ Then Channels tab > Generate link code > send `link CODE` to the bot. Try: "audi
 after enabling chat approvals.
 
 ## Layout
-`app/agent.py` Claude loop + tools · `app/actions.py` allowlisted actions + verify · `app/executor.py` gated runner
+`app/agent.py` agent tools + prompts · `app/hybrid_api.py` hybrid endpoints · `app/static/hybrid.js` Firebase AI Logic client · `app/actions.py` allowlisted actions + verify · `app/executor.py` gated runner
 `app/channels.py` + `channels_api.py` chat channels · `app/approvals.py` shared approval path · `app/terraform.py` runner · `app/tfpolicy.py` HCL policy · `app/tfservice.py` plan creation · `app/worker.py` durable queue worker · `migrations/` Alembic · `app/api.py` REST · `app/aws.py` / `azure_cloud.py` / `gcp_cloud.py` providers · `app/security.py` auth/encryption · `app/static/index.html` UI
 
 ## Next slices (suggested order)

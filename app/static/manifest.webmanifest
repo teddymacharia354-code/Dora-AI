@@ -1,0 +1,10 @@
+{
+  "name": "Dora - AI cloud engineer",
+  "short_name": "Dora",
+  "description": "Build on AWS, Azure and Google Cloud by chatting. Works offline with Gemini Nano.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#100f14",
+  "theme_color": "#8b5cf6",
+  "icons": [{ "src": "/static/dora-icon.png", "sizes": "192x192", "type": "image/png", "purpose": "any" }]
+}

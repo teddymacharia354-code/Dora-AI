@@ -1,6 +1,6 @@
 # Test script (the 10 scenarios)
 
-Setup: `cp .env.example .env`, fill `JWT_SECRET`, `FERNET_KEY`, `ANTHROPIC_API_KEY`, then
+Setup: `cp .env.example .env`, fill `JWT_SECRET`, `FERNET_KEY`, an App Check key (README > Hybrid AI setup), then
 `docker compose up --build -d` and `curl localhost:8000/health` -> `{"ok":true}`. Open http://localhost:8000.
 Automated: `docker compose run --rm api pytest -q` (new: tests/test_v3_*.py).
 

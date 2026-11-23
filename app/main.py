@@ -10,6 +10,7 @@ from .api import router
 from .channels_api import router as channels_router
 from .oauth import router as oauth_router
 from .v3_api import router as v3_router
+from .hybrid_api import router as hybrid_router
 from fastapi.staticfiles import StaticFiles
 
 
@@ -30,6 +31,7 @@ app.include_router(router)
 app.include_router(channels_router)
 app.include_router(oauth_router)
 app.include_router(v3_router)
+app.include_router(hybrid_router)
 _STATIC = os.path.join(os.path.dirname(__file__), "static")
 
 
@@ -44,3 +46,15 @@ def health():
 @app.get("/")
 def index():
     return FileResponse(os.path.join(_STATIC, "index.html"))
+
+
+@app.get("/sw.js")
+def service_worker():
+    # Served from the root so it can cache the whole app for offline mode.
+    return FileResponse(os.path.join(_STATIC, "sw.js"), media_type="text/javascript",
+                        headers={"Cache-Control": "no-cache", "Service-Worker-Allowed": "/"})
+
+
+@app.get("/manifest.webmanifest")
+def manifest():
+    return FileResponse(os.path.join(_STATIC, "manifest.webmanifest"), media_type="application/manifest+json")
