@@ -1,3 +1,16 @@
+# Dora Hybrid
+
+**Build anything on cloud, just by chatting.**
+
+Built by Teddy Macharia,Kenya.
+
+> Self-host free. Dora Cloud (hosted) coming soon.
+
+Dora is an AI cloud engineer. You chat, Dora plans, you approve, Dora deploys on AWS / Azure / GCP. Works on Web, WhatsApp, Telegram and Slack.
+
+**Built for #BuildHybridAI 2026 with Firebase AI Logic.**
+
+---
 # Dora (MVP slice 1): approval-gated AI cloud engineer for AWS
 
 What is **real** in this build:
