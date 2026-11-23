@@ -2,7 +2,7 @@
 
 **Build anything on cloud, just by chatting.**
 
-Built by Teddy Macharia,Kenya.
+Built by Teddy Macharia, Kenya.
 
 > Self-host free. Dora Cloud (hosted) coming soon.
 
