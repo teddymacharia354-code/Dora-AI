@@ -1,0 +1,19 @@
+{
+  "id": "/",
+  "name": "Dora — AI Cloud Engineer",
+  "short_name": "Dora",
+  "description": "Your AI cloud engineering workspace.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#07111f",
+  "theme_color": "#07111f",
+  "icons": [
+    {
+      "src": "/static/dora-icon.png",
+      "sizes": "any",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
