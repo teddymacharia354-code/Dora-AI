@@ -1,4 +1,4 @@
-# Dora Hybrid
+# Dora-AI
 
 **Build anything on cloud, just by chatting.**
 
