@@ -242,8 +242,9 @@ def handle(db, row):
         return _approval_cmd(db, user, cmd, args, reply)
     if not text:
         return
-    if not settings.anthropic_api_key:
-        return reply("The AI engine is not configured on this server.")
+    if not settings.groq_api_key:
+        return reply("Chat in this channel isn't enabled on this server yet. Use the Dora web app, or ask your admin "
+                     "to set GROQ_API_KEY. Commands like plans, status and approve still work.")
     conv = db.get(models.Conversation, link.conversation_id) if link.conversation_id else None
     if not conv or conv.user_id != user.id:
         conv = models.Conversation(org_id=user.org_id, user_id=user.id, channel=row.channel, updated=now())

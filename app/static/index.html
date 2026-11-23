@@ -3,6 +3,8 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Dora</title>
 <link rel="icon" href="/static/dora-icon.png">
+<link rel="manifest" href="/manifest.webmanifest"><meta name="theme-color" content="#8b5cf6">
+<script type="module" src="/static/hybrid.js"></script>
 <style>
 :root{--bg:#fff;--panel:#fff;--tx:#111;--mut:#667085;--sf:#f5f5f5;--bd:#e5e5e5;--ac:#8b5cf6;--acfg:#fff;--ok:#16a34a;--okfg:#fff;--bad:#b42318;--warn:#b45309;--card:#fff;--ring:#8764d8}
 :root[data-theme=dark]{--bg:#100f14;--panel:#16151b;--tx:#fff;--mut:#8e8e9a;--sf:#1c1c24;--bd:#2a2a32;--ok:#26d367;--okfg:#06210f;--bad:#f87171;--warn:#fbbf24;--card:#100f14;--ring:#8b5cf6}
@@ -67,6 +69,13 @@ pre{display:block;white-space:pre-wrap;word-break:break-word;padding:10px;margin
 .row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.row>.g{flex:1}
 .f{width:100%;height:42px;border:1px solid var(--bd);background:var(--sf);border-radius:8px;padding:0 12px;margin:4px 0;outline:none}textarea.f{height:auto;padding:10px}
 .tag{font-size:12px;padding:2px 9px;border-radius:99px;border:1px solid var(--bd);color:var(--mut)}
+/* hybrid AI: connection bar, status pill, model badge */
+body.offline{padding-top:32px}#netbar{position:fixed;top:0;left:0;right:0;z-index:60;padding:7px 14px;font-size:13px;text-align:center;background:var(--warn);color:#111;font-weight:600}
+.hpill{display:inline-flex;align-items:center;gap:6px;font-size:12px;padding:2px 10px;border-radius:99px;border:1px solid var(--bd);color:var(--mut);background:var(--sf);cursor:pointer;margin-left:6px}
+.hpill i{width:8px;height:8px;border-radius:50%;background:var(--ok);display:inline-block}.hpill.off i{background:var(--warn)}
+.src{display:inline-block;margin-left:8px;font-size:11px;font-weight:600;padding:1px 8px;border-radius:99px;border:1px solid var(--bd);color:var(--mut);vertical-align:middle}
+.src.dev{border-color:var(--ok);color:var(--ok)}.src.cl{border-color:var(--ac);color:var(--ac)}.src.no{border-color:var(--warn);color:var(--warn)}
+.dlist .card{margin:8px 0}.dcard{border:1px solid rgba(255,255,255,.14);border-radius:12px;padding:10px 12px;margin:8px 0;background:rgba(255,255,255,.05);color:inherit}.dcard .mut{color:var(--mut)}.diff li{margin:2px 0}
 .mask{position:fixed;inset:0;background:#0008;z-index:50;display:grid;place-items:center;padding:16px}
 .modal{background:var(--panel);border:1px solid var(--bd);border-radius:14px;padding:20px;width:min(640px,100%);max-height:90vh;overflow:auto}
 .empty{text-align:center;margin:8vh auto 0;max-width:520px}.empty img{width:92px;border-radius:22px}.empty h2{margin:14px 0 4px}
@@ -684,8 +693,15 @@ function showLandingLogin(){
  };
 
 /* ---------- boot / sidebar ---------- */
+async function bootOffline(me){ME=me;$("#login").classList.add("hide");$("#landing").classList.add("hide");$("#app").classList.remove("hide");
+ $("#av").textContent=(ME.name||ME.email).split(/\s+/).map(w=>w[0]).join("").slice(0,2).toUpperCase();
+ $("#lists").innerHTML='<div class="mut sm" style="padding:8px">Offline: your chats will appear when you reconnect.</div>';
+ CONV={id:null,title:"Offline",created:null,context:null};renderChat({...CONV,messages:[],plans:{},attachments:{}},true);showChatMode(true);
+ const H=await hyb();H.onStatus(s=>{HST=s;drawHybrid();if(s.online&&!bootOffline.done){bootOffline.done=1;location.reload()}});H.start(ME)}
 async function boot(){
- try{ME=await api("/me")}catch{return loginInit()}
+ try{ME=await api("/me");localStorage.dora_me=JSON.stringify(ME)}
+ catch(e){const cached=T&&localStorage.dora_me;if(!(cached&&(e instanceof TypeError||!navigator.onLine)))return loginInit();return bootOffline(JSON.parse(cached))}
+ hyb().then(H=>{H.onStatus(s=>{HST=s;drawHybrid()});H.start(ME)});
  $("#login").classList.add("hide");
  $("#landing").classList.add("hide");
  $("#app").classList.remove("hide");
@@ -710,6 +726,10 @@ async function boot(){
   await send();
  }
 }
+async function refreshCtx(){try{CTX=await api("/context"+(CONV&&CONV.id?"?conversation_id="+CONV.id:""))}catch{}
+ const a=CTX&&CTX.active;$("#who").innerHTML=`<b>${esc(ME.name||ME.email)}</b><span>${a&&a.name?esc(a.name)+" \u2022 Active":"No account connected"}</span>`;
+ $("#items").innerHTML=NAV.map(([k,t,s,ic])=>`<button class="it" data-k="${k}"><span class="ic"><svg viewBox="0 0 24 24">${I[ic]}</svg></span><span><b>${t}</b><span>${k==="accounts"?(a&&a.name?esc((LBL[a.provider]||"")+" \u2022 "+(a.region||"set region")):"Connect AWS, Azure or GCP"):s}</span></span></button>`).join("");
+ $$("#items .it").forEach(b=>b.onclick=()=>openPage(b.dataset.k))}
 async function refreshLists(){let d={pinned:[],chats:[],total:0};try{d=await api("/chats?limit="+(window.ALL?100:6))}catch{}
  const row=c=>`<div class="ch ${CONV&&CONV.id===c.id?"on":""}" data-id="${c.id}"><span>${esc(c.title)}</span><button class="dots" data-m="${c.id}" data-p="${c.pinned?1:0}">&#8943;</button></div>`;
  $("#lists").innerHTML=(d.pinned.length?`<div class="sec">Pinned</div>`+d.pinned.map(row).join(""):"")+`<div class="sec">Chats</div>`+(d.chats.map(row).join("")||'<div class="mut sm" style="padding:6px">No chats yet.</div>')+(d.total>d.chats.length+d.pinned.length&&!window.ALL?'<div class="more" id="seeall">See all...</div>':"");
@@ -724,7 +744,7 @@ function chatMenu(b){const id=+b.dataset.m,pin=b.dataset.p==="1";popup(b,[[pin?"
  ["Rename",async()=>{const t=prompt("Chat name");if(t){await api("/chats/"+id,{method:"PATCH",body:{title:t}});refreshLists();if(CONV&&CONV.id===id)openChat(id)}}],
  ["Archive",async()=>{await api("/chats/"+id,{method:"PATCH",body:{archived:true}});if(CONV&&CONV.id===id)newChat(true);refreshLists()}]])}
 const userMenu=a=>popup(a,[["Channels (WhatsApp, Telegram, Slack)",()=>openPage("channels")],["Plans",()=>openPage("plans")],["Activity log",()=>openPage("audit")],
- ["Theme: "+(localStorage.th||"auto"),()=>{theme({auto:"light",light:"dark",dark:"auto"}[localStorage.th||"auto"])}],["Sign out",()=>{localStorage.removeItem("t");location.reload()}]]);
+ ["Theme: "+(localStorage.th||"auto"),()=>{theme({auto:"light",light:"dark",dark:"auto"}[localStorage.th||"auto"])}],["Sign out",async()=>{localStorage.removeItem("t");localStorage.removeItem("dora_me");try{await (await hyb()).signOut()}catch{}location.reload()}]]);
 $("#av").onclick=e=>userMenu(e.currentTarget);$("#who").onclick=e=>userMenu(e.currentTarget);
 $("#newb").onclick=()=>newChat();
 
@@ -759,7 +779,7 @@ async function newChat(quiet){try{CONV=await api("/chats",{method:"POST",body:{}
 async function openChat(id){const d=await api("/chats/"+id);CONV=d;STAGED=[];renderChat(d);showChatMode(true);refreshCtx();refreshLists()}
 function ctxLabel(){const c=CONV&&CONV.context;return c&&c.name?`${esc(c.name)} \u2022 ${esc(c.region||"region not set")}`:"No account connected"}
 function renderChat(d,empty){const v=$("#view");v.innerHTML=`<div class="chat"><button class="back" id="back">&#8592; Chats</button><h1 id="ct">${esc(d.title||"New chat")}</h1>
- <div class="meta">Active \u2022 Created ${ago(d.created)||"now"} \u2022 <button id="ctxb">${ctxLabel()}</button></div>
+ <div class="meta">Active \u2022 Created ${ago(d.created)||"now"} \u2022 <button id="ctxb">${ctxLabel()}</button><span class="hpill" id="hst" title="Connection, on-device AI and last cloud snapshot"><i></i><span>...</span></span></div>
  <div id="msgs"></div><button class="pastechip" id="paste">+&nbsp; Paste your files</button><div class="staged" id="staged"></div>
  <div class="inp"><button class="plus" id="plus">+</button><textarea id="in" rows="1" placeholder="Type what you want to build..."></textarea><button class="send" id="send" aria-label="Send"><svg viewBox="0 0 24 24"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button></div></div>`;
  $("#back").onclick=()=>showChatMode(false);
@@ -773,7 +793,7 @@ function renderChat(d,empty){const v=$("#view");v.innerHTML=`<div class="chat"><
  scrim.onclick=()=>document.body.classList.remove("drawer-open");
  $$("#side .it,#lists .ch,#side .newb").forEach(el=>{
   el.addEventListener("click",()=>document.body.classList.remove("drawer-open"),{once:true});
- });$("#ctxb").onclick=ctxMenu;$("#paste").onclick=$("#plus").onclick=pasteModal;
+ });$("#ctxb").onclick=ctxMenu;$("#hst").onclick=hybridPanel;drawHybrid();$("#paste").onclick=$("#plus").onclick=pasteModal;
  const m=$("#msgs");
  if(!d.messages.length){m.innerHTML=`<div class="empty"><img src="/static/dora-icon.png" alt=""><h2>What do you want to build?</h2><div class="mut">Tell me in plain words. I'll show you exactly what I'll create and wait for your approval.</div><div class="sug">${TPL.slice(0,4).map(t=>`<button data-p="${esc(t.prompt)}">${esc(t.title)}</button>`).join("")}</div></div>`;
   $$(".sug button").forEach(b=>b.onclick=()=>{$("#in").value=b.dataset.p;send()})}
@@ -783,15 +803,61 @@ function renderChat(d,empty){const v=$("#view");v.innerHTML=`<div class="chat"><
  m.scrollTop=m.scrollHeight;drawStaged();
  const ta=$("#in");ta.oninput=()=>{ta.style.height="auto";ta.style.height=Math.min(ta.scrollHeight,160)+"px"};ta.onkeydown=e=>{if(e.key==="Enter"&&!e.shiftKey&&!e.isComposing){e.preventDefault();send()}};$("#send").onclick=send}
 function youEl(t,when,files){const d=document.createElement("div");d.className="you";d.innerHTML=`<div class="h">You \u2022 <i>${ago(when)||"now"}</i></div><div class="t" style="white-space:pre-wrap;word-break:break-word">${esc(t)}</div>`+(files&&files.length?`<div class="files">${files.map(f=>`<span class="chip ${f.status!=="ok"?"bad":""}">${esc(f.name)}</span>`).join("")}</div>`:"");return d}
-function doraEl(t,when,thinking){const d=document.createElement("div");d.className="dora";d.innerHTML=`<div class="h"><img src="/static/dora-icon.png" alt="">Dora <span class="mut sm" style="font-weight:400">\u2022 ${ago(when)||"now"}</span></div><div class="t">${thinking?'<span class="spin"></span>Thinking...':fmt(t)}</div>`;return d}
+const SRC={on_device:["dev","On-device \u2022 Gemini Nano"],in_cloud:["cl","Cloud \u2022 Gemini"],none:["no","Offline \u2022 from snapshot"]};
+function srcBadge(s){const x=SRC[s];return x?`<span class="src ${x[0]}">${x[1]}</span>`:""}
+function doraEl(t,when,thinking,source){const d=document.createElement("div");d.className="dora";d.innerHTML=`<div class="h"><img src="/static/dora-icon.png" alt="">Dora <span class="mut sm" style="font-weight:400">\u2022 ${ago(when)||"now"}</span>${srcBadge(source)}</div><div class="t">${thinking?'<span class="spin"></span>Thinking...':fmt(t)}</div>`;return d}
 async function send(){const ta=$("#in");const t=ta.value.trim();if(!t&&!STAGED.length)return;const text=t||"Please use the attached files.";
  if(STAGED.some(s=>s.busy))return toast("Wait for the file to finish checking");
  const ids=STAGED.filter(s=>s.status==="ok").map(s=>s.id),files=STAGED.slice();ta.value="";ta.style.height="auto";STAGED=[];drawStaged();
  const m=$("#msgs");$(".empty")&&$(".empty").remove();m.append(youEl(text,null,files));const w=doraEl("",null,true);m.append(w);m.scrollTop=m.scrollHeight;$("#send").disabled=true;
- try{const d=await api("/chat",{method:"POST",body:{message:text,conversation_id:CONV.id,attachment_ids:ids}});
-  w.querySelector(".t").innerHTML=fmt(d.reply);CONV.title=d.title;CONV.context=d.context;$("#ct").textContent=d.title||"New chat";$("#ctxb").innerHTML=ctxLabel();
-  d.plan_ids.forEach(id=>m.append(planEl(id)));m.scrollTop=m.scrollHeight;refreshLists();refreshCtx()}
+ try{const H=await hyb();
+  const d=await H.turn({text,conversationId:CONV&&CONV.id,attachmentIds:ids,onStep:n=>{const t=w.querySelector(".t");if(t)t.innerHTML='<span class="spin"></span>'+esc(STEP[n]||"Working...")}});
+  w.querySelector(".h").insertAdjacentHTML("beforeend",srcBadge(d.source));w.querySelector(".t").innerHTML=fmt(d.reply);
+  if(d.draft)w.insertAdjacentHTML("beforeend",`<div class="dcard sm"><b>Draft saved on this device:</b> ${esc(d.draft.title)}<div class="mut">When you're back online I'll ask whether to continue. Nothing is created until you approve a plan.</div></div>`);
+  if(!d.offline){if(!CONV.id)CONV.id=d.conversation_id;CONV.title=d.title;CONV.context=d.context;$("#ct").textContent=d.title||"New chat";$("#ctxb").innerHTML=ctxLabel();
+   d.plan_ids.forEach(id=>m.append(planEl(id)));refreshLists();refreshCtx()}
+  m.scrollTop=m.scrollHeight}
  catch(e){w.querySelector(".t").innerHTML='<span class="err">'+esc(e.message)+"</span>"}$("#send").disabled=false}
+const STEP={get_context:"Checking this chat's account...",switch_context:"Switching account...",list_cloud_accounts:"Looking at your accounts...",cloud_inspect:"Inspecting your cloud (read-only)...",terraform_workspaces:"Reading your projects...",deploy:"Preparing a plan for your approval...",read_attachment:"Reading your file...",remember:"Saving that preference...",search_memory:"Searching past chats..."};
+
+/* ---------- hybrid AI glue (see static/hybrid.js) ---------- */
+function hyb(){return window.DoraHybrid?Promise.resolve(window.DoraHybrid):new Promise(r=>window.addEventListener("dora:hybrid-ready",()=>r(window.DoraHybrid),{once:true}))}
+let HST={online:navigator.onLine,device:{state:"unknown"},snapshotAt:null};
+function drawHybrid(){const b=$("#hst");const off=!HST.online;
+ let bar=$("#netbar");if(off&&!bar){bar=document.createElement("div");bar.id="netbar";document.body.append(bar)}
+ document.body.classList.toggle("offline",!!off);if(bar){if(off)bar.textContent="You're offline. Dora is using "+(HST.device&&HST.device.state==="available"?"Gemini Nano on this device and ":"")+"your last cloud snapshot"+(HST.snapshotAt?" ("+new Date(HST.snapshotAt).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"})+")":"")+". Build requests are saved as drafts.";else bar.remove()}
+ if(!b)return;b.classList.toggle("off",off);
+ const dev={available:"Nano ready",downloadable:"Nano: enable",downloading:"Nano "+Math.round((HST.device.progress||0)*100)+"%",unsupported:"no on-device AI"}[HST.device.state]||"";
+ b.querySelector("span").textContent=(off?"Offline":"Online")+(dev?" \u2022 "+dev:"")+" \u2022 snapshot "+(HST.snapshotAt?ago(HST.snapshotAt):"none")}
+async function hybridPanel(){const H=await hyb();const drafts=await H.Drafts.list();const snap=await H.Snapshots.latest();
+ const mk=document.createElement("div");mk.className="mask";
+ const n=snap?snap.accounts.reduce((a,x)=>a+x.resources.length,0):0;
+ mk.innerHTML=`<div class="modal"><h3 style="margin-top:0">Hybrid AI and offline mode</h3>
+ <p class="sm"><b>Connection:</b> ${HST.online?"online (cloud Gemini through Firebase AI Logic)":"offline (Gemini Nano on this device)"}</p>
+ <p class="sm"><b>On-device AI:</b> ${esc({available:"Gemini Nano is ready on this device",downloadable:"available to download",downloading:"downloading...",unsupported:"not supported in this browser (needs desktop Chrome 139+ with the Prompt API enabled)"}[HST.device.state]||HST.device.state)}
+ ${HST.device.state==="downloadable"?'<button class="sm-btn p" id="hdl">Enable offline AI</button>':""}</p>
+ <p class="sm"><b>Cloud snapshot:</b> ${snap?`${n} resources across ${snap.accounts.length} account(s), taken ${esc(new Date(snap.taken_at).toLocaleString())}. Stored encrypted on this device; only the latest and the previous one are kept.`:"none yet"}
+ ${HST.online?' <button class="sm-btn" id="hsn">Take snapshot now</button>':""}</p>
+ <h4>Drafts saved offline (${drafts.length})</h4><div class="dlist">${drafts.map(d=>`<div class="dcard sm"><b>${esc(d.title)}</b><div class="mut">${esc(d.request)}</div><div class="mut">Saved ${esc(new Date(d.created).toLocaleString())}</div>
+ <div class="row" style="margin-top:6px">${HST.online?`<button class="sm-btn p" data-go="${d.id}">Continue</button>`:""}<button class="sm-btn" data-rm="${d.id}">Discard</button></div></div>`).join("")||'<div class="mut sm">No drafts.</div>'}</div>
+ <div class="row" style="margin-top:12px"><button class="sm-btn" id="hx">Close</button></div></div>`;
+ document.body.append(mk);mk.onclick=e=>{if(e.target===mk)mk.remove()};$("#hx").onclick=()=>mk.remove();
+ const dl=$("#hdl");if(dl)dl.onclick=async()=>{dl.disabled=true;dl.textContent="Downloading...";const st=await H.enableOfflineAI().catch(e=>(toast(e.message),"error"));toast(st==="available"?"Offline AI is ready":"On-device AI: "+st);mk.remove()};
+ const sn=$("#hsn");if(sn)sn.onclick=async()=>{sn.disabled=true;try{await H.Snapshots.take();toast("Snapshot saved");mk.remove();hybridPanel()}catch(e){toast(e.message);sn.disabled=false}};
+ mk.querySelectorAll("[data-rm]").forEach(b=>b.onclick=async()=>{await H.Drafts.remove(b.dataset.rm);mk.remove();hybridPanel()});
+ mk.querySelectorAll("[data-go]").forEach(b=>b.onclick=async()=>{const d=drafts.find(x=>x.id===b.dataset.go);mk.remove();continueDraft(d)})}
+async function continueDraft(d){const H=await hyb();await H.Drafts.remove(d.id);await newChat(true);showChatMode(true);
+ $("#in").value=d.request+"\n\n(I drafted this while offline on "+new Date(d.created).toLocaleString()+". Check my current cloud first, then plan it for my approval.)";await send()}
+window.addEventListener("dora:reconnect",e=>{const {drafts,diff}=e.detail;if($("#rcm"))return;
+ const li=(arr,f)=>arr.slice(0,8).map(f).join("");
+ const ch=diff&&diff.any?`<p class="sm"><b>What changed in your cloud while you were offline:</b></p><ul class="sm diff">${li(diff.added,r=>`<li>+ New: ${esc(r.kind)} <b>${esc(r.name)}</b> (${esc(r.account)})</li>`)}${li(diff.removed,r=>`<li>- Gone: ${esc(r.kind)} <b>${esc(r.name)}</b> (${esc(r.account)})</li>`)}${li(diff.changed,r=>`<li>~ ${esc(r.kind)} <b>${esc(r.name)}</b>: ${esc(r.was||"?")} &rarr; ${esc(r.status||"?")}</li>`)}</ul>`:"";
+ const mk=document.createElement("div");mk.className="mask";mk.id="rcm";
+ mk.innerHTML=`<div class="modal"><h3 style="margin-top:0">You're back online</h3>${ch}
+ ${drafts.length?`<p class="sm">You saved ${drafts.length} draft${drafts.length>1?"s":""} while offline. Continue one now? Dora will check your current cloud, make a plan and wait for your approval.</p>`+drafts.map(d=>`<div class="dcard sm"><b>${esc(d.title)}</b><div class="mut">${esc(d.request)}</div><div class="row" style="margin-top:6px"><button class="sm-btn p" data-go="${d.id}">Continue</button><button class="sm-btn" data-rm="${d.id}">Discard</button></div></div>`).join(""):""}
+ <div class="row" style="margin-top:12px"><button class="sm-btn" id="rcx">Later</button></div></div>`;
+ document.body.append(mk);$("#rcx").onclick=()=>mk.remove();
+ mk.querySelectorAll("[data-go]").forEach(b=>b.onclick=()=>{mk.remove();continueDraft(drafts.find(x=>x.id===b.dataset.go))});
+ mk.querySelectorAll("[data-rm]").forEach(b=>b.onclick=async()=>{const H=await hyb();await H.Drafts.remove(b.dataset.rm);b.closest(".card").remove()})});
 async function ctxMenu(e){const b=e.currentTarget;const c=await api("/context?conversation_id="+CONV.id);const a=c.active;
  const mk=document.createElement("div");mk.className="mask";mk.innerHTML=`<div class="modal"><h3 style="margin-top:0">Account and region for this chat</h3><p class="mut sm">This applies to this chat only. Other chats keep their own.</p>
  ${c.accounts.length?`<select class="f" id="xa">${c.accounts.map(x=>`<option value="${x.id}" ${x.id===a.account_id?"selected":""}>${esc(x.name)} (${esc(LBL[x.provider])})</option>`).join("")}</select>

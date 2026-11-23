@@ -190,8 +190,9 @@ class ChatIn(BaseModel):
 
 @router.post("/chat")
 def chat(b: ChatIn, u: models.User = Depends(current_user), db: Session = Depends(get_db)):
-    if not settings.anthropic_api_key:
-        raise HTTPException(503, "ANTHROPIC_API_KEY is not configured on the server")
+    if not settings.groq_api_key:
+        raise HTTPException(503, "The web app's AI runs in the browser through Firebase AI Logic (/api/hybrid/*). "
+                                 "This server-side endpoint needs GROQ_API_KEY.")
     if b.conversation_id:
         conv = db.get(models.Conversation, b.conversation_id)
         if not conv or conv.user_id != u.id:

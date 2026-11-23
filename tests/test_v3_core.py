@@ -65,7 +65,7 @@ def test_private_accounts_are_not_usable_by_others(env):
     assert bindings.can_use(a, prod) and not bindings.can_use(b, prod)
     assert bindings.can_use(b, test)            # shared with the org
     assert not bindings.can_use(a, other) and not bindings.can_use(c, test)   # never another org
-    assert {x.id for x in bindings.usable_accounts(b)} == {test.id}
+    assert {x.id for x in bindings.usable_accounts(s, b)} == {test.id}
 
 
 def test_switch_is_per_chat_and_default_is_separate(env):

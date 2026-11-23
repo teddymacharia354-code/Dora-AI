@@ -1,8 +1,9 @@
-"""Claude-driven agent. It can inspect (read-only) and PROPOSE plans. It cannot execute anything:
+"""Dora's agent: system prompt, tools and tool runner. On the web the model loop runs in the browser through
+Firebase AI Logic (see app/hybrid_api.py and static/hybrid.js); chat channels can still use the optional server loop.
+The agent It can inspect (read-only) and PROPOSE plans. It cannot execute anything:
 execution happens only via the human approval endpoint -> worker (OpenTofu, in the background).
 v3: generic deploy tool (any resource, any provider), per-chat account/region binding, persistent memory, files."""
 import json
-from groq import Groq
 from sqlalchemy.orm import Session
 from . import aws, azure_cloud, bindings, gcp_cloud, memory, models, secretscan, storage, tfservice
 from .config import settings
@@ -37,8 +38,8 @@ Rules you must follow:
   templatefile("${path.module}/assets/tpl.sh", {...}), filemd5(...), or an archive_file data source with
   source_dir = "${path.module}/assets/lambda" and output_path = "${path.module}/build/fn.zip". file()/templatefile()
   only work on literal assets/ paths. If the customer pasted or uploaded a file, use its attachment_id in assets; if
-  they only describe what they want, write the code yourself (use web_search first when current facts matter, such as
-  an AMI lookup, runtime versions or install steps). Generic pattern: any file, code, user-data or description ->
+  they only describe what they want, write the code yourself (check current facts such as
+  an AMI lookup, runtime versions or install steps, from your own knowledge and say when something may be out of date). Generic pattern: any file, code, user-data or description ->
   assets + HCL -> deploy. Never hard-code a special case; design what the request needs.
 - Secrets: never put passwords, keys or tokens in files, assets, HCL or chat. Generate them (random_password) and store
   them in the provider's secret manager, or use a variable the customer sets later. Deploy rejects anything that looks
@@ -208,9 +209,8 @@ def _attachment_block(db, atts) -> str:
     return "\n".join(out)
 
 
-def chat_turn(db: Session, user: models.User, conv: models.Conversation, text: str, attachments=None):
-    """Returns (reply, plan_ids). The caller stores the turn with memory.save_turn (web and chat channels alike)."""
-    client = Groq(api_key=settings.groq_api_key)
+def prepare_turn(db: Session, user: models.User, conv: models.Conversation, text: str, attachments=None):
+    """-> (system prompt, prior messages [{role, content}], this turn's user text). Shared by every model loop."""
     extra, messages = memory.build_context(db, user, conv)
     b = bindings.resolve(db, user, conv)
     active = bindings.describe(b)
@@ -222,10 +222,24 @@ def chat_turn(db: Session, user: models.User, conv: models.Conversation, text: s
     turn = text
     if attachments:
         turn += "\n\n[Files attached to this message]\n" + _attachment_block(db, attachments)
+    return system, messages, turn
+
+
+def run_tool(db, user, conv, name, args, plan_ids):
+    """Public entry point for the browser-side agent loop (same permission checks as the server loop)."""
+    return _run_tool(db, user, conv, name, args, plan_ids)
+
+
+def chat_turn(db: Session, user: models.User, conv: models.Conversation, text: str, attachments=None):
+    """Optional server-side loop, used only by chat channels (Telegram/Slack/WhatsApp) when GROQ_API_KEY is set.
+    The web app does NOT use this: its AI runs through Firebase AI Logic in the browser."""
+    from groq import Groq
+    client = Groq(api_key=settings.groq_api_key)
+    system, messages, turn = prepare_turn(db, user, conv, text, attachments)
     messages.append({"role": "user", "content": turn})
-    # Groq/OpenAI format: system is a message, tools use function definitions
     groq_messages = [{"role": "system", "content": system}] + messages
-    groq_tools = [{"type": "function", "function": {"name": tool["name"], "description": tool["description"], "parameters": tool["parameters"]}} for tool in TOOLS]
+    groq_tools = [{"type": "function", "function": {"name": t["name"], "description": t["description"],
+                                                    "parameters": t["parameters"]}} for t in TOOLS]
     plan_ids: list[int] = []
     reply = ""
     for _ in range(12):
@@ -234,10 +248,17 @@ def chat_turn(db: Session, user: models.User, conv: models.Conversation, text: s
         reply = msg.content or reply
         if not msg.tool_calls:
             break
-        groq_messages.append({"role": "assistant", "content": msg.content or "", "tool_calls": [{"id": c.id, "type": "function", "function": {"name": c.function.name, "arguments": c.function.arguments}} for c in msg.tool_calls]})
-        results = []
+        groq_messages.append({"role": "assistant", "content": msg.content or "", "tool_calls": [
+            {"id": c.id, "type": "function", "function": {"name": c.function.name, "arguments": c.function.arguments}}
+            for c in msg.tool_calls]})
         for c in msg.tool_calls:
-            out = _run_tool(db, user, conv, c.function.name, json.loads(c.function.arguments or "{}"), plan_ids)
-            results.append({"role": "tool", "tool_call_id": c.id, "content": json.dumps(out, default=str)[:12000]})
-        groq_messages.extend(results)
+            try:
+                args = json.loads(c.function.arguments or "{}")
+            except json.JSONDecodeError as e:
+                out = {"error": f"arguments were not valid JSON: {e}"}
+            else:
+                out = _run_tool(db, user, conv, c.function.name, args, plan_ids)
+            groq_messages.append({"role": "tool", "tool_call_id": c.id, "content": json.dumps(out, default=str)[:12000]})
+    else:
+        reply = (reply + "\n\n" if reply else "") + "(I stopped after 12 steps. Ask me to continue.)"
     return reply or "(no response)", plan_ids
