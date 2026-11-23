@@ -36,6 +36,18 @@ _STATIC = os.path.join(os.path.dirname(__file__), "static")
 app.mount("/static", StaticFiles(directory=_STATIC), name="static")
 
 
+@app.get("/service-worker.js")
+def service_worker():
+    return FileResponse(
+        os.path.join(_STATIC, "service-worker.js"),
+        media_type="application/javascript",
+        headers={
+            "Service-Worker-Allowed": "/",
+            "Cache-Control": "no-cache",
+        },
+    )
+
+
 @app.get("/health")
 def health():
     return {"ok": True}
