@@ -30,10 +30,6 @@ digest required) all behave as before. GitHub repo integration is still NOT buil
 `storage.py` (S3+KMS), `secretscan.py`, `bindings.py`, `permissions.py`, `memory.py`, `memwindow.py`, `regions.py`,
 `oauth.py`, `v3_api.py`, `static/dora-icon.png`, `static/dora-hero.png`, `infra/README.md`, `TESTING.md`, tests `test_v3_*.py`.
 
-## Decisions you approved
-Loosened policy as above; hash v2; state stays in Postgres, files/plans/outputs in S3 with KMS; Google/GitHub only when
-configured; secret scanning only (no MFA/drift/import/egress).
-
 ## Behaviour you should know
 - **Accounts are private by default.** Existing accounts stay org-wide (migration sets shared=true). New accounts belong to
   the admin who connects them and are shared only if ticked. A plan can only run on an account its creator may use.
