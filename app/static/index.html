@@ -877,7 +877,7 @@ let sh;$("#q").oninput=()=>{clearTimeout(sh);const q=$("#q").value.trim();if(q.l
 /* ---------- chat ---------- */
 function showChatMode(on){document.body.classList.toggle("chatmode",on)}
 async function newChat(quiet){document.body.classList.remove("drawer-open");if(HST.net==="offline"){CONV={id:null,title:tr("chat.new"),created:null,context:null};STAGED=[];renderChat({...CONV,messages:[],plans:{},attachments:{}},true);await showOfflineTurns(null);showChatMode(true);return}
- try{CONV=await api("/chats",{method:"POST",body:{}})}catch(e){toast(e.message);return}
+ try{CONV=await api("/chats",{method:"POST",body:{force_new:true}})}catch(e){toast(e.message);return}
  STAGED=[];renderChat({...CONV,messages:[],plans:{},attachments:{}},true);const target="#/chat/"+CONV.id;if(location.hash!==target)history.pushState(null,"",target);ROUTE=target;renderNav();refreshCtx();if(!quiet)showChatMode(true);refreshLists()}
 async function openChat(id){const d=await api("/chats/"+id);CONV=d;STAGED=[];renderChat(d);showChatMode(true);setRoute("#/chat/"+id);refreshCtx();refreshLists();
  hyb().then(H=>H.ChatCache.putChat(d)).catch(()=>{})}
