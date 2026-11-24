@@ -866,7 +866,15 @@ export async function turn({ text, conversationId, attachmentIds = [], onStep, o
   let r;
   try { r = await cloudTurn(start, { onStep, onDelta, signal, deep, t0 }); }
   catch (e) {
-    if (e?.code !== "cancelled" && !navigator.onLine) { setNet("offline"); throw new DoraError("offline", e.message, { conversationId: start.conversation_id, partial: e.partial }); }
+    if (!navigator.onLine) {
+      setNet("offline");
+      // The server cannot be reached now. Queue the interrupted exchange locally so a reload
+      // cannot erase it; reconnect sync will persist it to the conversation later.
+      await OfflineTurns.add(start.conversation_id, { id: crypto.randomUUID(), user_text: start.user_text,
+        reply: e.partial || "Connection was lost before Dora could finish. Your request is saved on this device.",
+        at: new Date().toISOString(), source: "snapshot", draft_id: null });
+      throw new DoraError("offline", e.message, { conversationId: start.conversation_id, partial: e.partial });
+    }
     if (e?.code === "app_check") { H.ac.observed = "rejected"; H.appCheck = appCheckState().state; emit(); }
     metric("cloud", { ok: false, code: e?.code || classify(e), start_api_ms: startMs, total_ms: Math.round(performance.now() - t0) });
     let retryId = null;
