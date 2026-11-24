@@ -156,10 +156,11 @@ def turn_start(b: StartIn, u: models.User = Depends(current_user), db: Session =
         prior_assistant = next((m for m in prior if m.role == "assistant" and (m.meta or {}).get("hybrid_turn_id") == b.retry_turn_id), None)
         if not prior_user or not prior_assistant:
             raise err(404, "retry_turn_not_found", "The failed message could not be found. Please send it as a new message.")
-        prior_assistant.content = "The previous response was interrupted. Dora is retrying this request."
-        prior_assistant.meta = {**(prior_assistant.meta or {}), "turn_status": "retrying"}
-        db.commit()
+        if prior_user.content != text:
+            raise err(409, "retry_turn_mismatch", "Retry must use the original saved message.")
     system, history, turn = agent.prepare_turn(db, u, conv, text, atts)
+    if b.retry_turn_id:
+        system += "\n\nThe latest user message is being retried because the previous assistant response was interrupted. Treat that previous assistant response as incomplete; answer the user's request from the beginning."
     if b.locale or b.content_lang:
         wrote = f" Their latest message appears to be in '{b.content_lang}'." if b.content_lang else ""
         system += (f"\n\nThe customer's app language is '{b.locale or b.content_lang}'.{wrote} Always reply in the language "
