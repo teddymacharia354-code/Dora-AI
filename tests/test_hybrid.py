@@ -116,6 +116,34 @@ def test_turn_flow_and_isolation(client):
     assert [m["role"] for m in msgs] == ["user", "assistant"]
 
 
+def test_failed_turn_is_persisted_and_retry_updates_same_exchange(client):
+    c, h, _ = client
+    start = c.post("/api/hybrid/turn/start", json={"message": "Explain a VPC"}, headers=h).json()
+    cid, tid = start["conversation_id"], start["turn_id"]
+    failed = c.post("/api/hybrid/turn/fail", json={
+        "conversation_id": cid, "turn_id": tid, "user_text": start["user_text"],
+        "partial": "A VPC is a logically isolated network."
+    }, headers=h)
+    assert failed.status_code == 200
+    retry_id = failed.json()["retry_turn_id"]
+    msgs = c.get(f"/api/chats/{cid}", headers=h).json()["messages"]
+    assert [m["role"] for m in msgs] == ["user", "assistant"]
+    assert msgs[1]["turn_status"] == "failed" and msgs[1]["content"].startswith("A VPC")
+
+    retry = c.post("/api/hybrid/turn/start", json={
+        "message": "Explain a VPC", "conversation_id": cid, "retry_turn_id": retry_id
+    }, headers=h).json()
+    done = c.post("/api/hybrid/turn/finish", json={
+        "conversation_id": cid, "turn_id": retry["turn_id"], "user_text": retry["user_text"],
+        "reply": "A VPC is a logically isolated virtual network.", "retry_turn_id": retry_id
+    }, headers=h)
+    assert done.status_code == 200
+    msgs = c.get(f"/api/chats/{cid}", headers=h).json()["messages"]
+    assert [m["role"] for m in msgs] == ["user", "assistant"]
+    assert msgs[1]["content"] == "A VPC is a logically isolated virtual network."
+    assert msgs[1]["turn_status"] == "complete"
+
+
 def test_snapshot_uses_read_only_inspect(client, monkeypatch):
     c, h, _ = client
     calls = []
