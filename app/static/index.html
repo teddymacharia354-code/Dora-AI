@@ -458,6 +458,11 @@ body{overflow:hidden}
 #memdrawer.open{transform:none}#memdrawer .mdh{display:flex;align-items:center;gap:8px;margin-bottom:10px;font-size:18px}.mgrp summary{cursor:pointer;margin-top:8px}
 table.kv{border-collapse:collapse;width:100%}table.kv td{padding:4px 8px 4px 0;vertical-align:top;border-bottom:1px solid var(--bd)}table.kv td:first-child{color:var(--mut);white-space:nowrap}table.kv code{word-break:break-word;white-space:pre-wrap}
 @media (prefers-reduced-motion:reduce){.caret,.hpill.rec i{animation:none}#memdrawer{transition:none}}
+/* Responsive chat-first workspace */
+#app{height:100dvh;min-height:100dvh;background:var(--bg)}#main{height:100dvh;min-height:0;width:100%;padding:0;position:relative;background:var(--bg)}#appbar{height:58px;min-height:58px;display:flex;align-items:center;gap:10px;padding:0 clamp(12px,2.5vw,30px);position:relative;z-index:12;background:var(--bg);border-bottom:1px solid var(--bd)}#workspaceMenu,#newb,#profileMenu{display:grid!important;place-items:center;width:40px;height:40px;flex:none;border:1px solid var(--bd);border-radius:12px;background:var(--panel);color:var(--tx);font-size:22px;line-height:1}#newb{font-size:25px;color:var(--ac)}#profileMenu{font-size:25px}.appbar-spacer{flex:1}
+#side{position:fixed!important;z-index:42!important;left:0;top:0;bottom:0;width:min(330px,88vw)!important;max-width:360px;background:var(--panel)!important;color:var(--tx)!important;border-right:1px solid var(--bd);transform:translateX(-105%);transition:transform .22s ease;box-shadow:18px 0 55px #0002;padding:20px 16px 14px!important}body.drawer-open #side{transform:translateX(0)}#drawerScrim{display:none;position:fixed;inset:0;z-index:41;border:0;border-radius:0;background:#0007}body.drawer-open #drawerScrim{display:block}#side .brand{padding:0 8px 18px;color:var(--tx)!important;margin:0}#side .brand b{font-size:24px}#side .search input{background:var(--sf);color:var(--tx);border:1px solid var(--bd);border-radius:12px;box-shadow:none}#side .items{margin-top:12px;gap:3px}#side .it{padding:7px 8px;color:var(--tx)!important}#side .it b{font-size:15px;color:var(--tx)}#side .ic{width:34px;height:34px;border-radius:10px;background:transparent;border:0}#side .it.on,#side .ch.on,#side .it:hover,#side .ch:hover{background:var(--sf);outline:0}#side hr{border-color:var(--bd)}#side .sec{font-size:12px;margin:14px 8px 5px;color:var(--mut)}#side .ch{font-size:14px;padding:8px 9px;color:var(--tx)}#side .foot{margin-top:auto;border-top:1px solid var(--bd);padding:12px 4px 0}#side .av{width:38px;height:38px}#side .who{color:var(--tx)}#side .who b{font-size:14px;color:var(--tx)}#side .who span{color:var(--mut)}
+#view{width:100%;height:calc(100dvh - 58px);max-height:calc(100dvh - 58px);overflow:hidden}.chat{width:min(100%,900px);height:100%;max-height:none;margin:0 auto;padding:20px clamp(14px,3vw,32px) 16px;background:transparent;border:0;border-radius:0;color:var(--tx)}.chat h1{font-size:15px;font-weight:600;color:var(--mut);margin:0 0 2px}.chat .meta{font-size:12px;color:var(--mut);margin:0 0 8px;padding-bottom:10px;border-color:var(--bd)}.chat .meta button{color:var(--mut)}#msgs{flex:1;min-height:0;overflow:auto;padding:18px 0 24px;scrollbar-width:thin;overscroll-behavior:contain}.you{max-width:min(78%,680px);padding:11px 16px;background:var(--sf);border:0;border-radius:18px 18px 5px 18px;box-shadow:none;color:var(--tx)}.you .h{font-size:11px;color:var(--mut);margin-bottom:4px}.dora{max-width:100%;padding:10px 0 22px;margin:0 0 18px;border:0;border-radius:0;background:transparent;box-shadow:none;color:var(--tx)}.dora .h{font-size:13px;color:var(--tx);font-weight:650;margin-bottom:7px}.dora .h img{display:none!important}.dora .t{font-size:15px;line-height:1.7}.empty{padding:clamp(55px,12vh,130px) 10px 24px;color:var(--tx);text-align:center}.empty h2{font-size:clamp(24px,3vw,34px);font-weight:650;color:var(--tx)}.empty .mut{max-width:540px;margin:8px auto 18px;color:var(--mut)}.sug{display:flex;flex-wrap:wrap;justify-content:center;gap:8px}.sug button{background:var(--panel);border:1px solid var(--bd);border-radius:14px;color:var(--tx);padding:10px 14px}.inp{flex:none;width:100%;padding:10px 12px;border-radius:22px;background:var(--panel);border:1px solid var(--bd);box-shadow:0 4px 22px #0000000b;gap:10px;backdrop-filter:none}.inp:focus-within{border-color:var(--ring);box-shadow:0 0 0 3px color-mix(in srgb,var(--ac) 12%,transparent)}.inp textarea{color:var(--tx);max-height:220px}.inp textarea::placeholder{color:var(--mut)}.inp .plus{width:38px;height:38px;border-radius:50%;background:var(--sf);color:var(--tx);border:0}.inp .send{width:40px;height:40px;border-radius:50%;background:var(--ac);box-shadow:none}.pastechip{display:none!important}
+.page{max-width:980px;width:100%;height:100%;margin:0 auto;padding:clamp(18px,4vw,42px);overflow:auto}.page h1{font-size:clamp(25px,3vw,32px);font-weight:650}.page>.mut{margin-bottom:22px}.card{background:var(--panel);border-color:var(--bd);border-radius:14px;padding:18px;margin:12px 0}.settings-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.settings-link{display:flex;align-items:center;gap:14px;text-align:left;padding:18px;border:1px solid var(--bd);border-radius:14px;background:var(--panel);color:var(--tx);min-width:0}.settings-link:hover{background:var(--sf);border-color:var(--ring)}.settings-icon{width:40px;height:40px;display:grid;place-items:center;border-radius:12px;background:var(--sf);font-size:22px;flex:none}.settings-link b,.settings-link small{display:block}.settings-link b{font-size:15px;margin-bottom:3px}.settings-link small{font-size:13px;line-height:1.4;color:var(--mut)}.settings-chevron{margin-left:auto;font-size:24px;color:var(--mut)}.back{display:none!important}.pop{z-index:80;background:var(--panel);color:var(--tx);border-color:var(--bd)}#memdrawer{display:none!important}#workspaceMenu{display:grid!important}@media(min-width:1200px){.chat{width:min(100%,920px)}.page{max-width:1040px}}@media(min-width:1700px){.chat{width:min(100%,980px)}.page{max-width:1120px}}@media(max-width:900px){.settings-grid{grid-template-columns:1fr}.chat{padding:16px 22px 14px}}@media(max-width:600px){#appbar{height:54px;min-height:54px;padding:0 10px}#view{height:calc(100dvh - 54px);max-height:calc(100dvh - 54px)}.chat{padding:12px 12px 10px}.you{max-width:92%}.dora .t{font-size:14px}.inp{border-radius:18px;padding:8px}.page{padding:18px 14px}.settings-link{padding:14px}.empty{padding-top:clamp(40px,10vh,90px)}}@media(prefers-reduced-motion:reduce){#side{transition:none}}
 </style></head><body>
 
 <div id="landing" class="landing-screen hide">
@@ -529,13 +534,13 @@ table.kv{border-collapse:collapse;width:100%}table.kv td{padding:4px 8px 4px 0;v
 
 <div id="app" class="hide">
  <aside id="side">
-  <div class="brand"><img src="/static/dora-icon.png" alt=""><b>Dora</b></div>
+  <div class="brand"><b>Dora</b></div>
   <div class="search"><input id="q" placeholder="Search chats, resources, memories..." autocomplete="off"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.500-3.500"/></svg><div id="sres" class="hide"></div></div>
   <nav class="items" id="items"></nav><hr>
   <div id="lists"></div>
-  <div class="foot"><button class="av" id="av">AM</button><button class="who" id="who"><b>-</b><span>-</span></button><button class="newb" id="newb" data-i18n="nav.new_chat">+ New chat</button></div>
+  <div class="foot"><button class="av" id="av">AM</button><button class="who" id="who"><b>-</b><span>Settings & account</span></button></div>
  </aside>
- <section id="main"><button id="workspaceMenu" type="button" aria-label="Open navigation">☰</button><div id="view" style="flex:1;min-height:0;display:flex;flex-direction:column"></div></section>
+ <section id="main"><header id="appbar"><button id="workspaceMenu" type="button" aria-label="Open navigation">☰</button><button id="newb" type="button" aria-label="New chat">＋</button><span class="appbar-spacer"></span><button id="profileMenu" type="button" aria-label="Settings">⋯</button></header><div id="view" style="flex:1;min-height:0;display:flex;flex-direction:column"></div></section>
 </div>
 <div id="toast" class="hide"></div>
 <script>
@@ -559,7 +564,7 @@ function fmt(t){let h=esc(t);h=h.replace(/\*\*([^*\n]+)\*\*/g,"<b>$1</b>").repla
 const I={lib:'<path d="M4 5h5v14H4zM11 5h4v14h-4zM17 6l3 .8-3 12.200-3-.8z"/>',mem:'<path d="M12 3a6 6 0 0 0-6 6c0 2 1 3 2 4v3h8v-3c1-1 2-2 2-4a6 6 0 0 0-6-6zM9 20h6"/>',prj:'<path d="M3 7h6l2 2h10v10H3z"/>',cld:'<path d="M7 18a4 4 0 0 1-.5-8 5.500 5.500 0 0 1 10.500 1A3.500 3.500 0 0 1 17 18z"/>',exp:'<circle cx="12" cy="12" r="9"/><path d="m15.500 8.500-2 5-5 2 2-5z"/>'};
 I.chat='<path d="M4 5h16v11H8l-4 4z"/>';I.diag='<path d="M3 12h4l2-6 4 12 2-6h6"/>';
 // Distinct destinations, each with its own address (#/chat/12, #/projects ...). Memories opens as a drawer.
-const NAV=[["chat","nav.chat","chat"],["projects","nav.projects","prj"],["library","nav.library","lib"],["memories","nav.memories","mem"],["accounts","nav.accounts","cld"],["explore","nav.explore","exp"]];
+const NAV=[["chat","nav.chat","chat"],["projects","nav.projects","prj"],["library","nav.library","lib"],["memories","nav.memories","mem"],["explore","nav.explore","exp"],["settings","Settings","settings"]];
 
 /* ---------- theme ---------- */
 function theme(m){if(m)localStorage.th=m;const v=localStorage.th||"auto";document.documentElement.dataset.theme=v==="auto"?(matchMedia("(prefers-color-scheme:dark)").matches?"dark":"light"):v}
@@ -778,9 +783,13 @@ async function boot(){
 let ROUTE="";
 function go(h){if(location.hash!==h)history.pushState(null,"",h);route()}
 function setRoute(h){ROUTE=h;if(location.hash!==h)history.replaceState(null,"",h);renderNav()}
-const PAGES=["projects","library","accounts","explore","channels","plans","audit","diagnostics"];
+const PAGES=["projects","library","accounts","explore","channels","plans","audit","diagnostics","memories","settings","settings/accounts","settings/integrations","settings/appearance","settings/diagnostics","settings/activity"];
 async function route(){const h=location.hash||"#/chat";
- if(h==="#/memories"){if(!CONV&&!$(".page"))await openLatestChat();return openMemories()}
+ if(h==="#/memories")return openPage("memories");
+ if(h==="#/accounts")return go("#/settings/accounts");
+ if(h==="#/channels")return go("#/settings/integrations");
+ if(h==="#/diagnostics")return go("#/settings/diagnostics");
+ if(h==="#/audit")return go("#/settings/activity");
  closeMemories(true);
  const m=h.match(/^#\/chat(?:\/(\d+))?$/);
  if(m){if(m[1]){if(!CONV||CONV.id!==+m[1])await openChat(+m[1]).catch(()=>newChat(true))}else await openLatestChat();return}
@@ -793,7 +802,7 @@ function renderNav(){const a=CTX&&CTX.active;const cur=(ROUTE.match(/^#\/(\w+)/)
  $("#items").innerHTML=NAV.map(([k,lab,ic])=>`<button class="it ${(k==="memories"?memOpen:cur===k&&!memOpen)?"on":""}" data-k="${k}" ${(k==="memories"?memOpen:cur===k)?'aria-current="page"':""}><span class="ic"><svg viewBox="0 0 24 24">${I[ic]}</svg></span><span><b>${esc(tr(lab))}</b>${k==="accounts"?`<span>${a&&a.name?esc((LBL[a.provider]||"")+" \u2022 "+(a.region||"")):""}</span>`:""}</span></button>`).join("");
  $$("#items .it").forEach(b=>b.onclick=()=>{const k=b.dataset.k;k==="memories"?(memOpen?closeMemories():go("#/memories")):k==="chat"?go(CONV&&CONV.id?"#/chat/"+CONV.id:"#/chat"):go("#/"+k)})}
 async function refreshCtx(){try{CTX=await api("/context"+(CONV&&CONV.id?"?conversation_id="+CONV.id:""))}catch{}
- const a=CTX&&CTX.active;$("#who").innerHTML=`<b>${esc(ME.name||ME.email)}</b><span>${a&&a.name?esc(a.name):esc(tr("nav.accounts"))}</span>`;renderNav()}
+ const a=CTX&&CTX.active;$("#who").innerHTML=`<b>${esc(ME.name||ME.email)}</b><span>Settings & account</span>`;renderNav()}
 async function refreshLists(){let d={pinned:[],chats:[],total:0};try{d=await api("/chats?limit="+(window.ALL?100:6));hyb().then(H=>H.ChatCache.putList(d)).catch(()=>{})}catch{}
  const row=c=>`<div class="ch ${CONV&&CONV.id===c.id?"on":""}" data-id="${c.id}"><span>${esc(c.title)}</span><button class="dots" data-m="${c.id}" data-p="${c.pinned?1:0}">&#8943;</button></div>`;
  $("#lists").innerHTML=(d.pinned.length?`<div class="sec">${tr("nav.pinned")}</div>`+d.pinned.map(row).join(""):"")+`<div class="sec">${tr("nav.chats")}</div>`+(d.chats.map(row).join("")||`<div class="mut sm" style="padding:6px">${tr("nav.no_chats")}</div>`)+(d.total>d.chats.length+d.pinned.length&&!window.ALL?`<div class="more" id="seeall">${tr("nav.see_all")}</div>`:"");
@@ -807,10 +816,7 @@ document.addEventListener("click",e=>{if(!e.target.closest(".pop")&&!e.target.cl
 function chatMenu(b){const id=+b.dataset.m,pin=b.dataset.p==="1";popup(b,[[pin?"Unpin":"Pin",async()=>{await api("/chats/"+id,{method:"PATCH",body:{pinned:!pin}});refreshLists()}],
  ["Rename",async()=>{const t=prompt("Chat name");if(t){await api("/chats/"+id,{method:"PATCH",body:{title:t}});refreshLists();if(CONV&&CONV.id===id)openChat(id)}}],
  ["Archive",async()=>{await api("/chats/"+id,{method:"PATCH",body:{archived:true}});if(CONV&&CONV.id===id)newChat(true);refreshLists()}]])}
-const userMenu=a=>popup(a,[["Channels (WhatsApp, Telegram, Slack)",()=>go("#/channels")],["Plans",()=>go("#/plans")],["Activity log",()=>go("#/audit")],
- [tr("nav.language")+": "+(DoraI18n.chosen()==="auto"?tr("nav.language_auto"):(DoraI18n.names().find(x=>x.code===DoraI18n.chosen())||{}).name),()=>langPicker()],
- [tr("nav.diagnostics"),()=>go("#/diagnostics")],
- ["Theme: "+(localStorage.th||"auto"),()=>{theme({auto:"light",light:"dark",dark:"auto"}[localStorage.th||"auto"])}],[tr("nav.signout"),async()=>{localStorage.removeItem("t");localStorage.removeItem("dora_me");try{await (await hyb()).signOut()}catch{}location.replace("/")}]]);
+const userMenu=a=>popup(a,[["Settings",()=>go("#/settings")],["Cloud accounts",()=>go("#/settings/accounts")],["Integrations",()=>go("#/settings/integrations")],["Plans",()=>go("#/plans")],[tr("nav.signout"),async()=>{localStorage.removeItem("t");localStorage.removeItem("dora_me");try{await (await hyb()).signOut()}catch{}location.replace("/") }]]);
 async function langPicker(){await DoraI18n.loadAll();const cur=DoraI18n.chosen();const mk=document.createElement("div");mk.className="mask";
  mk.innerHTML=`<div class="modal" role="dialog" aria-modal="true" style="width:min(380px,100%)"><h3 style="margin-top:0">${esc(tr("nav.language"))}</h3>
  ${[{code:"auto",name:tr("nav.language_auto")},...DoraI18n.names()].map(l=>`<label class="row" style="padding:6px 0"><input type="radio" name="lg" value="${l.code}" ${cur===l.code?"checked":""}> ${esc(l.name)}</label>`).join("")}
@@ -837,7 +843,7 @@ async function openMemories(){let d=$("#memdrawer");
   $$("#mdb [data-d]").forEach(b=>b.onclick=async()=>{await api("/memories/"+b.dataset.d,{method:"DELETE"}).catch(e=>toast(e.message));openMemories()});
   $$("#mdb [data-e]").forEach(b=>b.onclick=async()=>{const x=m.find(y=>y.id==b.dataset.e),v=prompt("Edit",x.value);if(v){try{await api("/memories/"+x.id,{method:"PUT",body:{kind:x.kind,key:x.key,value:v}});openMemories()}catch(e){toast(e.message)}}})};
  $("#mds").oninput=draw;draw()}
-$("#av").onclick=e=>userMenu(e.currentTarget);$("#who").onclick=e=>userMenu(e.currentTarget);
+$("#av").onclick=e=>userMenu(e.currentTarget);$("#who").onclick=e=>userMenu(e.currentTarget);$("#profileMenu").onclick=e=>userMenu(e.currentTarget);
 $("#newb").onclick=()=>newChat();
 
  $("#workspaceMenu").onclick=()=>{
@@ -876,7 +882,7 @@ function renderChat(d,empty){const v=$("#view");v.innerHTML=`<div class="chat"><
  <div class="meta">${esc(tr("chat.meta",{when:ago(d.created)||ago(new Date().toISOString())}))} \u2022 <button id="ctxb">${ctxLabel()}</button><span class="hpill" id="hst" role="button" tabindex="0"><i></i><span>...</span></span></div>
  <div id="msgs"></div><button class="pastechip" id="paste">+&nbsp; Paste your files</button><div class="staged" id="staged"></div>
  <div class="inp"><button class="plus" id="plus">+</button><textarea id="in" rows="1" data-i18n-ph="chat.placeholder" placeholder="Message Dora..."></textarea><button class="send" id="send" aria-label="Send"><svg viewBox="0 0 24 24"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button></div></div>`;
- $("#back").onclick=()=>showChatMode(false);
+ $("#back").onclick=()=>history.back();
  let scrim=$("#drawerScrim");
  if(!scrim){
   scrim=document.createElement("button");
@@ -889,7 +895,7 @@ function renderChat(d,empty){const v=$("#view");v.innerHTML=`<div class="chat"><
   el.addEventListener("click",()=>document.body.classList.remove("drawer-open"),{once:true});
  });$("#ctxb").onclick=ctxMenu;$("#hst").onclick=hybridPanel;$("#hst").onkeydown=e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();hybridPanel()}};drawHybrid();$("#paste").onclick=$("#plus").onclick=pasteModal;
  const m=$("#msgs");
- if(!d.messages.length){m.innerHTML=`<div class="empty"><img src="/static/dora-icon.png" alt=""><h2>What do you want to build?</h2><div class="mut">Tell me in plain words. I'll show you exactly what I'll create and wait for your approval.</div><div class="sug">${TPL.slice(0,4).map(t=>`<button data-p="${esc(t.prompt)}">${esc(t.title)}</button>`).join("")}</div></div>`;
+ if(!d.messages.length){m.innerHTML=`<div class="empty"><h2>What do you want to build?</h2><div class="mut">Tell me in plain words. I'll show you exactly what I'll create and wait for your approval.</div><div class="sug">${TPL.slice(0,4).map(t=>`<button data-p="${esc(t.prompt)}">${esc(t.title)}</button>`).join("")}</div></div>`;
   $$(".sug button").forEach(b=>b.onclick=()=>{$("#in").value=b.dataset.p;send()})}
  if(d.has_more)m.insertAdjacentHTML("afterbegin",'<div class="mut sm" style="text-align:center">Showing the latest messages</div>');
  d.messages.forEach(x=>{x.role==="user"?m.append(youEl(x.content,x.created,(x.attachment_ids||[]).map(i=>d.attachments[i]).filter(Boolean))):m.append(doraEl(x.content,x.created,false,x.offline));
@@ -898,7 +904,7 @@ function renderChat(d,empty){const v=$("#view");v.innerHTML=`<div class="chat"><
  const ta=$("#in");ta.oninput=()=>{ta.style.height="auto";ta.style.height=Math.min(ta.scrollHeight,160)+"px"};ta.onkeydown=e=>{if(e.key==="Enter"&&!e.shiftKey&&!e.isComposing){e.preventDefault();send()}};setSendBtn(!!SENDING)}
 function youEl(t,when,files){const d=document.createElement("div");d.className="you";d.innerHTML=`<div class="h">${esc(tr("chat.you"))} \u2022 <i>${ago(when)||ago(new Date().toISOString())}</i></div><div class="t" style="white-space:pre-wrap;word-break:break-word">${esc(t)}</div>`+(files&&files.length?`<div class="files">${files.map(f=>`<span class="chip ${f.status!=="ok"?"bad":""}">${esc(f.name)}</span>`).join("")}</div>`:"");return d}
 // No model or vendor badges in the chat. Offline answers get one plain note so the user knows they came from the snapshot.
-function doraEl(t,when,thinking,offline){const d=document.createElement("div");d.className="dora";d.innerHTML=`<div class="h"><img src="/static/dora-icon.png" alt="">Dora <span class="mut sm" style="font-weight:400">\u2022 ${ago(when)||ago(new Date().toISOString())}</span>${offline?`<span class="src no">${esc(tr("offline.badge"))}</span>`:""}</div><div class="t">${thinking?`<span class="spin"></span>${esc(tr("status.thinking"))}`:fmt(t)}</div>`;return d}
+function doraEl(t,when,thinking,offline){const d=document.createElement("div");d.className="dora";d.innerHTML=`<div class="h">Dora <span class="mut sm" style="font-weight:400">\u2022 ${ago(when)||ago(new Date().toISOString())}</span>${offline?`<span class="src no">${esc(tr("offline.badge"))}</span>`:""}</div><div class="t">${thinking?`<span class="spin"></span>${esc(tr("status.thinking"))}`:fmt(t)}</div>`;return d}
 let SENDING=null;
 async function send(retry){const ta=$("#in");const t=retry?retry.text:ta.value.trim();if(!t&&!STAGED.length)return;const text=t||"Please use the attached files.";
  if(SENDING)return;if(STAGED.some(s=>s.busy))return toast("Wait for the file to finish checking");
@@ -1023,7 +1029,7 @@ const verb={create:"",update:" (will change)",delete:" (will be removed)",replac
 function resLine(a,i){if(!a.address)return`<div class="li"><i>${i+1}</i><span>${esc(nice(a.type))} <s>${esc(JSON.stringify(a.params||{}).slice(0,100))}</s></span></div>`;
  const nm=a.address.split(".").pop().replace(/\[.*\]/,"");const k=a.actions.includes("create")&&a.actions.includes("delete")?"replace":a.actions[0];
  return`<div class="li"><i>${i+1}</i><span>${esc(nice(a.type))} <s>\u2014 ${esc(nm)}${verb[k]||""}</s></span></div>`}
-function planEl(id){const d=document.createElement("div");d.className="dora";d.dataset.plan=id;d.innerHTML=`<div class="h"><img src="/static/dora-icon.png" alt="">Dora <span class="mut sm" style="font-weight:400">\u2022 now</span></div><div class="pc"><span class="spin"></span>Preparing your plan...</div>`;
+function planEl(id){const d=document.createElement("div");d.className="dora";d.dataset.plan=id;d.innerHTML=`<div class="h">Dora <span class="mut sm" style="font-weight:400">\u2022 now</span></div><div class="pc"><span class="spin"></span>Preparing your plan...</div>`;
  const run=async()=>{let p;try{p=await api("/plans/"+id+"/view")}catch(e){d.querySelector(".pc").innerHTML='<span class="err">'+esc(e.message)+"</span>";return}
   drawPlan(d,p,run);const mm=$("#msgs");if(mm&&!d._s){d._s=1;mm.scrollTop=mm.scrollHeight}if(["planning","approved","executing"].includes(p.status)||(p.job&&["queued","running"].includes(p.job.status)))d._t=setTimeout(run,2500)};
  run();return d}
@@ -1054,8 +1060,9 @@ function drawPlan(d,p,run){const pc=d.querySelector(".pc"),admin=ME.role==="admi
  const rt=pc.querySelector(".rt");if(rt)rt.onclick=async()=>{try{rt.disabled=true;const n=await api(`/plans/${p.id}/retry`,{method:"POST"});$("#msgs").append(planEl(n.id));$("#msgs").scrollTop=1e9;rt.remove()}catch(e){rt.disabled=false;pc.querySelector(".em").textContent=e.message}}}
 
 /* ---------- pages ---------- */
-async function openPage(k){showChatMode(true);setRoute("#/"+k);const v=$("#view");v.innerHTML=`<div class="page"><button class="back" onclick="showChatMode(false)">&#8592; Back</button><div id="pg"><span class="spin"></span></div></div>`;
- try{await({library:pLibrary,memories:pMemories,projects:pProjects,accounts:pAccounts,explore:pExplore,channels:pChannels,plans:pPlans,audit:pAudit,diagnostics:pDiag}[k])($("#pg"))}catch(e){$("#pg").innerHTML='<div class="err">'+esc(e.message)+"</div>"}}
+async function openPage(k){showChatMode(true);setRoute("#/"+k);document.body.classList.remove("drawer-open");const v=$("#view");v.innerHTML=`<div class="page"><div id="pg"><span class="spin"></span></div></div>`;const pages={"settings":pSettings,"settings/accounts":pAccounts,"settings/integrations":pChannels,"settings/appearance":pAppearance,"settings/diagnostics":pDiag,"settings/activity":pAudit,library:pLibrary,memories:pMemories,projects:pProjects,accounts:pAccounts,explore:pExplore,channels:pChannels,plans:pPlans,audit:pAudit,diagnostics:pDiag};try{const fn=pages[k];if(!fn)throw new Error("Page not found");await fn($("#pg"))}catch(e){$("#pg").innerHTML='<div class="err">'+esc(e.message)+"</div>"}}
+async function pSettings(el){const entries=[["settings/accounts","Cloud accounts","Connect AWS, Azure and Google Cloud; manage regions and credentials","☁"],["settings/integrations","Connected apps","WhatsApp, Telegram and Slack integrations","⌁"],["settings/appearance","Appearance & language","Theme and interface language","☷"],["settings/diagnostics","Diagnostics","AI routing, snapshots and connectivity","⌁"],["settings/activity","Activity & security log","Review account and infrastructure events","◇"]];el.innerHTML=`<h1>Settings</h1><p class="mut">Manage your Dora workspace and account.</p><div class="settings-grid">`+entries.map(([href,title,desc,ic])=>`<button class="settings-link" data-route="${href}"><span class="settings-icon">${ic}</span><span><b>${title}</b><small>${desc}</small></span><span class="settings-chevron">›</span></button>`).join("")+`</div>`;el.querySelectorAll("[data-route]").forEach(b=>b.onclick=()=>go("#/"+b.dataset.route))}
+async function pAppearance(el){const current=localStorage.th||"auto";el.innerHTML=`<h1>Appearance & language</h1><p class="mut">Choose how Dora looks and which language it uses.</p><div class="card"><h3>Theme</h3><div class="row">${["light","dark","auto"].map(v=>`<button class="sm-btn ${current===v?"p":""}" data-theme-choice="${v}">${v==="auto"?"System":v[0].toUpperCase()+v.slice(1)}</button>`).join("")}</div></div><div class="card"><h3>Language</h3><button class="sm-btn p" id="settingsLanguage">Choose language</button></div>`;el.querySelectorAll("[data-theme-choice]").forEach(b=>b.onclick=()=>{theme(b.dataset.themeChoice);pAppearance(el)});$("#settingsLanguage").onclick=()=>langPicker()}
 const openFromChat=id=>id?openChat(id):0;
 async function pLibrary(el){const r=await api("/library");el.innerHTML=`<h1>Library</h1><p class="mut">Resources Dora has built for you.</p>`+(r.map(x=>`<div class="card"><div class="row"><b class="g">${esc(x.name)}</b><span class="tag">${esc(x.type)}</span><span class="tag">${esc(LBL[x.provider]||x.provider)} \u2022 ${esc(x.region)}</span></div><div class="mut sm" style="word-break:break-all">${esc(x.identifier)}</div>${x.conversation_id?`<a class="sm" style="color:var(--ac);cursor:pointer" data-c="${x.conversation_id}">Open the chat</a>`:""}</div>`).join("")||'<div class="card mut">Nothing built yet. Start a chat and ask for something.</div>');
  el.querySelectorAll("[data-c]").forEach(a=>a.onclick=()=>openChat(+a.dataset.c))}
