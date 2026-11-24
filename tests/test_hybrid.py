@@ -53,7 +53,8 @@ def test_compact_rows():
 
 
 @pytest.fixture()
-def client():
+def client(monkeypatch):
+    monkeypatch.setattr(storage, "enabled", lambda: False)
     Base.metadata.drop_all(engine)
     Base.metadata.create_all(engine)
     s = SessionLocal()
@@ -109,11 +110,65 @@ def test_turn_flow_and_isolation(client):
     assert c.post("/api/hybrid/tool", json={"conversation_id": cid, "turn_id": st["turn_id"], "name": "rm_rf", "args": {}}, headers=h).json()["result"]["error"]
     # another org's user can't touch this chat
     assert c.post("/api/hybrid/tool", json={"conversation_id": cid, "turn_id": st["turn_id"], "name": "list_cloud_accounts"}, headers=other).status_code == 404
-    f = c.post("/api/hybrid/turn/finish", json={"conversation_id": cid, "turn_id": st["turn_id"], "user_text": st["user_text"], "reply": "You have 1 account.",
-                                                "plan_ids": [999], "inference_source": "in_cloud", "notice": st["notice"]}, headers=h).json()
+    finish_body = {"conversation_id": cid, "turn_id": st["turn_id"], "user_text": st["user_text"], "reply": "You have 1 account.",
+                    "plan_ids": [999], "inference_source": "in_cloud", "notice": st["notice"]}
+    f = c.post("/api/hybrid/turn/finish", json=finish_body, headers=h).json()
     assert f["plan_ids"] == [] and f["reply"].startswith("Heads up")
+    # A lost HTTP response followed by a client retry must return the committed turn, not duplicate it.
+    repeated = c.post("/api/hybrid/turn/finish", json=finish_body, headers=h)
+    assert repeated.status_code == 200 and repeated.json()["reply"] == f["reply"]
+    failed_after_commit = c.post("/api/hybrid/turn/fail", json={
+        "conversation_id": cid, "turn_id": st["turn_id"], "user_text": st["user_text"], "partial": "stale"
+    }, headers=h).json()
+    assert failed_after_commit["already_completed"] is True and failed_after_commit["reply"] == f["reply"]
     msgs = c.get(f"/api/chats/{cid}", headers=h).json()["messages"]
     assert [m["role"] for m in msgs] == ["user", "assistant"]
+    assert msgs[1]["turn_status"] == "complete"
+
+
+def test_explicit_new_chat_action_always_creates_a_fresh_conversation(client):
+    c, h, _ = client
+    first = c.post("/api/chats", json={}, headers=h).json()
+    second = c.post("/api/chats", json={"force_new": True}, headers=h).json()
+    third = c.post("/api/chats", json={"force_new": True}, headers=h).json()
+    assert len({first["id"], second["id"], third["id"]}) == 3
+    # Older clients that omit force_new retain the server's empty-draft reuse behaviour.
+    reused = c.post("/api/chats", json={}, headers=h).json()
+    assert reused["id"] == third["id"]
+
+
+def test_failed_turn_is_persisted_and_retry_updates_same_exchange(client):
+    c, h, _ = client
+    start = c.post("/api/hybrid/turn/start", json={"message": "Explain a VPC"}, headers=h).json()
+    cid, tid = start["conversation_id"], start["turn_id"]
+    failed = c.post("/api/hybrid/turn/fail", json={
+        "conversation_id": cid, "turn_id": tid, "user_text": start["user_text"],
+        "partial": "A VPC is a logically isolated network."
+    }, headers=h)
+    assert failed.status_code == 200
+    retry_id = failed.json()["retry_turn_id"]
+    repeated = c.post("/api/hybrid/turn/fail", json={
+        "conversation_id": cid, "turn_id": tid, "user_text": start["user_text"], "partial": "ignored"
+    }, headers=h)
+    assert repeated.status_code == 200 and repeated.json()["retry_turn_id"] == retry_id
+    msgs = c.get(f"/api/chats/{cid}", headers=h).json()["messages"]
+    assert [m["role"] for m in msgs] == ["user", "assistant"]
+    assert msgs[1]["turn_status"] == "failed" and msgs[1]["content"].startswith("A VPC")
+
+    retry = c.post("/api/hybrid/turn/start", json={
+        "message": "Explain a VPC", "conversation_id": cid, "retry_turn_id": retry_id
+    }, headers=h).json()
+    assert all(m["content"] != "Explain a VPC" and m["content"] != "A VPC is a logically isolated network."
+               for m in retry["history"])
+    done = c.post("/api/hybrid/turn/finish", json={
+        "conversation_id": cid, "turn_id": retry["turn_id"], "user_text": retry["user_text"],
+        "reply": "A VPC is a logically isolated virtual network.", "retry_turn_id": retry_id
+    }, headers=h)
+    assert done.status_code == 200
+    msgs = c.get(f"/api/chats/{cid}", headers=h).json()["messages"]
+    assert [m["role"] for m in msgs] == ["user", "assistant"]
+    assert msgs[1]["content"] == "A VPC is a logically isolated virtual network."
+    assert msgs[1]["turn_status"] == "complete"
 
 
 def test_snapshot_uses_read_only_inspect(client, monkeypatch):
@@ -335,6 +390,7 @@ def _stubbed_s3(monkeypatch):
     monkeypatch.setattr(storage, "_client", cl)
     monkeypatch.setattr(settings, "s3_bucket", "dora-unit-test-bucket")
     monkeypatch.setattr(settings, "s3_sse", "s3")
+    monkeypatch.setattr(storage, "enabled", lambda: True)
     return st
 
 

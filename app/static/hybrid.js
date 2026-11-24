@@ -282,7 +282,7 @@ export const Snapshots = {
                               cached_at: new Date().toISOString(), available_offline: true, error: null });
       await saveMeta(); log("snapshot.restored", {});
       return true;
-    } catch { return false; }
+    } catch (e) { log("snapshot.restore_failed", { code: e.code || classify(e) }); return false; }
   },
   async clear() { await kvDel(key("snap:current")); await kvDel(key("snap:previous")); await kvDel(key("snapmeta")); },
 };
@@ -614,7 +614,22 @@ async function streamStep(model, req, { onText, signal, t0 }) {
     }
     const resp = await res.response;
     return { resp, text: text || textOf(resp), firstChunk, firstText, ms: performance.now() - ts };
-  } catch (e) { e.streamed = text; throw e; }
+  } catch (e) {
+    e.streamed = text;
+    // If Firebase's stream parser fails, retry this model step non-streaming. Tools are only
+    // executed after the response is parsed, so this cannot repeat an infrastructure action.
+    if (/parse-failed|failed to parse stream/i.test(String(e?.code || "")+" "+String(e?.message || "")) && !signal?.aborted) {
+      try {
+        const fallback = await model.generateContent(req, { signal: ctl.signal });
+        const resp = fallback.response, fallbackText = textOf(resp);
+        if (fallbackText || (resp.functionCalls && resp.functionCalls()?.length)) {
+          log("cloud.stream_fallback", { streamed_chars: text.length, fallback_text: fallbackText.length });
+          return { resp, text: fallbackText || text, firstChunk, firstText, ms: performance.now() - ts, fallback: true };
+        }
+      } catch (fallbackError) { log("cloud.stream_fallback_failed", { code: classify(fallbackError) }); }
+    }
+    throw e;
+  }
   finally { clearTimeout(idle); signal && signal.removeEventListener("abort", outer); }
 }
 
@@ -837,7 +852,7 @@ const idle = (f) => (window.requestIdleCallback ? requestIdleCallback(f, { timeo
 
 /* ---------------- public: one chat turn ---------------- */
 // lang: the UI / reply language. contentLang: the language detected in the text itself (defaults to lang).
-export async function turn({ text, conversationId, attachmentIds = [], onStep, onDelta, signal, lang, contentLang }) {
+export async function turn({ text, conversationId, attachmentIds = [], onStep, onDelta, signal, lang, contentLang, retryTurnId = null }) {
   lang = lang || I18n.lang();
   contentLang = contentLang || lang;
   const t0 = performance.now();
@@ -845,16 +860,27 @@ export async function turn({ text, conversationId, attachmentIds = [], onStep, o
   if (!isOnline()) return offlineTurn({ text, conversationId, lang, contentLang, signal });
   try { await H.ready; } catch (e) { throw new DoraError("ai_unavailable", e?.detail || e?.message); }
   if (signal?.aborted) throw cancelled();
-  const start = await api("/hybrid/turn/start", { method: "POST", signal, body: { message: text, conversation_id: conversationId, attachment_ids: attachmentIds, locale: lang, content_lang: baseLang(contentLang) } });
+  const start = await api("/hybrid/turn/start", { method: "POST", signal, body: { message: text, conversation_id: conversationId, attachment_ids: attachmentIds, locale: lang, content_lang: baseLang(contentLang), retry_turn_id: retryTurnId } });
   const startMs = Math.round(performance.now() - t0);
   const deep = isBuildRequest(text) || attachmentIds.length > 0;
   let r;
   try { r = await cloudTurn(start, { onStep, onDelta, signal, deep, t0 }); }
   catch (e) {
-    if (e?.code !== "cancelled" && !navigator.onLine) { setNet("offline"); throw new DoraError("offline", e.message, { conversationId: start.conversation_id, partial: e.partial }); }
+    if (!navigator.onLine) {
+      setNet("offline");
+      // The server cannot be reached now. Queue the interrupted exchange locally so a reload
+      // cannot erase it; reconnect sync will persist it to the conversation later.
+      await OfflineTurns.add(start.conversation_id, { id: crypto.randomUUID(), user_text: start.user_text,
+        reply: e.partial || "Connection was lost before Dora could finish. Your request is saved on this device.",
+        at: new Date().toISOString(), source: "snapshot", draft_id: null });
+      throw new DoraError("offline", e.message, { conversationId: start.conversation_id, partial: e.partial });
+    }
     if (e?.code === "app_check") { H.ac.observed = "rejected"; H.appCheck = appCheckState().state; emit(); }
     metric("cloud", { ok: false, code: e?.code || classify(e), start_api_ms: startMs, total_ms: Math.round(performance.now() - t0) });
-    throw Object.assign(e instanceof DoraError ? e : new DoraError(classify(e), e?.message), { conversationId: start.conversation_id });
+    let retryId = null;
+    try { const saved = await api("/hybrid/turn/fail", { method: "POST", body: { conversation_id: start.conversation_id, turn_id: start.turn_id, user_text: start.user_text, partial: e.partial || "", attachment_ids: attachmentIds, retry_turn_id: retryTurnId } }); retryId = saved.retry_turn_id || start.turn_id; }
+    catch (saveError) { log("turn.failure_save_failed", { code: saveError.code || classify(saveError) }); }
+    throw Object.assign(e instanceof DoraError ? e : new DoraError(classify(e), e?.message), { conversationId: start.conversation_id, retryTurnId: retryId });
   }
   // A successful cloud call without an App Check provider proves enforcement is off for this API.
   if (H.ac.observed !== "rejected") { H.ac.observed = H.ac.provider === "none" ? "accepted_without_token" : "accepted_with_token"; H.appCheck = appCheckState().state; }
@@ -864,10 +890,21 @@ export async function turn({ text, conversationId, attachmentIds = [], onStep, o
   try {
     fin = await api("/hybrid/turn/finish", { method: "POST", body: {
       conversation_id: start.conversation_id, turn_id: start.turn_id, user_text: start.user_text, reply: r.reply || "…", plan_ids: r.planIds,
-      attachment_ids: attachmentIds, inference_source: r.source === "on_device" ? "on_device" : "in_cloud", notice: start.notice } });
+      attachment_ids: attachmentIds, inference_source: r.source === "on_device" ? "on_device" : "in_cloud", notice: start.notice, retry_turn_id: retryTurnId } });
   } catch (e) {
-    // The answer was generated but could not be saved: show it, and say it was not saved.
-    throw Object.assign(e, { partial: r.reply, conversationId: start.conversation_id, planIds: r.planIds });
+    // The answer was generated but the finish request failed. Persist the interrupted exchange too.
+    let retryId = null;
+    try {
+      const saved = await api("/hybrid/turn/fail", { method: "POST", body: { conversation_id: start.conversation_id, turn_id: start.turn_id, user_text: start.user_text, partial: r.reply || "", attachment_ids: attachmentIds, retry_turn_id: retryTurnId } });
+      retryId = saved.retry_turn_id || start.turn_id;
+      if (saved.already_completed) {
+        const timing = { ...r.timing, start_api_ms: startMs, finish_api_ms: Math.round(performance.now() - tf), total_ms: Math.round(performance.now() - t0) };
+        metric("cloud", { ok: true, recovered_finish: true, model: r.model, ...timing });
+        return { conversation_id: start.conversation_id, reply: saved.reply, plan_ids: saved.plan_ids || [],
+                 title: saved.title, context: saved.context, summarize: null, source: r.source, model: r.model, timing };
+      }
+    } catch (saveError) { log("turn.failure_save_failed", { code: saveError.code || classify(saveError) }); }
+    throw Object.assign(e, { partial: r.reply, conversationId: start.conversation_id, planIds: r.planIds, retryTurnId: retryId });
   }
   const timing = { ...r.timing, start_api_ms: startMs, finish_api_ms: Math.round(performance.now() - tf), total_ms: Math.round(performance.now() - t0) };
   metric("cloud", { ok: true, model: r.model, ...timing });
@@ -894,9 +931,17 @@ export async function selfTest(kind, { lang = I18n.lang() } = {}) {
   const t0 = performance.now();
   try {
     let model, prompt = "Reply with the single word OK.";
-    if (kind === "cloud") {
+    if (kind === "cloud" || kind === "cloud_stream") {
       if (!isOnline()) return { ok: false, kind, code: "offline" };
       model = cloudModel(modelName("fast"));
+      if (kind === "cloud_stream") {
+        const res = await model.generateContentStream(prompt);
+        let chunks = 0, streamed = "";
+        for await (const chunk of res.stream) { chunks++; streamed += textOf(chunk); }
+        const final = await res.response;
+        const r = { ok: true, kind, inferenceSource: final.inferenceSource || null, chunks, streamed_chars: streamed.length, text: (streamed || textOf(final)).slice(0, 40), ms: Math.round(performance.now() - t0) };
+        metric("selftest", r); log("selftest", r); return r;
+      }
     } else if (kind === "device") {
       const l = nanoLang(lang);
       if (!l) return { ok: false, kind, lang: baseLang(lang), code: "device_language_unsupported", state: "language_unsupported" };
@@ -1005,12 +1050,15 @@ export async function start(user) {
   H.snap.available_offline = !!(await kvGet(key("snap:current")).catch(() => null));
   emit();
   refreshDevice();
-  tick();
-  if (!visibilityHooked) { visibilityHooked = true; document.addEventListener("visibilitychange", () => { if (!document.hidden && H.started) tick(); }); }
   if (isOnline()) {
-    Snapshots.restore();
+    // Restore the last server snapshot before deciding whether the first snapshot is needed.
+    await Snapshots.restore();
+    // If a local cache exists but the server never confirmed storage, retry the upload at startup.
+    if (!H.snap.created_at || !H.snap.uploaded_at) await Snapshots.take("startup", { force: true });
     if ((await Drafts.list()).length || (await OfflineTurns.keys()).length) onReconnect("boot");
   }
+  tick();
+  if (!visibilityHooked) { visibilityHooked = true; document.addEventListener("visibilitychange", () => { if (!document.hidden && H.started) tick(); }); }
 }
 export async function signOut() {
   await Snapshots.clear();

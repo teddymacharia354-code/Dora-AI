@@ -129,6 +129,7 @@ class StartIn(BaseModel):
     message: str = Field(min_length=1, max_length=20000)
     conversation_id: int | None = None
     attachment_ids: list[int] = []
+    retry_turn_id: str | None = Field(default=None, min_length=36, max_length=36)
     locale: str = Field(default="", max_length=20, pattern=r"^[A-Za-z-]*$")
     content_lang: str = Field(default="", max_length=20, pattern=r"^[A-Za-z-]*$")
 
@@ -149,7 +150,25 @@ def turn_start(b: StartIn, u: models.User = Depends(current_user), db: Session =
             att.conversation_id = conv.id
             atts.append(att)
     db.commit()
+    if b.retry_turn_id:
+        prior = db.query(models.Message).filter_by(conversation_id=conv.id).order_by(models.Message.id.desc()).limit(100).all()
+        prior_user = next((m for m in prior if m.role == "user" and (m.meta or {}).get("hybrid_turn_id") == b.retry_turn_id), None)
+        prior_assistant = next((m for m in prior if m.role == "assistant" and (m.meta or {}).get("hybrid_turn_id") == b.retry_turn_id), None)
+        if not prior_user or not prior_assistant:
+            raise err(404, "retry_turn_not_found", "The failed message could not be found. Please send it as a new message.")
+        if prior_user.content != text:
+            raise err(409, "retry_turn_mismatch", "Retry must use the original saved message.")
     system, history, turn = agent.prepare_turn(db, u, conv, text, atts)
+    if b.retry_turn_id:
+        # The failed user/assistant pair is already persisted. Remove it from model history because
+        # cloudTurn appends the retried user message as the new final turn.
+        for i in range(len(history) - 2, -1, -1):
+            if (history[i].get("role") == "user" and history[i].get("content") == prior_user.content
+                    and history[i + 1].get("role") == "assistant"
+                    and history[i + 1].get("content") == prior_assistant.content):
+                del history[i:i + 2]
+                break
+        system += "\n\nThe latest user message is being retried because the previous assistant response was interrupted. Treat that previous assistant response as incomplete; answer the user's request from the beginning."
     if b.locale or b.content_lang:
         wrote = f" Their latest message appears to be in '{b.content_lang}'." if b.content_lang else ""
         system += (f"\n\nThe customer's app language is '{b.locale or b.content_lang}'.{wrote} Always reply in the language "
@@ -161,7 +180,7 @@ def turn_start(b: StartIn, u: models.User = Depends(current_user), db: Session =
     notice = ("Heads up: your message contained " + secretscan.describe(found) +
               ". I removed it before saving or using it, and I won't deploy secrets. Rotate it if it was real.") if found else ""
     return {"conversation_id": conv.id, "system": system, "history": history, "turn": turn, "user_text": text,
-            "notice": notice, "max_tool_calls": MAX_TOOL_CALLS_PER_TURN, "turn_id": turn_id}
+            "notice": notice, "max_tool_calls": MAX_TOOL_CALLS_PER_TURN, "turn_id": turn_id, "retry_turn_id": b.retry_turn_id}
 
 
 class ToolIn(BaseModel):
@@ -205,11 +224,86 @@ class FinishIn(BaseModel):
     attachment_ids: list[int] = []
     inference_source: str = Field(default="in_cloud", pattern="^(in_cloud|on_device)$")
     notice: str = ""
+    retry_turn_id: str | None = Field(default=None, min_length=36, max_length=36)
+
+
+
+class FailIn(BaseModel):
+    conversation_id: int
+    turn_id: str = Field(min_length=36, max_length=36)
+    user_text: str = Field(min_length=1, max_length=20000)
+    partial: str = Field(default="", max_length=60000)
+    attachment_ids: list[int] = []
+    retry_turn_id: str | None = Field(default=None, min_length=36, max_length=36)
+
+
+@router.post("/turn/fail")
+def turn_fail(b: FailIn, u: models.User = Depends(current_user), db: Session = Depends(get_db)):
+    """Persist an interrupted turn; retries update this same message pair instead of duplicating it."""
+    conv = _conv(db, u, b.conversation_id)
+    claimed = db.execute(delete(models.HybridTurnUsage).where(
+        models.HybridTurnUsage.id == b.turn_id,
+        models.HybridTurnUsage.user_id == u.id,
+        models.HybridTurnUsage.conversation_id == conv.id,
+    ).returning(models.HybridTurnUsage.id)).scalar_one_or_none()
+    if claimed is None:
+        # A response may be lost after the transaction committed. Make a repeated failure save idempotent.
+        original_id = b.retry_turn_id or b.turn_id
+        prior = db.query(models.Message).filter_by(conversation_id=conv.id).order_by(models.Message.id.desc()).limit(100).all()
+        existing = next((m for m in prior if m.role == "assistant" and (m.meta or {}).get("hybrid_turn_id") == original_id
+                         and (m.meta or {}).get("turn_status") == "failed"), None)
+        if existing:
+            return {"conversation_id": conv.id, "saved": True, "retry_turn_id": original_id}
+        completed = next((m for m in prior if m.role == "assistant" and
+                          ((m.meta or {}).get("last_turn_id") == b.turn_id or
+                           ((m.meta or {}).get("hybrid_turn_id") == b.turn_id and
+                            (m.meta or {}).get("turn_status") == "complete"))), None)
+        if completed:
+            return {"conversation_id": conv.id, "saved": True, "already_completed": True,
+                    "reply": completed.content, "plan_ids": (completed.meta or {}).get("plan_ids") or [],
+                    "title": conv.title,
+                    "context": bindings.describe(bindings.resolve(db, u, conv))}
+        raise err(404, "turn_not_found", "This interrupted turn is no longer available.")
+    partial, _ = secretscan.redact(b.partial or "")
+    if b.retry_turn_id:
+        rows = db.query(models.Message).filter_by(conversation_id=conv.id).order_by(models.Message.id.desc()).limit(100).all()
+        assistant = next((m for m in rows if m.role == "assistant" and (m.meta or {}).get("hybrid_turn_id") == b.retry_turn_id), None)
+        if not assistant:
+            raise err(404, "retry_turn_not_found", "The failed response could not be found.")
+        assistant.content = partial or "The response was interrupted before Dora could finish."
+        assistant.meta = {**(assistant.meta or {}), "turn_status": "failed"}
+    else:
+        text, _ = secretscan.redact(b.user_text)
+        db.add(models.Message(conversation_id=conv.id, role="user", content=text,
+                              meta={"hybrid_turn_id": b.turn_id, "attachment_ids": b.attachment_ids[:10]}))
+        db.add(models.Message(conversation_id=conv.id, role="assistant",
+                              content=partial or "The response was interrupted before Dora could finish.",
+                              meta={"hybrid_turn_id": b.turn_id, "turn_status": "failed"}))
+        if not conv.title:
+            conv.title = memory.title_from(text)
+    conv.updated = models.now()
+    models.audit(db, u.org_id, u.id, "ai.turn_failed", conversation_id=conv.id, turn_id=b.turn_id)
+    db.commit()
+    return {"conversation_id": conv.id, "saved": True, "retry_turn_id": b.retry_turn_id or b.turn_id}
 
 
 @router.post("/turn/finish")
 def turn_finish(b: FinishIn, u: models.User = Depends(current_user), db: Session = Depends(get_db)):
     conv = _conv(db, u, b.conversation_id)
+    active = db.get(models.HybridTurnUsage, b.turn_id)
+    if not active or active.user_id != u.id or active.conversation_id != conv.id:
+        rows = db.query(models.Message).filter_by(conversation_id=conv.id).order_by(models.Message.id.desc()).limit(100).all()
+        original_id = b.retry_turn_id or b.turn_id
+        completed = next((m for m in rows if m.role == "assistant" and
+                          ((m.meta or {}).get("last_turn_id") == b.turn_id or
+                           ((m.meta or {}).get("hybrid_turn_id") == original_id and
+                            (m.meta or {}).get("turn_status") == "complete"))), None)
+        if completed:
+            return {"conversation_id": conv.id, "reply": completed.content,
+                    "plan_ids": (completed.meta or {}).get("plan_ids") or [], "title": conv.title,
+                    "context": bindings.describe(bindings.resolve(db, u, conv)),
+                    "summarize": memory.pending_fold(db, conv)}
+        raise err(404, "turn_not_found", "This turn is no longer active.")
     text, _ = secretscan.redact(b.user_text)
     reply, _ = secretscan.redact(b.reply or "(no response)")
     # Only plans that really belong to this chat and user can be attached to the message.
@@ -217,7 +311,24 @@ def turn_finish(b: FinishIn, u: models.User = Depends(current_user), db: Session
                 if p.conversation_id == conv.id and p.org_id == u.org_id]
     if b.notice:
         reply = b.notice + "\n\n" + reply
-    memory.save_turn(db, u, conv, text, reply, plan_ids, b.attachment_ids[:10])
+    if b.retry_turn_id:
+        prior = db.query(models.Message).filter_by(conversation_id=conv.id).order_by(models.Message.id.desc()).limit(100).all()
+        prior_assistant = next((m for m in prior if m.role == "assistant" and (m.meta or {}).get("hybrid_turn_id") == b.retry_turn_id), None)
+        if not prior_assistant:
+            raise err(404, "retry_turn_not_found", "The failed response could not be found.")
+        prior_assistant.content = reply
+        prior_assistant.meta = {**(prior_assistant.meta or {}), "turn_status": "complete",
+                                "plan_ids": plan_ids, "last_turn_id": b.turn_id}
+        conv.updated = models.now()
+    else:
+        db.add(models.Message(conversation_id=conv.id, role="user", content=text,
+                              meta={"hybrid_turn_id": b.turn_id, "attachment_ids": b.attachment_ids[:10]}))
+        db.add(models.Message(conversation_id=conv.id, role="assistant", content=reply,
+                              meta={"hybrid_turn_id": b.turn_id, "last_turn_id": b.turn_id,
+                                    "turn_status": "complete", "plan_ids": plan_ids}))
+        conv.updated = models.now()
+        if not conv.title:
+            conv.title = memory.title_from(text)
     models.audit(db, u.org_id, u.id, "ai.turn", conversation_id=conv.id, inference_source=b.inference_source,
                  plans=plan_ids)
     db.execute(delete(models.HybridTurnUsage).where(
