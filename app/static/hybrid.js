@@ -884,8 +884,11 @@ export async function turn({ text, conversationId, attachmentIds = [], onStep, o
       conversation_id: start.conversation_id, turn_id: start.turn_id, user_text: start.user_text, reply: r.reply || "…", plan_ids: r.planIds,
       attachment_ids: attachmentIds, inference_source: r.source === "on_device" ? "on_device" : "in_cloud", notice: start.notice, retry_turn_id: retryTurnId } });
   } catch (e) {
-    // The answer was generated but could not be saved: show it, and say it was not saved.
-    throw Object.assign(e, { partial: r.reply, conversationId: start.conversation_id, planIds: r.planIds });
+    // The answer was generated but the finish request failed. Persist the interrupted exchange too.
+    let retryId = null;
+    try { const saved = await api("/hybrid/turn/fail", { method: "POST", body: { conversation_id: start.conversation_id, turn_id: start.turn_id, user_text: start.user_text, partial: r.reply || "", attachment_ids: attachmentIds, retry_turn_id: retryTurnId } }); retryId = saved.retry_turn_id || start.turn_id; }
+    catch (saveError) { log("turn.failure_save_failed", { code: saveError.code || classify(saveError) }); }
+    throw Object.assign(e, { partial: r.reply, conversationId: start.conversation_id, planIds: r.planIds, retryTurnId: retryId });
   }
   const timing = { ...r.timing, start_api_ms: startMs, finish_api_ms: Math.round(performance.now() - tf), total_ms: Math.round(performance.now() - t0) };
   metric("cloud", { ok: true, model: r.model, ...timing });
