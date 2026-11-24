@@ -1,6 +1,8 @@
 // Dora service worker: lets the app open with no connection (offline mode).
 // API calls are never cached; the app shell and the Firebase SDK modules are.
-const CACHE = "dora-shell-v3";
+// The Firebase Hosting build (scripts/build_hosting.py) appends a release id, so every deploy installs a new worker
+// that drops the previous shell cache; the shell is also network-first, so online users never keep stale JS/CSS.
+const CACHE = "dora-shell-v4";
 const FB = "https://www.gstatic.com/firebasejs/13.4.0/";
 const LOCALES = ["en", "fr", "it", "sw", "es", "de", "pt"].map((l) => `/static/locales/${l}.json`);
 const SHELL = ["/", "/static/hybrid.js", "/static/i18n.js", "/static/dora-icon.png", "/static/dora-wolf.js", "/manifest.webmanifest", ...LOCALES,
@@ -16,7 +18,9 @@ self.addEventListener("activate", (e) => {
 self.addEventListener("fetch", (e) => {
   const req = e.request, url = new URL(req.url);
   if (req.method !== "GET") return;
-  if (url.origin === location.origin && (url.pathname.startsWith("/api/") || url.pathname === "/health")) return; // live only
+  // Live only, never cached: API calls (same origin or the separate API origin on Firebase Hosting), health checks,
+  // OAuth round trips and Firebase reserved URLs. Only the public app shell below is cached.
+  if (url.origin === location.origin && (url.pathname.startsWith("/api/") || url.pathname === "/health" || url.pathname.startsWith("/__/"))) return;
   const sameShell = url.origin === location.origin && (url.pathname === "/" || url.pathname.startsWith("/static/") || url.pathname === "/manifest.webmanifest");
   const firebase = url.href.startsWith(FB);
   if (!sameShell && !firebase) return;

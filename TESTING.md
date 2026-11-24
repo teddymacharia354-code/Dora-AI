@@ -5,7 +5,9 @@ reCAPTCHA key or debug token (the demo's Firebase AI Logic App Check enforcement
 `docker compose up --build -d` and `curl localhost:8000/health` -> `{"ok":true}`. Open http://localhost:8000.
 Automated: `docker compose run --rm api pytest -q` (see "Automated backend tests" below).
 
-1. **Web login** - Continue with Email, Create workspace (Google/GitHub buttons show only if configured).
+1. **Web login** - Continue with Email, Create workspace (Google/GitHub buttons show only if configured). Try a
+   9-character password ("Your password must contain at least 10 characters."), a mismatched confirmation ("Your
+   passwords don't match. Please try again.") and the eye button; then sign in with a wrong password.
 2. **Connect AWS** - Cloud Accounts, Validate and connect (region us-east-1). Sidebar shows "AWS - us-east-1".
 3. **Static portfolio** - New Chat: "build a static portfolio website". Approval card appears; Approve; wait for
    "Done", with the CloudFront URL and the line "re-checked against the cloud API".
@@ -43,6 +45,18 @@ python -m pytest -q
 These use a temporary SQLite database and never contact AWS, Firebase or Gemini. They cover snapshot dedup,
 upload-then-replace, failed uploads, offline sync idempotency, the retired `/api/chat` endpoint, structured error
 codes, locale key parity, App Check enforcement declarations, the model allowlist and the reply-language rule.
+
+`tests/test_auth.py` covers sign-up/sign-in validation messages, the same answer for wrong passwords and unknown
+emails, duplicate accounts, rate limits, expired sessions, the clean 422/500 error shapes (no input values, no
+tracebacks), Google sign-in (state + PKCE + cookie, cancel, forged state, expired code, unverified email, ID token
+audience, linking without duplicates, missing configuration not breaking email sign-in) and CORS (exact origins
+only, no wildcard, no credentials). `tests/test_hosting.py` covers the Firebase Hosting bundle (layout, API origin
+injection, HTTPS-only, nothing secret or server-side published, per-release service worker cache) and the
+`firebase.json` cache and security headers.
+
+Browser tests (`DORA_BROWSER_TESTS=1 python -m pytest tests/browser`), `tests/browser/test_auth_browser.py`: password
+eye toggle (keyboard, ARIA, never submits), every sign-up message, server errors never shown as JSON, sign-up then
+sign-in, wrong password, existing account, expired session notice, OAuth error fragments and the mobile layout.
 
 ### S3 snapshot storage (no real bucket, nothing deleted)
 

@@ -34,6 +34,10 @@ def _enforcement(v: str) -> str:
 log = logging.getLogger("dora.config")
 
 
+def _secure_origin(o: str) -> bool:
+    return o.startswith("https://") or o.startswith(("http://localhost", "http://127.0.0.1"))
+
+
 class Settings:
     database_url = os.getenv("DATABASE_URL", "sqlite:///./dora.db")
     jwt_secret = os.getenv("JWT_SECRET", "")
@@ -43,6 +47,13 @@ class Settings:
     allow_terminate_unmanaged = os.getenv("ALLOW_TERMINATE_UNMANAGED", "false").lower() == "true"
 
     public_url = os.getenv("PUBLIC_URL", "http://localhost:8000").rstrip("/")
+    # Where the browser app lives. Defaults to PUBLIC_URL (the backend serves the app itself). When the frontend is
+    # served by Firebase Hosting set FRONTEND_URL=https://dora-ai-6ccc9.web.app so Google sign-in returns there.
+    frontend_url = (os.getenv("FRONTEND_URL") or "").strip().rstrip("/") or public_url
+    # Extra browser origins allowed to call the API (comma separated, exact origins, no wildcards). FRONTEND_URL is
+    # always allowed when it differs from PUBLIC_URL. Bearer tokens are used, not cookies, so credentials are off.
+    cors_allowed_origins = tuple(o.strip().rstrip("/") for o in os.getenv("CORS_ALLOWED_ORIGINS", "").split(",")
+                                 if o.strip())
     telegram_bot_token = os.getenv("TELEGRAM_BOT_TOKEN", "")
     telegram_webhook_secret = os.getenv("TELEGRAM_WEBHOOK_SECRET", "")
     telegram_bot_username = os.getenv("TELEGRAM_BOT_USERNAME", "")
@@ -97,7 +108,21 @@ class Settings:
     appcheck_enforcement = _enforcement(os.getenv("APPCHECK_ENFORCEMENT", ""))
     snapshot_minutes = int(os.getenv("SNAPSHOT_MINUTES") or "5")
 
+    def allowed_origins(self) -> list[str]:
+        out = list(self.cors_allowed_origins)
+        if self.frontend_url and self.frontend_url != self.public_url:
+            out.append(self.frontend_url)
+        return list(dict.fromkeys(out))
+
     def validate(self):
+        for o in self.allowed_origins():
+            if "*" in o:
+                raise RuntimeError("CORS_ALLOWED_ORIGINS must list exact origins; wildcards are not allowed")
+            if not _secure_origin(o):
+                raise RuntimeError(f"CORS origin {o!r} must use https:// (http is allowed only for localhost)")
+        # Only checked when FRONTEND_URL is set explicitly, so existing same-origin deployments keep working as before.
+        if (os.getenv("FRONTEND_URL") or "").strip() and not _secure_origin(self.frontend_url):
+            raise RuntimeError("FRONTEND_URL must use https:// (http is allowed only for localhost)")
         if len(self.jwt_secret) < 32:
             raise RuntimeError("JWT_SECRET must be set (>=32 chars). See .env.example")
         try:

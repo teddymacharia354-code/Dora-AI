@@ -65,7 +65,9 @@ def server():
            "S3_BUCKET": "", "S3_ENDPOINT_URL": "",
            "APPCHECK_ENFORCEMENT": "unenforced",
            "APPCHECK_RECAPTCHA_ENTERPRISE_KEY": "", "APPCHECK_RECAPTCHA_V3_KEY": "",
-           "FIREBASE_CLOUD_MODEL": "", "FIREBASE_CLOUD_MODEL_DEEP": ""}
+           "FIREBASE_CLOUD_MODEL": "", "FIREBASE_CLOUD_MODEL_DEEP": "",
+           # every test registers its own user from 127.0.0.1; keep the per-email limit, lift the per-address one
+           "AUTH_RATE_LIMIT_PER_IP": "0"}
     subprocess.run([sys.executable, "-m", "alembic", "upgrade", "head"], cwd=ROOT, env=env, check=True, capture_output=True)
     log = open(os.path.join(tmp, "server.log"), "w")
     proc = subprocess.Popen([sys.executable, "-m", "uvicorn", "app.main:app", "--port", str(port), "--log-level", "warning"],

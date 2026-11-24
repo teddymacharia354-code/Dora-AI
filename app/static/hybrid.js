@@ -18,6 +18,8 @@
 import I18n from "/static/i18n.js";
 
 const FB = "https://www.gstatic.com/firebasejs/13.4.0";
+// Backend origin: "" when the FastAPI server serves the app, the HTTPS API origin on Firebase Hosting (index.html).
+const API = (globalThis.DORA_API ?? document.querySelector('meta[name="dora-api"]')?.content ?? "").trim().replace(/\/+$/, "");
 const DB_NAME = "dora-hybrid";
 // Timeouts are LIMITS, not measurements. Measured latencies are recorded separately in H.lat (see metric()).
 const T = { firstByte: 30000, idle: 45000, turn: 150000, health: 4000, offlineAnswer: 60000 };
@@ -142,7 +144,7 @@ async function api(path, { method = "GET", body, signal } = {}) {
   const tok = localStorage.t || "";
   let r;
   try {
-    r = await fetch("/api" + path, { method, signal, headers: { "Content-Type": "application/json", ...(tok ? { Authorization: "Bearer " + tok } : {}) },
+    r = await fetch(API + "/api" + path, { method, signal, headers: { "Content-Type": "application/json", ...(tok ? { Authorization: "Bearer " + tok } : {}) },
                                       body: body === undefined ? undefined : JSON.stringify(body) });
   } catch (e) {
     if (e?.name === "AbortError" && signal?.aborted) throw cancelled();
@@ -151,8 +153,10 @@ async function api(path, { method = "GET", body, signal } = {}) {
   const d = await r.json().catch(() => ({}));
   if (!r.ok) {
     const det = d.detail;
-    const code = (det && typeof det === "object" && det.code) || (r.status === 401 ? "auth_expired" : r.status >= 500 ? "server_error" : "unknown");
-    throw Object.assign(new DoraError(code, typeof det === "string" ? det : det?.message || JSON.stringify(det || d)), { status: r.status, dora: true });
+    // 401 is always "auth_expired" (the chat shows a Sign in button), whatever code the server attached.
+    const code = r.status === 401 ? "auth_expired" : (det && typeof det === "object" && det.code) || (r.status >= 500 ? "server_error" : "unknown");
+    // The message is only shown under "Details"; it is the server's safe message or the status, never a raw body.
+    throw Object.assign(new DoraError(code, typeof det === "string" ? det : det?.message || `HTTP ${r.status}`), { status: r.status, dora: true });
   }
   return d;
 }
@@ -461,7 +465,7 @@ async function loadFirebase() {
   const t0 = performance.now();
   const mark = (k, since) => { H.init[k] = Math.round(performance.now() - since); };
   try {
-    const r = await fetch("/api/hybrid/config", { cache: "no-store" });
+    const r = await fetch(API + "/api/hybrid/config", { cache: "no-store" });
     if (!r.ok) throw new Error(r.status);
     H.cfg = await r.json();
     localStorage.dora_hybrid_cfg = JSON.stringify(H.cfg);
@@ -1046,7 +1050,7 @@ async function probe() {
   if (!navigator.onLine) return false;
   try {
     const c = new AbortController(); const t = setTimeout(() => c.abort(), T.health);
-    const r = await fetch("/health", { cache: "no-store", signal: c.signal }); clearTimeout(t);
+    const r = await fetch(API + "/health", { cache: "no-store", signal: c.signal }); clearTimeout(t);
     return r.ok;
   } catch { return false; }
 }
