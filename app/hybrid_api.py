@@ -234,6 +234,13 @@ def turn_fail(b: FailIn, u: models.User = Depends(current_user), db: Session = D
     conv = _conv(db, u, b.conversation_id)
     usage = db.get(models.HybridTurnUsage, b.turn_id)
     if not usage or usage.user_id != u.id or usage.conversation_id != conv.id:
+        # A response may be lost after the transaction committed. Make a repeated failure save idempotent.
+        original_id = b.retry_turn_id or b.turn_id
+        prior = db.query(models.Message).filter_by(conversation_id=conv.id).order_by(models.Message.id.desc()).limit(100).all()
+        existing = next((m for m in prior if m.role == "assistant" and (m.meta or {}).get("hybrid_turn_id") == original_id
+                         and (m.meta or {}).get("turn_status") == "failed"), None)
+        if existing:
+            return {"conversation_id": conv.id, "saved": True, "retry_turn_id": original_id}
         raise err(404, "turn_not_found", "This interrupted turn is no longer available.")
     partial, _ = secretscan.redact(b.partial or "")
     if b.retry_turn_id:
