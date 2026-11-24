@@ -153,14 +153,15 @@ async function loadFirebase() {
   // The server never stores or returns this value, and hosted Dora ignores it.
   const localHost = ["localhost", "127.0.0.1"].includes(location.hostname);
   const localDebugToken = localHost ? localStorage.getItem("dora_appcheck_debug_token") : null;
-  // With no provider configured, AI Logic works only while App Check is Unenforced.
-  if (k.enterprise_key || k.v3_key || localDebugToken) {
+  // Firebase's web debug-token override still needs a real App Check provider/site key.
+  // Never substitute a placeholder key: without a provider, use the Unenforced demo mode.
+  if (k.enterprise_key || k.v3_key) {
     if (localDebugToken) self.FIREBASE_APPCHECK_DEBUG_TOKEN = localDebugToken;
     try {
       const provider = k.enterprise_key ? new acMod.ReCaptchaEnterpriseProvider(k.enterprise_key)
-        : new acMod.ReCaptchaV3Provider(k.v3_key || "debug-token-only");
+        : new acMod.ReCaptchaV3Provider(k.v3_key);
       acMod.initializeAppCheck(app, { provider, isTokenAutoRefreshEnabled: true });
-      H.appCheck = k.enterprise_key ? "enterprise" : k.v3_key ? "recaptcha-v3" : "debug";
+      H.appCheck = k.enterprise_key ? "enterprise" : localDebugToken ? "debug" : "recaptcha-v3";
     } catch (e) { console.warn("App Check", e); }
   } else H.appCheck = "off";
   // Remote Config: change the cloud model or snapshot interval without redeploying.
