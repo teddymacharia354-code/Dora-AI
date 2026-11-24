@@ -15,6 +15,7 @@ COPY app ./app
 COPY tests ./tests
 COPY alembic.ini ./
 COPY migrations ./migrations
+COPY README.md TESTING.md .env.example SUBMISSION.md ./
 RUN tofu version && useradd -m dora && mkdir -p /var/cache/dora-tf && chown -R dora /srv /var/cache/dora-tf
 USER dora
 EXPOSE 8000

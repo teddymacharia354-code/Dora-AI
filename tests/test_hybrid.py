@@ -53,7 +53,8 @@ def test_compact_rows():
 
 
 @pytest.fixture()
-def client():
+def client(monkeypatch):
+    monkeypatch.setattr(storage, "enabled", lambda: False)
     Base.metadata.drop_all(engine)
     Base.metadata.create_all(engine)
     s = SessionLocal()
@@ -389,6 +390,7 @@ def _stubbed_s3(monkeypatch):
     monkeypatch.setattr(storage, "_client", cl)
     monkeypatch.setattr(settings, "s3_bucket", "dora-unit-test-bucket")
     monkeypatch.setattr(settings, "s3_sse", "s3")
+    monkeypatch.setattr(storage, "enabled", lambda: True)
     return st
 
 
