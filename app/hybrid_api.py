@@ -233,8 +233,12 @@ class FailIn(BaseModel):
 def turn_fail(b: FailIn, u: models.User = Depends(current_user), db: Session = Depends(get_db)):
     """Persist an interrupted turn; retries update this same message pair instead of duplicating it."""
     conv = _conv(db, u, b.conversation_id)
-    usage = db.get(models.HybridTurnUsage, b.turn_id)
-    if not usage or usage.user_id != u.id or usage.conversation_id != conv.id:
+    claimed = db.execute(delete(models.HybridTurnUsage).where(
+        models.HybridTurnUsage.id == b.turn_id,
+        models.HybridTurnUsage.user_id == u.id,
+        models.HybridTurnUsage.conversation_id == conv.id,
+    ).returning(models.HybridTurnUsage.id)).scalar_one_or_none()
+    if claimed is None:
         # A response may be lost after the transaction committed. Make a repeated failure save idempotent.
         original_id = b.retry_turn_id or b.turn_id
         prior = db.query(models.Message).filter_by(conversation_id=conv.id).order_by(models.Message.id.desc()).limit(100).all()
@@ -261,7 +265,6 @@ def turn_fail(b: FailIn, u: models.User = Depends(current_user), db: Session = D
         if not conv.title:
             conv.title = memory.title_from(text)
     conv.updated = models.now()
-    db.delete(usage)
     models.audit(db, u.org_id, u.id, "ai.turn_failed", conversation_id=conv.id, turn_id=b.turn_id)
     db.commit()
     return {"conversation_id": conv.id, "saved": True, "retry_turn_id": b.retry_turn_id or b.turn_id}
