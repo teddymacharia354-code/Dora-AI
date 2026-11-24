@@ -58,7 +58,7 @@ Firebase AI Logic requires App Check. Dora supports a localhost-only debug-token
 
 | Mode | How to enable | When |
 |---|---|---|
-| **Debug provider** | Firebase console > App Check > Apps > Dora web app > menu > **Manage debug tokens** > Add debug token. For localhost development only, set `localStorage.setItem('dora_appcheck_debug_token', '<registered-token>')` in the browser console before reloading. Dora reads this value only on `localhost` or `127.0.0.1`; it is never sent by the server or enabled on the public demo | Local development, judging, the demo video |
+| **Debug provider** | Firebase console > App Check > Apps > Dora web app > menu > **Manage debug tokens** > Add debug token. For localhost development only, configure a real App Check site key (`APPCHECK_RECAPTCHA_V3_KEY` or the Enterprise key) and set `localStorage.setItem('dora_appcheck_debug_token', '<registered-token>')` in the browser console before reloading. The debug-token override replaces the browser attestation step, but the Firebase SDK still requires a real provider configuration. Dora reads this value only on `localhost` or `127.0.0.1`; it is never sent by the server or enabled on the public demo | Local development, judging, the demo video |
 | **reCAPTCHA Enterprise** | Create a site key for your domain, set `APPCHECK_RECAPTCHA_ENTERPRISE_KEY` | Production (needs a billing-enabled Google Cloud project) |
 | Not configured | Leave all `APPCHECK_*` empty; Dora skips `initializeAppCheck` | Only while AI Logic is **Unenforced** |
 
