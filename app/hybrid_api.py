@@ -246,6 +246,15 @@ def turn_fail(b: FailIn, u: models.User = Depends(current_user), db: Session = D
                          and (m.meta or {}).get("turn_status") == "failed"), None)
         if existing:
             return {"conversation_id": conv.id, "saved": True, "retry_turn_id": original_id}
+        completed = next((m for m in prior if m.role == "assistant" and
+                          ((m.meta or {}).get("last_turn_id") == b.turn_id or
+                           ((m.meta or {}).get("hybrid_turn_id") == b.turn_id and
+                            (m.meta or {}).get("turn_status") == "complete"))), None)
+        if completed:
+            return {"conversation_id": conv.id, "saved": True, "already_completed": True,
+                    "reply": completed.content, "plan_ids": (completed.meta or {}).get("plan_ids") or [],
+                    "title": conv.title,
+                    "context": bindings.describe(bindings.resolve(db, u, conv))}
         raise err(404, "turn_not_found", "This interrupted turn is no longer available.")
     partial, _ = secretscan.redact(b.partial or "")
     if b.retry_turn_id:
@@ -273,6 +282,20 @@ def turn_fail(b: FailIn, u: models.User = Depends(current_user), db: Session = D
 @router.post("/turn/finish")
 def turn_finish(b: FinishIn, u: models.User = Depends(current_user), db: Session = Depends(get_db)):
     conv = _conv(db, u, b.conversation_id)
+    active = db.get(models.HybridTurnUsage, b.turn_id)
+    if not active or active.user_id != u.id or active.conversation_id != conv.id:
+        rows = db.query(models.Message).filter_by(conversation_id=conv.id).order_by(models.Message.id.desc()).limit(100).all()
+        original_id = b.retry_turn_id or b.turn_id
+        completed = next((m for m in rows if m.role == "assistant" and
+                          ((m.meta or {}).get("last_turn_id") == b.turn_id or
+                           ((m.meta or {}).get("hybrid_turn_id") == original_id and
+                            (m.meta or {}).get("turn_status") == "complete"))), None)
+        if completed:
+            return {"conversation_id": conv.id, "reply": completed.content,
+                    "plan_ids": (completed.meta or {}).get("plan_ids") or [], "title": conv.title,
+                    "context": bindings.describe(bindings.resolve(db, u, conv)),
+                    "summarize": memory.pending_fold(db, conv)}
+        raise err(404, "turn_not_found", "This turn is no longer active.")
     text, _ = secretscan.redact(b.user_text)
     reply, _ = secretscan.redact(b.reply or "(no response)")
     # Only plans that really belong to this chat and user can be attached to the message.
@@ -286,11 +309,18 @@ def turn_finish(b: FinishIn, u: models.User = Depends(current_user), db: Session
         if not prior_assistant:
             raise err(404, "retry_turn_not_found", "The failed response could not be found.")
         prior_assistant.content = reply
-        prior_assistant.meta = {**(prior_assistant.meta or {}), "turn_status": "complete", "plan_ids": plan_ids}
+        prior_assistant.meta = {**(prior_assistant.meta or {}), "turn_status": "complete",
+                                "plan_ids": plan_ids, "last_turn_id": b.turn_id}
         conv.updated = models.now()
-        db.commit()
     else:
-        memory.save_turn(db, u, conv, text, reply, plan_ids, b.attachment_ids[:10])
+        db.add(models.Message(conversation_id=conv.id, role="user", content=text,
+                              meta={"hybrid_turn_id": b.turn_id, "attachment_ids": b.attachment_ids[:10]}))
+        db.add(models.Message(conversation_id=conv.id, role="assistant", content=reply,
+                              meta={"hybrid_turn_id": b.turn_id, "last_turn_id": b.turn_id,
+                                    "turn_status": "complete", "plan_ids": plan_ids}))
+        conv.updated = models.now()
+        if not conv.title:
+            conv.title = memory.title_from(text)
     models.audit(db, u.org_id, u.id, "ai.turn", conversation_id=conv.id, inference_source=b.inference_source,
                  plans=plan_ids)
     db.execute(delete(models.HybridTurnUsage).where(
