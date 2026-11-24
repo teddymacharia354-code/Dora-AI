@@ -95,7 +95,7 @@ def test_turn_tool_call_limit_is_enforced_server_side(client, monkeypatch):
         assert c.post("/api/hybrid/tool", json=payload, headers=h).status_code == 200
     blocked = c.post("/api/hybrid/tool", json=payload, headers=h)
     assert blocked.status_code == 429
-    assert "24 tool calls" in blocked.json()["detail"]
+    assert blocked.json()["detail"]["code"] == "tool_limit" and "24 tool calls" in blocked.json()["detail"]["message"]
 
 
 def test_turn_flow_and_isolation(client):
@@ -132,3 +132,133 @@ def test_snapshot_uses_read_only_inspect(client, monkeypatch):
     acct = d["accounts"][0]
     assert set(calls) == {"ec2", "s3", "security_groups"}
     assert acct["resources"][0]["name"] == "api" and acct["errors"] == ["s3: RuntimeError"]
+
+
+# ---------- v4: snapshot engine, summaries, offline sync, retired endpoints ----------
+from app import snapshots, storage  # noqa: E402,F401
+
+
+def _fake_inspect(monkeypatch, state="running"):
+    monkeypatch.setattr(aws, "inspect", lambda creds, what: {"instances": [
+        {"id": "i-1", "type": "t3.micro", "state": state, "name": "web"}]} if what == "ec2" else {})
+
+
+def test_snapshot_is_stored_once_and_skipped_when_unchanged(client, monkeypatch):
+    c, h, _ = client
+    _fake_inspect(monkeypatch)
+    a = c.post("/api/hybrid/snapshot", json={"reason": "first"}, headers=h).json()
+    assert a["meaningful"] and a["changed"] is True and a["location"] == "db" and a["store_error"] is None
+    b = c.post("/api/hybrid/snapshot", json={"reason": "interval"}, headers=h).json()
+    assert b["changed"] is False and b["stored_at"] == a["stored_at"]
+    _fake_inspect(monkeypatch, "stopped")
+    d = c.post("/api/hybrid/snapshot", json={"reason": "plan_completed"}, headers=h).json()
+    assert d["changed"] is True
+    s = SessionLocal()
+    assert s.query(models.WorkspaceSnapshot).count() == 1  # one row per user, replaced in place
+    s.close()
+    latest = c.get("/api/hybrid/snapshot/latest", headers=h).json()
+    assert latest["snapshot"]["accounts"][0]["resources"][0]["status"] == "stopped"
+
+
+def test_snapshot_never_contains_credentials(client, monkeypatch):
+    c, h, _ = client
+    _fake_inspect(monkeypatch)
+    d = c.post("/api/hybrid/snapshot", json={}, headers=h).json()
+    text = str(d["snapshot"])
+    assert "secret_access_key" not in text and "access_key_id" not in text
+    assert set(d["snapshot"]) >= {"accounts", "projects", "plans", "chats", "preferences", "content_hash"}
+
+
+def test_failed_upload_keeps_previous_snapshot(client, monkeypatch):
+    c, h, _ = client
+    _fake_inspect(monkeypatch)
+    first = c.post("/api/hybrid/snapshot", json={}, headers=h).json()
+    monkeypatch.setattr(storage, "enabled", lambda: True)
+
+    def boom(*a, **k):
+        raise storage.StorageError("could not write to storage: EndpointConnectionError")
+    monkeypatch.setattr(storage, "put", boom)
+    _fake_inspect(monkeypatch, "stopped")
+    r = c.post("/api/hybrid/snapshot", json={}, headers=h).json()
+    assert r["store_error"] == "snapshot_upload_failed" and r["snapshot"]  # browser still gets it to cache
+    monkeypatch.setattr(storage, "enabled", lambda: False)
+    latest = c.get("/api/hybrid/snapshot/latest", headers=h).json()
+    assert latest["stored_at"] == first["stored_at"]
+    assert latest["snapshot"]["accounts"][0]["resources"][0]["status"] == "running"
+
+
+def test_s3_snapshot_uses_stable_key(client, monkeypatch):
+    c, h, _ = client
+    _fake_inspect(monkeypatch)
+    blobs = {}
+    monkeypatch.setattr(storage, "enabled", lambda: True)
+    monkeypatch.setattr(storage, "put", lambda k, d, ct="": blobs.__setitem__(k, d) or k)
+    monkeypatch.setattr(storage, "get", lambda k: blobs[k])
+    c.post("/api/hybrid/snapshot", json={}, headers=h)
+    _fake_inspect(monkeypatch, "stopped")
+    c.post("/api/hybrid/snapshot", json={}, headers=h)
+    assert len(blobs) == 1 and next(iter(blobs)).endswith("/snapshots/user-1.json")
+    assert c.get("/api/hybrid/snapshot/latest", headers=h).json()["location"] == "s3"
+
+
+def test_latest_snapshot_is_per_user(client, monkeypatch):
+    c, h, other = client
+    _fake_inspect(monkeypatch)
+    c.post("/api/hybrid/snapshot", json={}, headers=h)
+    r = c.get("/api/hybrid/snapshot/latest", headers=other)
+    assert r.status_code == 404 and r.json()["detail"]["code"] == "no_snapshot"
+
+
+def test_empty_workspace_snapshot_is_not_stored(client):
+    c, _, other = client  # the other org has no accounts, projects or chats
+    d = c.post("/api/hybrid/snapshot", json={}, headers=other).json()
+    assert d["meaningful"] is False and d["stored_at"] is None
+
+
+def _turn(c, h, text, reply="ok", cid=None):
+    st = c.post("/api/hybrid/turn/start", json={"message": text, "conversation_id": cid}, headers=h).json()
+    return c.post("/api/hybrid/turn/finish", json={"conversation_id": st["conversation_id"], "turn_id": st["turn_id"],
+                                                   "user_text": st["user_text"], "reply": reply,
+                                                   "inference_source": "in_cloud"}, headers=h).json()
+
+
+def test_summary_round_trip(client, monkeypatch):
+    c, h, _ = client
+    from app import memory
+    monkeypatch.setattr(memory, "pending_fold", lambda db, conv: {"through": 2, "previous": "", "messages": []})
+    f = _turn(c, h, "hello")
+    assert f["summarize"]["through"] == 2
+    bad = c.post("/api/hybrid/summary", json={"conversation_id": f["conversation_id"], "through": 1, "summary": "x"}, headers=h)
+    assert bad.status_code == 409 and bad.json()["detail"]["code"] == "summary_stale"
+    ok = c.post("/api/hybrid/summary", json={"conversation_id": f["conversation_id"], "through": 2,
+                                            "summary": "User said hi. key AKIAIOSFODNN7EXAMPLE",
+                                            "inference_source": "on_device"}, headers=h)
+    assert ok.status_code == 200
+    s = SessionLocal()
+    conv = s.get(models.Conversation, f["conversation_id"])
+    assert conv.summary_through == 2 and "AKIAIOSFODNN7EXAMPLE" not in conv.summary
+    s.close()
+
+
+def test_offline_sync_is_idempotent_and_isolated(client):
+    c, h, other = client
+    body = {"conversation_id": None, "turns": [
+        {"id": "t-12345678", "user_text": "what is running?", "reply": "web is running", "source": "on_device"}]}
+    r = c.post("/api/hybrid/offline/sync", json=body, headers=h).json()
+    assert r["saved"] == 1 and r["conversation_id"]
+    body["conversation_id"] = r["conversation_id"]
+    assert c.post("/api/hybrid/offline/sync", json=body, headers=h).json()["saved"] == 0
+    msgs = c.get(f"/api/chats/{r['conversation_id']}", headers=h).json()["messages"]
+    assert len(msgs) == 2 and msgs[0]["offline"] is True
+    assert c.post("/api/hybrid/offline/sync", json=body, headers=other).status_code == 404
+
+
+def test_server_side_chat_endpoint_is_retired(client):
+    c, h, _ = client
+    r = c.post("/api/chat", json={"message": "hi"}, headers=h)
+    assert r.status_code == 410
+
+
+def test_config_exposes_fast_and_deep_models(client):
+    d = client[0].get("/api/hybrid/config").json()
+    assert d["cloud_model"] == "gemini-3.5-flash-lite" and d["cloud_model_deep"]

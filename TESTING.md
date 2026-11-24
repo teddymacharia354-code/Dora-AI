@@ -27,3 +27,41 @@ Automated: `docker compose run --rm api pytest -q` (new: tests/test_v3_*.py).
 
 Secret scanning: paste a file containing `AKIA...` or `password = "..."`: the chip turns red, the file is not stored,
 and nothing deploys. Pasting a secret in the message text is redacted before it is saved or sent to the model.
+
+
+# Hybrid acceptance tests (v4)
+
+Automated: `pytest -q` covers snapshot dedup, upload-then-replace, failed uploads, offline sync idempotency, the retired
+`/api/chat` endpoint, structured error codes and locale key parity.
+
+Manual, in desktop Chrome 139+ (Nano tests need `chrome://flags/#prompt-api-for-gemini-nano-multimodal-input` enabled,
+about 22 GB free disk and Gemini Nano downloaded from **user menu > Diagnostics > Download Gemini Nano**). An Android
+phone cannot prove that Web Nano works.
+
+0. **Diagnostics self-test.** User menu > Diagnostics. Click Test cloud model (expect `inferenceSource: in_cloud`),
+   Test on-device model (expect `on_device`, or a clear "not available" on unsupported devices) and Test hybrid routing.
+   Recent events list every turn with its model, source and latency.
+1. **Login.** Continue with Email, type the email and password, press Enter: nothing is sent. Click **Sign in** once:
+   exactly one `/api/auth/login` request (DevTools > Network). Double-clicking does not send a second one.
+2. **Immediate chat.** Send a message: it appears at once, a thinking line shows progress, the reply streams in. A Stop
+   button cancels it.
+3. **Internet outage mid-project.** Connect an account, have a plan in a chat, wait for "Saved just now" in the status
+   pill. DevTools > Network > Offline. The pill shows Offline within a few seconds. Ask "what's running?" (answered
+   from the snapshot by Nano, or honestly "offline assistance unavailable on this device" plus facts copied from the
+   snapshot) and "add a second bucket for backups" (saved as a draft). The Network tab shows no request to
+   `firebasevertexai.googleapis.com` while offline.
+4. **Model outage.** Set Remote Config `cloud_model_deep` to a non-existent model, or block
+   `firebasevertexai.googleapis.com` in DevTools > Network request blocking. Send a build request. Dora shows a
+   localized explanation with Retry / Answer from snapshot / Save as draft and never an invented answer. With only the
+   deep model broken, Diagnostics shows `cloud.fallback` to the fast model and the reply still arrives.
+5. **Failed snapshot upload.** Stop MinIO (`docker compose stop minio`) and trigger a snapshot (deploy something or wait
+   5 minutes). The status panel shows the upload error, the previous snapshot is still listed as uploaded, and the
+   local copy is still available offline. Restart MinIO; the next snapshot uploads and replaces it.
+6. **Browser restart while offline.** Go offline, close Chrome completely, reopen Dora. The app opens from the service
+   worker, the sidebar shows cached chats, the pill says Offline with the last snapshot time, and offline questions
+   still use the cached snapshot.
+7. **Reconnect with a queued draft.** From test 3 or 6, go back online. The pill shows Reconnecting, then Dora is
+   ready. Offline turns are saved to their chats, a fresh snapshot is taken and the "You're back online" dialog lists
+   the draft with Send / Delete / Later. Send continues it in the original chat against live cloud state.
+8. **Languages.** User menu > Language > Français (or Italiano, Kiswahili). Navigation, status, errors, offline notices
+   and the reconnect dialog switch language. With "Automatic", writing in French switches fixed strings to French.

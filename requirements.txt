@@ -3,7 +3,6 @@ uvicorn[standard]>=0.30
 sqlalchemy>=2.0
 psycopg2-binary>=2.9
 boto3>=1.35
-groq>=0.30
 cryptography>=43
 pyjwt>=2.9
 bcrypt>=4.2

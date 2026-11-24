@@ -99,7 +99,8 @@ def chat_get(cid: int, before: int | None = None, u: models.User = Depends(curre
     return {**_chat_row(db, u, c), "has_more": bool(rows) and db.query(M.id).filter(M.conversation_id == c.id, M.id < rows[0].id).first() is not None,
             "messages": [{"id": m.id, "role": m.role, "content": m.content, "created": _ago(m.created),
                           "plan_ids": (m.meta or {}).get("plan_ids") or [],
-                          "attachment_ids": (m.meta or {}).get("attachment_ids") or []} for m in rows],
+                          "attachment_ids": (m.meta or {}).get("attachment_ids") or [],
+                          "offline": bool((m.meta or {}).get("offline"))} for m in rows],
             "plans": plans, "attachments": atts, "has_summary": bool(c.summary)}
 
 

@@ -1,8 +1,9 @@
 """Hybrid AI endpoints (#BuildHybridAI).
 
-The model loop runs in the browser through Firebase AI Logic:
+Every model call runs in the browser through Firebase AI Logic. The server never calls a model.
   * online  -> cloud Gemini (function calling) drives Dora's tools through /api/hybrid/tool
-  * offline -> Gemini Nano on the device answers from the last encrypted cloud snapshot and saves drafts
+  * offline -> Gemini Nano on the device answers from the last snapshot and prepares drafts
+  * chat summaries -> hybrid (PREFER_ON_DEVICE): Gemini Nano when it is installed, otherwise cloud Gemini
 
 The server keeps every guarantee it had before: tools run here with the same per-user/per-org checks, the model
 never executes anything (deploy only proposes a plan) and a human still approves every plan.
@@ -13,20 +14,15 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy import delete, update
 from sqlalchemy.orm import Session
-from . import agent, aws, azure_cloud, bindings, gcp_cloud, memory, models, secretscan
+from . import agent, bindings, memory, models, secretscan, snapshots
 from .config import settings
 from .db import get_db
-from .security import current_user, decrypt_json
+from .memwindow import title_from
+from .security import current_user
+from .snapshots import compact  # noqa: F401  (re-exported for tests and older imports)
 
 router = APIRouter(prefix="/api/hybrid")
 
-# Read-only inspect targets collected into the offline snapshot, per provider.
-SNAPSHOT_TARGETS = {
-    "aws": ["ec2", "s3", "security_groups"],
-    "azure": ["resource_groups", "vms", "storage_accounts", "nsgs"],
-    "gcp": ["instances", "buckets", "firewalls"],
-}
-_PROVIDERS = {"aws": aws, "azure": azure_cloud, "gcp": gcp_cloud}
 MAX_TOOL_CALLS_PER_TURN = 24
 
 
@@ -43,6 +39,7 @@ def config():
                      "measurementId": s.firebase_measurement_id},
         "appcheck": appcheck,
         "cloud_model": s.cloud_model,
+        "cloud_model_deep": s.cloud_model_deep,
         "snapshot_minutes": s.snapshot_minutes,
         "tools": gemini_tools(),
     }
@@ -115,14 +112,20 @@ def normalize_args(name: str, args: dict) -> dict:
 def _conv(db, u, cid) -> models.Conversation:
     conv = db.get(models.Conversation, cid) if cid else None
     if not conv or conv.user_id != u.id:
-        raise HTTPException(404, "conversation not found")
+        raise err(404, "conversation_not_found", "conversation not found")
     return conv
+
+
+def err(status: int, code: str, message: str):
+    """Structured error: a stable `code` the UI translates, plus technical detail for diagnostics."""
+    return HTTPException(status, {"code": code, "message": message})
 
 
 class StartIn(BaseModel):
     message: str = Field(min_length=1, max_length=20000)
     conversation_id: int | None = None
     attachment_ids: list[int] = []
+    locale: str = Field(default="", max_length=20, pattern=r"^[A-Za-z-]*$")
 
 
 @router.post("/turn/start")
@@ -142,6 +145,9 @@ def turn_start(b: StartIn, u: models.User = Depends(current_user), db: Session =
             atts.append(att)
     db.commit()
     system, history, turn = agent.prepare_turn(db, u, conv, text, atts)
+    if b.locale:
+        system += (f"\n\nThe customer's app language is '{b.locale}'. Reply in the language of their latest message; "
+                   "if it is unclear, use the app language.")
     db.execute(delete(models.HybridTurnUsage).where(models.HybridTurnUsage.created < datetime.now(timezone.utc) - timedelta(days=1)))
     turn_id = str(uuid.uuid4())
     db.add(models.HybridTurnUsage(id=turn_id, user_id=u.id, conversation_id=conv.id, calls=0))
@@ -176,7 +182,8 @@ def tool(b: ToolIn, u: models.User = Depends(current_user), db: Session = Depend
     ).scalar_one_or_none()
     if claimed is None:
         db.rollback()
-        raise HTTPException(429, "Maximum of 24 tool calls reached for this turn. Start a new message to continue.")
+        raise err(429, "tool_limit", f"Maximum of {MAX_TOOL_CALLS_PER_TURN} tool calls reached for this turn. "
+                  "Start a new message to continue.")
     db.commit()
     plan_ids: list[int] = []
     result = agent.run_tool(db, u, conv, b.name, normalize_args(b.name, b.args), plan_ids)
@@ -213,76 +220,116 @@ def turn_finish(b: FinishIn, u: models.User = Depends(current_user), db: Session
         models.HybridTurnUsage.conversation_id == conv.id))
     db.commit()
     return {"conversation_id": conv.id, "reply": reply, "plan_ids": plan_ids, "title": conv.title,
-            "context": bindings.describe(bindings.resolve(db, u, conv))}
+            "context": bindings.describe(bindings.resolve(db, u, conv)),
+            "summarize": memory.pending_fold(db, conv)}
 
 
-# ---------- cloud snapshot for offline mode ----------
-def compact(provider: str, target: str, data) -> list[dict]:
-    """Turn an inspect() result into short, uniform rows that fit Gemini Nano's context window."""
-    rows = []
-    if not isinstance(data, dict):
-        return rows
-    for key, items in data.items():
-        if not isinstance(items, list):
-            continue
-        for it in items:
-            if not isinstance(it, dict):
-                continue
-            name = it.get("name") or it.get("bucket") or it.get("id") or it.get("group") or it.get("rule") or it.get("nsg")
-            status = it.get("state") or it.get("status") or it.get("power_state")
-            if isinstance(status, str):
-                status = status.replace("PowerState/", "")
-            row = {"kind": _KIND.get((provider, target), target), "name": str(name or "?")}
-            if it.get("id") and it.get("id") != name:
-                row["id"] = it["id"]
-            loc = it.get("location") or it.get("zone")
-            if loc:
-                row["location"] = loc
-            if status:
-                row["status"] = str(status)
-            size = it.get("type") or it.get("size") or it.get("machine_type") or it.get("sku")
-            if size:
-                row["size"] = str(size)
-            if it.get("public_ip"):
-                row["public_ip"] = it["public_ip"]
-            if it.get("managed_by_dora"):
-                row["dora"] = True
-            if target in ("security_groups", "nsgs", "firewalls"):
-                row["warning"] = "open to the internet"
-                ports = it.get("ports") or ([it.get("from"), it.get("to")] if it.get("from") is not None else None)
-                if ports:
-                    row["ports"] = str(ports)
-            if target == "s3" and it.get("public_access_block") not in (None, "all_blocked"):
-                row["warning"] = "public access not fully blocked"
-            rows.append(row)
-    return rows
+# ---------- rolling chat summary, produced in the browser (hybrid: on-device when available, else cloud) ----------
+class SummaryIn(BaseModel):
+    conversation_id: int
+    through: int
+    summary: str = Field(min_length=1, max_length=4000)
+    inference_source: str = Field(default="in_cloud", pattern="^(in_cloud|on_device)$")
 
 
-_KIND = {("aws", "ec2"): "EC2 instance", ("aws", "s3"): "S3 bucket", ("aws", "security_groups"): "Security group rule",
-         ("azure", "resource_groups"): "Resource group", ("azure", "vms"): "Virtual machine",
-         ("azure", "storage_accounts"): "Storage account", ("azure", "nsgs"): "NSG rule",
-         ("gcp", "instances"): "VM instance", ("gcp", "buckets"): "Storage bucket", ("gcp", "firewalls"): "Firewall rule"}
+@router.post("/summary")
+def save_summary(b: SummaryIn, u: models.User = Depends(current_user), db: Session = Depends(get_db)):
+    conv = _conv(db, u, b.conversation_id)
+    todo = memory.pending_fold(db, conv)
+    if not todo or todo["through"] != b.through:
+        raise err(409, "summary_stale", "The chat changed; this summary is no longer needed.")
+    text, _ = secretscan.redact(b.summary)
+    conv.summary, conv.summary_through = text[:2500], b.through
+    models.audit(db, u.org_id, u.id, "ai.summary", conversation_id=conv.id, inference_source=b.inference_source)
+    db.commit()
+    return {"ok": True}
+
+
+# ---------- offline turns answered by Gemini Nano, synced into the chat on reconnect ----------
+class OfflineTurn(BaseModel):
+    id: str = Field(min_length=8, max_length=64)
+    user_text: str = Field(min_length=1, max_length=20000)
+    reply: str = Field(default="", max_length=20000)
+    at: str = Field(default="", max_length=40)
+    source: str = Field(default="on_device", pattern="^(on_device|snapshot)$")
+    draft_id: str | None = Field(default=None, max_length=64)
+
+
+class OfflineSyncIn(BaseModel):
+    conversation_id: int | None = None
+    turns: list[OfflineTurn] = Field(default_factory=list, max_length=50)
+
+
+@router.post("/offline/sync")
+def offline_sync(b: OfflineSyncIn, u: models.User = Depends(current_user), db: Session = Depends(get_db)):
+    if b.conversation_id:
+        conv = _conv(db, u, b.conversation_id)
+    else:
+        conv = models.Conversation(org_id=u.org_id, user_id=u.id)
+        db.add(conv)
+        db.commit()
+    M = models.Message
+    seen = {(m.meta or {}).get("offline_id") for m in
+            db.query(M).filter(M.conversation_id == conv.id).order_by(M.id.desc()).limit(200).all()}
+    saved = 0
+    for t in b.turns:
+        if t.id in seen:
+            continue  # idempotent: a retried sync never duplicates messages
+        user_text, _ = secretscan.redact(t.user_text)
+        reply, _ = secretscan.redact(t.reply or "")
+        meta = {"offline": True, "offline_id": t.id, "source": t.source, "at": t.at[:40]}
+        db.add(M(conversation_id=conv.id, role="user", content=user_text, meta=meta))
+        db.add(M(conversation_id=conv.id, role="assistant", content=reply or "(saved offline)", meta=dict(meta)))
+        saved += 1
+    if saved:
+        conv.updated = models.now()
+        if not conv.title:
+            conv.title = title_from(b.turns[0].user_text)
+        models.audit(db, u.org_id, u.id, "ai.offline_sync", conversation_id=conv.id, turns=saved,
+                     inference_source="on_device")
+    db.commit()
+    return {"conversation_id": conv.id, "saved": saved, "title": conv.title}
+
+
+# ---------- offline snapshot (see app/snapshots.py) ----------
+class SnapIn(BaseModel):
+    reason: str = Field(default="interval", max_length=20)
+
+
+def _take(db, u, reason):
+    snap = snapshots.build(db, u)
+    out = {"snapshot": snap, "meaningful": snapshots.meaningful(snap), "changed": None, "stored_at": None,
+           "location": None, "store_error": None}
+    if not out["meaningful"]:
+        return out  # nothing worth keeping yet: no account, project, plan or chat
+    try:
+        out.update(snapshots.store(db, u, snap, reason))
+    except snapshots.SnapshotStoreError as e:
+        db.rollback()
+        out["store_error"] = e.code  # the browser still caches it; the previous server copy is untouched
+    return out
+
+
+@router.post("/snapshot")
+def snapshot_take(b: SnapIn, u: models.User = Depends(current_user), db: Session = Depends(get_db)):
+    """Build a read-only snapshot and store it at the user's stable key (skipped when nothing changed)."""
+    return _take(db, u, b.reason)
 
 
 @router.get("/snapshot")
 def snapshot(u: models.User = Depends(current_user), db: Session = Depends(get_db)):
-    """Read-only inventory of every account the user may use. The browser encrypts it and keeps only the latest
-    (plus one previous copy to show what changed)."""
-    accounts = []
-    for a in bindings.usable_accounts(db, u):
-        mod, creds = _PROVIDERS.get(a.provider), None
-        entry = {"account_id": a.id, "name": a.name, "provider": a.provider, "region": a.region or "",
-                 "resources": [], "errors": []}
-        try:
-            creds = decrypt_json(a.creds_enc)
-        except Exception:
-            entry["errors"].append("credentials unreadable")
-        for target in SNAPSHOT_TARGETS.get(a.provider, []) if creds and mod else []:
-            try:
-                entry["resources"] += compact(a.provider, target, mod.inspect(creds, target))
-            except Exception as e:  # one failing API must not lose the rest of the snapshot
-                entry["errors"].append(f"{target}: {type(e).__name__}")
-        accounts.append(entry)
-    models.audit(db, u.org_id, u.id, "snapshot", accounts=len(accounts))
-    db.commit()
-    return {"taken_at": datetime.now(timezone.utc).isoformat(), "accounts": accounts}
+    """Legacy: same as POST with reason=manual, returns the snapshot itself."""
+    return _take(db, u, "manual")["snapshot"]
+
+
+@router.get("/snapshot/latest")
+def snapshot_latest(u: models.User = Depends(current_user), db: Session = Depends(get_db)):
+    """Recover the last stored snapshot (new browser, cleared storage, or a failed local cache)."""
+    row = snapshots.current(db, u)
+    if not row:
+        raise err(404, "no_snapshot", "No saved snapshot yet.")
+    try:
+        snap = snapshots.load(db, u)
+    except Exception as e:
+        raise err(502, "snapshot_download_failed", f"{type(e).__name__}")
+    return {"snapshot": snap, "stored_at": snapshots.iso(row.stored_at), "location": row.location}

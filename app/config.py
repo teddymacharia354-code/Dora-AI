@@ -6,9 +6,6 @@ class Settings:
     database_url = os.getenv("DATABASE_URL", "sqlite:///./dora.db")
     jwt_secret = os.getenv("JWT_SECRET", "")
     fernet_key = os.getenv("FERNET_KEY", "")
-    # Optional: only for the server-side loop used by chat channels. The web app's AI runs on Firebase AI Logic.
-    groq_api_key = os.getenv("GROQ_API_KEY", "")
-    model = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
     token_ttl = int(os.getenv("TOKEN_TTL_SECONDS", "28800"))
     plan_ttl_hours = int(os.getenv("PLAN_TTL_HOURS", "24"))
     allow_terminate_unmanaged = os.getenv("ALLOW_TERMINATE_UNMANAGED", "false").lower() == "true"
@@ -54,7 +51,10 @@ class Settings:
     # Local development: a debug token registered in the Firebase console. NEVER set the debug token on a public host.
     appcheck_recaptcha_enterprise_key = os.getenv("APPCHECK_RECAPTCHA_ENTERPRISE_KEY", "")
     appcheck_recaptcha_v3_key = os.getenv("APPCHECK_RECAPTCHA_V3_KEY", "")
-    cloud_model = (os.getenv("FIREBASE_CLOUD_MODEL") or "gemini-3.5-flash")
+    # All of Dora's AI inference runs through Firebase AI Logic in the browser (cloud Gemini or on-device Gemini Nano).
+    # Fast model for ordinary conversation; a more capable one only for build/deploy turns. Remote Config overrides both.
+    cloud_model = (os.getenv("FIREBASE_CLOUD_MODEL") or "gemini-3.5-flash-lite")
+    cloud_model_deep = (os.getenv("FIREBASE_CLOUD_MODEL_DEEP") or "gemini-3.8-flash")
     snapshot_minutes = int(os.getenv("SNAPSHOT_MINUTES") or "5")
 
     def validate(self):

@@ -72,6 +72,23 @@ class HybridTurnUsage(Base):
     created: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
 
+class WorkspaceSnapshot(Base):
+    """The latest successful offline snapshot for one user (one row per user, replaced in place).
+    The JSON lives at a STABLE object key in S3 (or encrypted in this row when S3 is not configured), so snapshots
+    are replaced rather than accumulated. Never contains credentials, tokens or decrypted secrets."""
+    __tablename__ = "workspace_snapshots"
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), primary_key=True)
+    org_id: Mapped[int] = mapped_column(Integer, index=True)
+    content_hash: Mapped[str] = mapped_column(String(64))
+    taken_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    stored_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    location: Mapped[str] = mapped_column(String(10))  # s3 | db
+    s3_key: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    data_enc: Mapped[str | None] = mapped_column(Text, nullable=True)
+    size: Mapped[int] = mapped_column(Integer, default=0)
+    reason: Mapped[str] = mapped_column(String(20), default="interval")
+
+
 class Message(Base):
     __tablename__ = "messages"
     id: Mapped[int] = mapped_column(primary_key=True)

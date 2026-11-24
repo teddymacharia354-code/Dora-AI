@@ -1,3 +1,26 @@
+# Dora v4: genuine hybrid AI
+
+## AI routing
+- All of Dora's AI now runs through Firebase AI Logic in the browser. `/api/chat` and the server-side model loop are retired (`410 endpoint_retired`); the third-party model key and dependency are removed.
+- Fast cloud model `gemini-3.5-flash-lite` for conversation, `gemini-3.8-flash` only for build requests and attachments, Gemini Nano (`ONLY_ON_DEVICE`) for offline single-turn work, `PREFER_ON_DEVICE` for summaries.
+- Cloud model initialised once; Nano is not touched during online chat. Streaming, idle timeouts, one retry for transient faults, at most one model fallback, a 12-step tool budget. Quota, rate limit, overload, server error, timeout and network failures are classified separately.
+- Chat channels (Telegram, Slack, WhatsApp) handle plan commands and notifications; free-text chat points to the web app.
+
+## Snapshots and offline
+- `app/snapshots.py`, `WorkspaceSnapshot` model, migration `0007`: build, content hash, meaningful-state check, stable S3 key per user, upload-then-replace, structured upload errors.
+- `POST /api/hybrid/snapshot`, `GET /api/hybrid/snapshot/latest`, `POST /api/hybrid/offline/sync` (idempotent), `POST /api/hybrid/summary`.
+- Browser: automatic first snapshot, 5-minute refresh, refresh after plans, deployments, account changes and reconnect; encrypted IndexedDB copy; four snapshot states and "Saved X ago". Fixed a race where concurrent first use could create two local keys and leave the cached snapshot unreadable.
+- Offline turns and drafts are kept locally and synced on reconnect; the reconnect dialog continues drafts in their original chat.
+
+## Product
+- Structured error codes with localized explanations and Retry / Answer from snapshot / Save as draft. Translations in `app/static/locales/` (en, fr, it, sw, es, de, pt) with a language picker; `app/static/i18n.js`.
+- The chat no longer advertises its architecture: no source badges or model names; status pill says Dora is ready / Offline / Reconnecting. A Diagnostics page (user menu) shows `inferenceSource`, models, App Check, device model state, snapshot states, events and self-tests.
+- Login only on an explicit Sign in click; Enter does not submit; duplicate requests are blocked.
+- User messages appear immediately, replies stream, a Stop button cancels.
+- Hash router with distinct Chat, Projects, Library, Memories, Cloud accounts and Diagnostics destinations; Memories is a drawer.
+- Dark theme fix for cards and forms on the Projects, Accounts and Diagnostics pages.
+- Tests: `tests/test_hybrid.py` (snapshot, sync, errors), `tests/test_locales.py` (key and placeholder parity).
+
 # Dora v3: exactly what changed
 
 ## Untouched (byte for byte)

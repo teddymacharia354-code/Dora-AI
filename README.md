@@ -10,47 +10,49 @@ Dora is an AI cloud engineer. You chat, Dora plans, you approve, Dora deploys on
 
 ## Why hybrid
 
-Cloud engineers lose connectivity all the time: on a matatu, during a power cut, on a flight, on an expensive mobile data plan. Dora keeps working:
+Cloud engineers lose connectivity all the time: on a matatu, during a power cut, on a flight, on an expensive mobile data plan. Dora splits the work between a cloud model and a local model so the project keeps moving:
 
 | | Online | Offline |
 |---|---|---|
-| AI | Gemini in the cloud through Firebase AI Logic (`InferenceMode.ONLY_IN_CLOUD`) with function calling to Dora's tools | Gemini Nano on the device (`InferenceMode.ONLY_ON_DEVICE`, Chrome Prompt API) with a JSON `responseConstraint` |
-| Your cloud | Live read-only inspection of AWS, Azure, GCP | Answers from the last encrypted snapshot, clearly labelled with its time |
-| Build requests | Plan, then wait for approval | Saved as a draft on the device. Nothing is created |
-| Reconnect | Dora takes a fresh snapshot, shows what changed while you were away and asks whether to continue each draft | |
+| Conversation | `gemini-3.5-flash-lite` (fast) through Firebase AI Logic, `InferenceMode.ONLY_IN_CLOUD`, streamed, with function calling to Dora's tools | Gemini Nano through Firebase AI Logic, `InferenceMode.ONLY_ON_DEVICE`, single turn with a JSON `responseConstraint` |
+| Build requests and attachments | `gemini-3.8-flash` (more capable), falls back to the fast model once on quota, overload or server errors | Saved as a draft. Nothing is created, and no cloud call is attempted |
+| Chat summaries | `InferenceMode.PREFER_ON_DEVICE`: Nano when installed, otherwise the fast cloud model | Not needed |
+| Project state | Automatic snapshots: first one as soon as the project has meaningful state, then every 5 minutes and after plans and deployments | Read from the encrypted local copy of the latest snapshot |
+| Reconnect | Dora detects it, refreshes the snapshot, shows what changed and asks whether to send each draft to cloud Gemini | |
 
-Every Dora reply shows where it came from: **Cloud • Gemini**, **On-device • Gemini Nano** or **Offline • from snapshot**.
+Nano does not do multi-turn chat or function calling, so Dora never uses it for those. Every request logs its real `inferenceSource` (`in_cloud` or `on_device`) on the **Diagnostics** page (user menu > Diagnostics), which also has self-tests for the cloud model, the on-device model and hybrid routing. The chat itself does not advertise the architecture; it just says "Dora is ready", "Offline" or "Reconnecting".
 
 ## How the offline flow works
 
-1. **Snapshots while online.** Every few minutes (`SNAPSHOT_MINUTES`, overridable with Remote Config) the browser calls `GET /api/hybrid/snapshot`, a read-only inspection of all connected accounts compacted into short rows. Dora keeps exactly two: `current` and `previous`. A new snapshot replaces the oldest, so storage never grows.
-2. **Stored encrypted.** Snapshots and drafts live in IndexedDB, encrypted with AES-GCM using a non-extractable WebCrypto key, separated per user and wiped on sign-out.
-3. **Offline questions.** "What's running in my AWS?" is answered by Gemini Nano from the relevant snapshot rows, prefixed with "You're offline. From your last snapshot (time)".
-4. **Offline build requests.** "Create a portfolio website" is classified by Nano (`intent: build`) and saved as a draft. Dora never approves or deploys offline.
-5. **Back online.** A `/health` probe plus browser online events detect the reconnect. Dora takes a fresh snapshot, diffs it against the old one (new, removed and changed resources), sends a notification and shows a "You're back online" dialog with the drafts: **Continue**, **Discard** or **Later**.
-6. **Continue = re-plan with fresh data.** The draft is sent to cloud Gemini with an instruction to check the current cloud first, then propose a plan. You still approve it as normal.
+1. **Automatic snapshots.** `POST /api/hybrid/snapshot {reason}` builds a compact working context: connected accounts and regions, resources from a read-only inspection, projects, recent plans with their status and outputs, recent chats with their summaries and last messages, and saved preferences. Secrets, access tokens and credentials are never included (`app/snapshots.py`).
+2. **One snapshot per user workspace, replaced safely.** The server hashes the content and skips the upload when nothing changed. It uploads the new copy to a stable object key in the existing S3 storage (`org/{org}/snapshots/user-{uid}.json`) and only then replaces the database pointer, so a failed upload never destroys the previous good snapshot.
+3. **Cached on the device.** The browser keeps the latest copy (and the previous one, for the reconnect diff) in IndexedDB, encrypted with AES-GCM using a non-extractable WebCrypto key, separated per user and wiped on sign-out. The status panel shows four states: created, uploaded, cached locally and available offline, plus "Saved 3 min ago".
+4. **Offline.** Gemini Nano receives the relevant snapshot rows plus the request and returns `{intent, answer, draft}`. Build requests become drafts. If Nano is not available on the device, Dora says so honestly in the user's language, shows only facts copied from the snapshot and saves the request as a draft. It never invents an answer.
+5. **Back online.** A health probe with hysteresis plus browser online events detect the reconnect. Offline turns are synced to the server (idempotently), a fresh snapshot is taken and diffed, and a "You're back online" dialog offers **Send**, **Delete** or **Later** for each draft. Send continues the draft in its original chat with an instruction to check the current cloud first. You still approve any plan as normal.
 
-If the device has no Gemini Nano (unsupported browser), Dora still answers offline with a deterministic summary from the snapshot and still saves drafts.
+## Errors and languages
+
+Errors are structured codes (`network`, `timeout`, `rate_limited`, `quota_exhausted`, `overloaded`, `server_error`, `model_not_found`, `app_check`, `api_not_enabled`, `offline`, ...), not canned assistant replies. Each one is shown as a short explanation with Retry, Answer from snapshot and Save as draft, in the user's language. Translations live in `app/static/locales/*.json` (English, French, Italian, Swahili, Spanish, German, Portuguese); the language comes from the user's choice in the user menu, then the language they are writing in, then the browser. Model replies follow the user's language through the system prompt. Cloud calls use timeouts, one retry for transient faults and at most one model fallback. They never retry indefinitely.
 
 ## Firebase services used
 
-- **Firebase AI Logic hybrid SDK** (`firebase/ai`, `getGenerativeModel` with `mode`), Gemini Developer API backend
-- **App Check** is integrated in code (`initializeAppCheck` in `app/static/hybrid.js`) with the reCAPTCHA Enterprise provider for production and the **debug provider** for development and judging. See [App Check](#app-check)
-- **Remote Config** for `cloud_model` and `snapshot_minutes`
-- **Google Analytics for Firebase** events: `cloud_turn`, `offline_turn`, `offline_ai_enabled`
-- PWA: service worker caches the app shell and Firebase modules so Dora opens with no network
+- **Firebase AI Logic hybrid SDK** (`firebase/ai`, `getGenerativeModel` with `mode`), Gemini Developer API backend, called from the browser at runtime
+- **App Check** (`initializeAppCheck` in `app/static/hybrid.js`) with reCAPTCHA Enterprise or v3 and a localhost-only debug-token path. See [App Check](#app-check)
+- **Remote Config** for `cloud_model`, `cloud_model_deep` and `snapshot_minutes`
+- **Google Analytics for Firebase** events for cloud turns, offline turns and snapshots
+- PWA: the service worker caches the app shell, locales and Firebase modules so Dora opens with no network
 
-The FastAPI backend never sees a Gemini key. It runs the tools (inspection, plans, OpenTofu) and enforces the approval rules; the model runs in Firebase (cloud) or in Chrome (device).
+The FastAPI backend never sees a Gemini key and does not call any other model. It runs the tools (inspection, plans, OpenTofu), stores snapshots and enforces the approval rules.
 
 ## Hybrid AI setup
 
 1. Firebase console > your project > **AI Logic** > Get started > Gemini Developer API.
-2. **App Check:** see [App Check](#app-check) below. Quick start for the demo: in App Check > APIs, leave Firebase AI Logic **Unenforced**.
+2. **App Check:** see [App Check](#app-check). The hackathon rules require it; debug tokens are accepted.
 3. No Gemini API key goes in `.env`: the browser talks to Firebase AI Logic directly.
-4. Offline AI: desktop Chrome 139+ with the Prompt API. Open the status pill in the chat header and click **Enable offline AI** to download Gemini Nano.
+4. Offline AI: desktop Chrome 139+ on Windows, macOS, Linux or ChromeOS Plus, with `chrome://flags/#prompt-api-for-gemini-nano-multimodal-input` enabled and about 22 GB free disk. Open Diagnostics and click **Download Gemini Nano**. Chrome on Android does not run it.
 5. Using your own Firebase project? Set the `FIREBASE_*` values in `.env` (web config values are public identifiers, not secrets).
 
-Try it: chat online, open DevTools > Network > Offline, ask "what's running in my AWS?" and "create a portfolio website", then go back online.
+Try it: chat online, open DevTools > Network > Offline, ask "what's running in my AWS?" and "create a portfolio website", then go back online. See [TESTING.md](TESTING.md) for the full acceptance tests.
 
 ## App Check
 
@@ -68,12 +70,14 @@ Keep debug tokens private. Never commit them, put them in server-side `.env` fil
 
 ## What was built during the hackathon
 
-- Moved Dora's web AI from a server-side Groq loop to Firebase AI Logic (cloud Gemini with function calling, on-device Gemini Nano offline)
-- `/api/hybrid/*` endpoints: turn start/finish, tool execution, snapshot
-- Encrypted snapshot rotation, offline drafts, reconnect diff and resume flow, source badges, PWA
-- App Check (debug provider + reCAPTCHA Enterprise), Remote Config and Analytics integration
-- Tests in `tests/test_hybrid.py`; fixed a UI crash (`refreshCtx` missing) and a failing core test
-- Telegram, Slack and WhatsApp channels still use the optional server-side Groq loop (`GROQ_API_KEY`)
+- Moved all of Dora's AI to Firebase AI Logic: cloud Gemini with streaming and function calling, Gemini Nano on the device offline. The old server-side model loop and its third-party key are gone
+- Automatic, deduplicated, upload-then-replace project snapshots in S3 with an encrypted IndexedDB copy
+- Offline drafts, offline turn sync, reconnect diff and resume in the original chat
+- Structured, localized errors; translations in `app/static/locales`
+- Diagnostics page with `inferenceSource`, latency and self-tests
+- Fixes: login only on an explicit Sign in click (no auto-submit, no duplicate requests), immediate message display with streaming, distinct Chat / Projects / Library / Memories / Cloud accounts destinations, Memories as a drawer
+- App Check, Remote Config and Analytics integration; tests in `tests/test_hybrid.py` and `tests/test_locales.py`
+- Telegram, Slack and WhatsApp channels now handle plan commands and notifications only; chatting with Dora happens in the web app
 
 ## Platform status
 
@@ -149,7 +153,7 @@ What is **NOT** built yet (the UI/agent say so honestly): WhatsApp/Telegram/Slac
 cp .env.example .env
 python3 -c "import secrets;print('JWT_SECRET='+secrets.token_urlsafe(48))"        # paste into .env
 python3 -c "from cryptography.fernet import Fernet;print('FERNET_KEY='+Fernet.generate_key().decode())"  # paste
-# Firebase web config defaults are built in; App Check is optional (see Hybrid AI setup). GROQ_API_KEY only for chat channels.
+# Firebase web config defaults are built in. Configure App Check (see App Check). No model API keys are needed.
 docker compose up --build   # runs: db -> migrate -> api + worker
 # open http://localhost:8000
 docker compose run --rm api pytest -q      # unit tests

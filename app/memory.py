@@ -2,7 +2,6 @@
 Per chat: the newest N messages are sent in FULL; older ones are folded into a summary of important details
 (what was built, resource names/ARNs/URLs, region, account, decisions, failures). Nothing is deleted."""
 import json
-from groq import Groq
 from sqlalchemy import or_
 from . import models
 from .config import settings
@@ -17,13 +16,17 @@ Drop greetings and chatter. Never include secrets, passwords or keys. Max 1800 c
 Output only the updated summary."""
 
 
-def _llm_summarize(prev: str, msgs: list[tuple[str, str]]) -> str:
-    client = Groq(api_key=settings.groq_api_key)
-    body = "\n\n".join(f"{r.upper()}: {c[:4000]}" for r, c in msgs)
-    resp = client.chat.completions.create(model=settings.model, max_tokens=900,
-        messages=[{"role": "system", "content": SUMMARY_PROMPT},
-                  {"role": "user", "content": f"CURRENT SUMMARY:\n{prev or '(none)'}\n\nNEW MESSAGES:\n{body}"}])
-    return (resp.choices[0].message.content or "").strip()[:2500]
+def pending_fold(db, conv) -> dict | None:
+    """Messages that should be folded into the rolling summary now, or None.
+    The browser summarises them with Gemini through Firebase AI Logic and posts the result back (hybrid_api)."""
+    M = models.Message
+    ids = [r[0] for r in db.query(M.id).filter(M.conversation_id == conv.id).order_by(M.id).all()]
+    fold = fold_range(ids, conv.summary_through or 0, settings.recent_messages, settings.summary_batch)
+    if not fold:
+        return None
+    rows = db.query(M).filter(M.id.in_(fold)).order_by(M.id).all()
+    return {"through": fold[-1], "previous": conv.summary or "",
+            "messages": [{"role": m.role, "content": (m.content or "")[:4000]} for m in rows]}
 
 
 def maybe_summarize(db, conv, summarizer=None):
@@ -35,7 +38,9 @@ def maybe_summarize(db, conv, summarizer=None):
         return False
     rows = db.query(M).filter(M.id.in_(fold)).order_by(M.id).all()
     try:
-        new = (summarizer or _llm_summarize)(conv.summary or "", [(m.role, m.content) for m in rows])
+        if summarizer is None:
+            return False  # summaries are produced in the browser (Firebase AI Logic); see pending_fold()
+        new = summarizer(conv.summary or "", [(m.role, m.content) for m in rows])
     except Exception as e:
         print(f"[memory] summary failed for chat {conv.id}: {type(e).__name__}: {e}", flush=True)
         return False
@@ -55,8 +60,6 @@ def save_turn(db, user, conv, user_text: str, reply: str, plan_ids=None, attachm
     if not conv.title:
         conv.title = title_from(user_text)
     db.commit()
-    if settings.groq_api_key:
-        maybe_summarize(db, conv)
 
 
 # ---------------- context for the model ----------------

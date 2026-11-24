@@ -3,22 +3,21 @@ Identity model: a chat identity must be LINKED to a Dora user (one-time code iss
 permissions (org, role) come from that user. Approvals over chat are off by default (org setting), admin-only,
 non-destructive plans only, and bound to the plan digest the user was shown."""
 import json
-import time
 import traceback
 from datetime import timedelta
 import requests
 from sqlalchemy import and_, or_, select, update
 from sqlalchemy.exc import IntegrityError
-from . import agent, approvals, memory, models, permissions, secretscan
+from . import approvals, models, permissions
 from .chanutil import LIMITS, hash_code, parse_command, split_text
 from .config import settings
 from .db import SessionLocal
 from .models import now
 
 NOTIFY = ("proposed", "completed", "partial", "failed", "cancelled", "blocked")
-HELP = ("I'm Dora, your cloud engineer. Just tell me what you want (e.g. 'audit my S3 buckets').\n"
+HELP = ("I'm Dora, your cloud engineer. Here I send plan and deploy notifications, and you can manage plans.\n"
         "Commands: plans, status <id>, approve <id> <digest>, reject <id>, new, unlink, help\n"
-        "You can also say 'use my Azure account' or 'switch region to eu-west-1' (applies to this chat only).")
+        "To chat with Dora, use the web app.")
 HELP_UNLINKED = ("Hi, I'm Dora. This chat isn't linked to a Dora account yet.\n"
                  "In the Dora web app open Channels, generate a link code, then send me: link YOURCODE")
 
@@ -242,31 +241,9 @@ def handle(db, row):
         return _approval_cmd(db, user, cmd, args, reply)
     if not text:
         return
-    if not settings.groq_api_key:
-        return reply("Chat in this channel isn't enabled on this server yet. Use the Dora web app, or ask your admin "
-                     "to set GROQ_API_KEY. Commands like plans, status and approve still work.")
-    conv = db.get(models.Conversation, link.conversation_id) if link.conversation_id else None
-    if not conv or conv.user_id != user.id:
-        conv = models.Conversation(org_id=user.org_id, user_id=user.id, channel=row.channel, updated=now())
-        db.add(conv)
-        db.commit()
-        link.conversation_id = conv.id
-        db.commit()
-    text, found = secretscan.redact(text)  # secrets are never stored or sent to the model
-    answer, plan_ids = agent.chat_turn(db, user, conv, text)
-    if found:
-        answer = ("I removed " + secretscan.describe(found) + " from your message before saving it. "
-                  "I never deploy secrets; rotate it if it was real.\n\n" + answer)
-    memory.save_turn(db, user, conv, text, answer, plan_ids)
-    reply(answer)
-    for pid in plan_ids:
-        p = db.get(models.Plan, pid)
-        if p.status == "proposed":
-            p.notify_status = "proposed"  # already shown here; do not notify again
-            db.commit()
-            reply(format_plan(p, _can_approve_here(db, user, p)))
-        else:
-            reply(f"Plan #{pid} is being prepared. I'll message you when it's ready.")
+    # Dora's AI runs only through Firebase AI Logic in the web app, so channels handle commands and notifications.
+    return reply("To chat with Dora, open the web app: " + settings.public_url + "\n"
+                 "Here you can use: plans, status <id>, approve <id> <digest>, reject <id>, help.")
 
 
 def _approval_cmd(db, user, cmd, args, reply):
