@@ -54,12 +54,13 @@ class NewChatIn(BaseModel):
     account_id: int | None = None
     region: str | None = None
     prompt: str | None = None
+    force_new: bool = False
 
 
 @router.post("/chats")
 def new_chat(b: NewChatIn, u: models.User = Depends(current_user), db: Session = Depends(get_db)):
     # reuse the user's latest empty draft chat instead of piling up empty rows
-    c = (db.query(models.Conversation).filter_by(user_id=u.id, archived=False, channel="web")
+    c = None if b.force_new else (db.query(models.Conversation).filter_by(user_id=u.id, archived=False, channel="web")
          .filter(models.Conversation.title.is_(None)).order_by(models.Conversation.id.desc()).first())
     if c is not None and db.query(models.Message.id).filter_by(conversation_id=c.id).first() is None:
         c.account_id = c.region = None  # a fresh chat starts from the user's default again
