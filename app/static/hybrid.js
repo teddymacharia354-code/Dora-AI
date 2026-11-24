@@ -1037,7 +1037,8 @@ export async function start(user) {
   if (isOnline()) {
     // Restore the last server snapshot before deciding whether the first snapshot is needed.
     await Snapshots.restore();
-    if (!H.snap.created_at) await Snapshots.take("first", { force: true });
+    // If a local cache exists but the server never confirmed storage, retry the upload at startup.
+    if (!H.snap.created_at || !H.snap.uploaded_at) await Snapshots.take("startup", { force: true });
     if ((await Drafts.list()).length || (await OfflineTurns.keys()).length) onReconnect("boot");
   }
   tick();
