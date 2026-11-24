@@ -100,7 +100,9 @@ def chat_get(cid: int, before: int | None = None, u: models.User = Depends(curre
             "messages": [{"id": m.id, "role": m.role, "content": m.content, "created": _ago(m.created),
                           "plan_ids": (m.meta or {}).get("plan_ids") or [],
                           "attachment_ids": (m.meta or {}).get("attachment_ids") or [],
-                          "offline": bool((m.meta or {}).get("offline"))} for m in rows],
+                          "offline": bool((m.meta or {}).get("offline")),
+                          "turn_status": (m.meta or {}).get("turn_status"),
+                          "hybrid_turn_id": (m.meta or {}).get("hybrid_turn_id")} for m in rows],
             "plans": plans, "attachments": atts, "has_summary": bool(c.summary)}
 
 
