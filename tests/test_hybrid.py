@@ -116,6 +116,17 @@ def test_turn_flow_and_isolation(client):
     assert [m["role"] for m in msgs] == ["user", "assistant"]
 
 
+def test_explicit_new_chat_action_always_creates_a_fresh_conversation(client):
+    c, h, _ = client
+    first = c.post("/api/chats", json={}, headers=h).json()
+    second = c.post("/api/chats", json={"force_new": True}, headers=h).json()
+    third = c.post("/api/chats", json={"force_new": True}, headers=h).json()
+    assert len({first["id"], second["id"], third["id"]}) == 3
+    # Older clients that omit force_new retain the server's empty-draft reuse behaviour.
+    reused = c.post("/api/chats", json={}, headers=h).json()
+    assert reused["id"] == third["id"]
+
+
 def test_failed_turn_is_persisted_and_retry_updates_same_exchange(client):
     c, h, _ = client
     start = c.post("/api/hybrid/turn/start", json={"message": "Explain a VPC"}, headers=h).json()
