@@ -95,7 +95,8 @@ def user(server):
     """A fresh org and user per test (synthetic data only)."""
     _n[0] += 1
     email = f"t{_n[0]}-{int(time.time() * 1000)}@example.test"
-    tok = _post(server["base"] + "/api/auth/register", {"email": email, "password": "Passw0rd!long-enough", "org_name": "Test org"})["token"]
+    tok = _post(server["base"] + "/api/auth/register", {"email": email, "password": "Passw0rd!long-enough",
+                                                         "password_confirm": "Passw0rd!long-enough", "org_name": "Test org"})["token"]
     return {"email": email, "token": tok, "base": server["base"]}
 
 

@@ -73,7 +73,9 @@ def test_register_success_without_workspace_name(client):
     ({"email": "judge@example.com", "password": "x" * 201}, "password_too_long", None),
     ({"email": "judge@example.com", "password": GOOD, "password_confirm": GOOD + "!"}, "password_mismatch",
      "Your passwords don't match. Please try again."),
-    ({"email": "judge@example.com", "password": GOOD, "org_name": "w" * 101}, "workspace_name_too_long", None),
+    ({"email": "judge@example.com", "password": GOOD, "password_confirm": GOOD, "org_name": "w" * 101},
+     "workspace_name_too_long", None),
+    ({"email": "judge@example.com", "password": GOOD}, "confirm_required", "Please confirm your password."),
 ])
 def test_register_validation_messages(client, body, code, msg):
     r = client.post("/api/auth/register", json=body)
@@ -94,6 +96,48 @@ def test_register_boundary_lengths(client):
     assert _reg(client, "a@example.com", "x" * 9, "x" * 9).status_code == 422
     assert _reg(client, "b@example.com", "x" * 10, "x" * 10).status_code == 200
     assert _reg(client, "c@example.com", "x" * 200, "x" * 200).status_code == 200
+
+
+@pytest.mark.parametrize("extra", [{}, {"password_confirm": None}, {"password_confirm": ""}])
+def test_register_requires_confirmation(client, extra):
+    r = client.post("/api/auth/register", json={"email": "judge@example.com", "password": GOOD, **extra})
+    assert r.status_code == 422
+    d = r.json()["detail"]
+    assert d == {"code": "confirm_required", "message": "Please confirm your password.", "field": "password_confirm"}
+    assert GOOD not in r.text
+    with SessionLocal() as s:
+        assert s.query(models.User).count() == 0
+
+
+def test_register_mismatch_rejected_without_echo_or_logging(client, caplog):
+    confirm = "different-confirmation-value"
+    with caplog.at_level("DEBUG"):
+        r = _reg(client, password=GOOD, confirm=confirm)
+    assert r.status_code == 422 and _code(r) == "password_mismatch"
+    assert r.json()["detail"]["field"] == "password_confirm"
+    assert confirm not in r.text and GOOD not in r.text
+    assert confirm not in caplog.text and GOOD not in caplog.text
+    with SessionLocal() as s:
+        assert s.query(models.User).count() == 0
+
+
+def test_register_matching_confirmation_accepted_and_not_logged(client, caplog):
+    with caplog.at_level("DEBUG"):
+        r = _reg(client, password=GOOD, confirm=GOOD)
+    assert r.status_code == 200 and r.json()["token"]
+    assert GOOD not in r.text and GOOD not in caplog.text
+
+
+def test_login_does_not_need_confirmation(client):
+    assert _reg(client).status_code == 200
+    ok = client.post("/api/auth/login", json={"email": "judge@example.com", "password": GOOD})
+    assert ok.status_code == 200 and ok.json()["token"]
+    # an extra field from an old client is ignored, not validated as a confirmation
+    extra = client.post("/api/auth/login", json={"email": "judge@example.com", "password": GOOD,
+                                                 "password_confirm": "anything"})
+    assert extra.status_code == 200
+    bad = client.post("/api/auth/login", json={"email": "judge@example.com", "password": "wrong-password-1"})
+    assert bad.status_code == 401 and _code(bad) == "invalid_credentials"
 
 
 def test_register_normalizes_email_and_rejects_duplicates(client):
@@ -376,6 +420,51 @@ def test_google_unexpected_failure_is_generic(client, google):
 
 # ---------- CORS / origins ----------
 
+VALID_ORIGINS = [
+    "https://dora-ai-6ccc9.web.app",
+    "https://dora-ai-6ccc9.firebaseapp.com",
+    "https://api.example.com:8443",
+    "https://localhost",
+    "http://localhost",
+    "http://localhost:5000",
+    "http://127.0.0.1",
+    "http://127.0.0.1:8000",
+]
+INVALID_ORIGINS = [
+    # look-alike hosts that the old startswith() check accepted
+    "http://localhost.attacker.com", "http://127.0.0.1.attacker.com", "http://localhost:5000.attacker.com",
+    "http://localhostattacker.com", "http://127.0.0.10", "http://localhost@attacker.com",
+    "http://attacker.com#@localhost", "http://attacker.com?localhost", "http://[::1]:5000", "http://0.0.0.0",
+    # plain http for anything else
+    "http://dora-ai-6ccc9.web.app", "http://api.example.com",
+    # wildcards
+    "*", "https://*", "https://*.web.app", "https://dora-*.web.app",
+    # credentials, paths, query strings, fragments
+    "https://user@dora-ai-6ccc9.web.app", "https://user:pw@dora-ai-6ccc9.web.app",
+    "https://dora-ai-6ccc9.web.app/", "https://dora-ai-6ccc9.web.app/app", "https://dora-ai-6ccc9.web.app?x=1",
+    "https://dora-ai-6ccc9.web.app#frag", "https://dora-ai-6ccc9.web.app/;p",
+    # malformed
+    "", " ", "https://", "https:///path", "https:dora-ai-6ccc9.web.app", "dora-ai-6ccc9.web.app", "//dora.web.app",
+    "ftp://dora.web.app", "javascript:alert(1)", "https://dora.web.app:abc", "https://dora.web.app:99999",
+    "https://dora.web.app:0", "https://dora..web.app", "https://-dora.web.app", "https://exa mple.com",
+    " https://dora.web.app", "https://dora.web.app ", "https://dora.web.app\\@evil.com",
+    # not in the exact lower-case form browsers send in the Origin header
+    "HTTPS://dora-ai-6ccc9.web.app", "https://Dora-AI-6ccc9.web.app",
+]
+
+
+@pytest.mark.parametrize("origin", VALID_ORIGINS)
+def test_secure_origin_accepts(origin):
+    from app.config import _secure_origin
+    assert _secure_origin(origin)
+
+
+@pytest.mark.parametrize("origin", INVALID_ORIGINS)
+def test_secure_origin_rejects(origin):
+    from app.config import _secure_origin
+    assert not _secure_origin(origin)
+
+
 def test_origin_rules(monkeypatch):
     s = Settings()
     monkeypatch.setattr(s, "public_url", "https://api.example.test")
@@ -383,12 +472,32 @@ def test_origin_rules(monkeypatch):
     monkeypatch.setattr(s, "cors_allowed_origins", ("https://dora-ai-6ccc9.firebaseapp.com",))
     assert s.allowed_origins() == ["https://dora-ai-6ccc9.firebaseapp.com", "https://dora-ai-6ccc9.web.app"]
     s.validate()
-    for bad in ("*", "https://*.web.app", "http://dora-ai-6ccc9.web.app"):
+    for bad in INVALID_ORIGINS:
+        if not bad.strip():
+            continue  # empty entries are dropped when CORS_ALLOWED_ORIGINS is parsed
         monkeypatch.setattr(s, "cors_allowed_origins", (bad,))
         with pytest.raises(RuntimeError):
             s.validate()
-    monkeypatch.setattr(s, "cors_allowed_origins", ("http://localhost:5000",))
-    s.validate()
+    for good in VALID_ORIGINS:
+        monkeypatch.setattr(s, "cors_allowed_origins", (good,))
+        s.validate()
+
+
+@pytest.mark.parametrize("value,ok", [
+    ("https://dora-ai-6ccc9.web.app", True), ("http://localhost:5000", True),
+    ("http://localhost.attacker.com", False), ("https://dora-ai-6ccc9.web.app/app", False),
+])
+def test_frontend_url_validated(monkeypatch, value, ok):
+    monkeypatch.setenv("FRONTEND_URL", value)
+    s = Settings()
+    monkeypatch.setattr(s, "frontend_url", value)
+    monkeypatch.setattr(s, "public_url", "https://api.example.test")
+    monkeypatch.setattr(s, "cors_allowed_origins", ())
+    if ok:
+        s.validate()
+    else:
+        with pytest.raises(RuntimeError):
+            s.validate()
 
 
 def test_cors_headers_only_for_configured_origins():

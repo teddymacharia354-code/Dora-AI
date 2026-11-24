@@ -36,6 +36,7 @@ Fix:
 | Password empty | 422 | `password_required` | Please enter your password. |
 | New password < 10 chars | 422 | `password_too_short` | Your password must contain at least 10 characters. |
 | New password > 200 chars | 422 | `password_too_long` | Your password must be 200 characters or fewer. |
+| Confirmation missing or empty (sign-up) | 422 | `confirm_required` | Please confirm your password. |
 | Confirmation differs | 422 | `password_mismatch` | Your passwords don't match. Please try again. |
 | Wrong password or unknown email | 401 | `invalid_credentials` | We couldn't sign you in with those details. Check your email and password, or create an account if you're new to Dora. |
 | Email already registered (sign-up) | 409 | `account_exists` | We couldn't create an account with those details. If you already use Dora, sign in instead. |
@@ -50,8 +51,8 @@ Fix:
 - Sign-up must say something when the email is taken. Without email verification this can't be fully hidden; the
   message never repeats the address and points to sign-in. Adding email verification would allow a fully neutral
   "check your inbox" response.
-- `password_confirm` is compared with `password` and discarded; it is never stored or logged. It is optional in the
-  API (older clients and scripts keep working); the web form always sends it.
+- `password_confirm` is required for sign-up (`check_new_password(..., require_confirm=True)`); it is compared with
+  `password` and discarded, never stored, logged or echoed in errors. Sign-in does not take a confirmation.
 - The workspace name is optional (default: `<name>'s workspace`, max 100 characters).
 - On a 401 from any non-auth call the browser drops the token, stores a one-time notice in `sessionStorage` and
   returns to the sign-in screen with "Your session has expired. Please sign in again."

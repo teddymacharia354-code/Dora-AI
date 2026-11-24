@@ -1,5 +1,7 @@
 import logging
 import os
+import re
+from urllib.parse import urlsplit
 from cryptography.fernet import Fernet
 
 
@@ -34,8 +36,31 @@ def _enforcement(v: str) -> str:
 log = logging.getLogger("dora.config")
 
 
+_LOCAL_HOSTS = ("localhost", "127.0.0.1")
+_HOST_RE = re.compile(r"^(?=.{1,253}$)[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$")
+
+
 def _secure_origin(o: str) -> bool:
-    return o.startswith("https://") or o.startswith(("http://localhost", "http://127.0.0.1"))
+    """True only for an exact browser origin: https://host[:port], or http://localhost|127.0.0.1[:port].
+
+    Parsed with urlsplit, so look-alikes such as http://localhost.attacker.com, credentials (https://user@host),
+    paths, query strings, fragments, wildcards and malformed values are all rejected.
+    """
+    if not isinstance(o, str) or not o or o != o.strip() or any(c in o for c in "*\\ \t\r\n"):
+        return False
+    try:
+        u = urlsplit(o)
+        port = u.port  # raises ValueError for a non-numeric or out-of-range port
+    except ValueError:
+        return False
+    if u.scheme not in ("https", "http") or u.username is not None or u.password is not None \
+            or u.path or u.query or u.fragment:
+        return False
+    host = u.hostname or ""
+    # Exactly scheme://host[:port], lower-case as browsers send it in the Origin header (CORS compares strings).
+    if not _HOST_RE.match(host) or port == 0 or o != f"{u.scheme}://{host}" + (f":{port}" if port is not None else ""):
+        return False
+    return u.scheme == "https" or host in _LOCAL_HOSTS
 
 
 class Settings:
@@ -119,10 +144,12 @@ class Settings:
             if "*" in o:
                 raise RuntimeError("CORS_ALLOWED_ORIGINS must list exact origins; wildcards are not allowed")
             if not _secure_origin(o):
-                raise RuntimeError(f"CORS origin {o!r} must use https:// (http is allowed only for localhost)")
+                raise RuntimeError(f"CORS origin {o!r} must be an exact lower-case origin, https://host[:port] "
+                                   "(http only for localhost / 127.0.0.1), with no path, query, fragment or credentials")
         # Only checked when FRONTEND_URL is set explicitly, so existing same-origin deployments keep working as before.
         if (os.getenv("FRONTEND_URL") or "").strip() and not _secure_origin(self.frontend_url):
-            raise RuntimeError("FRONTEND_URL must use https:// (http is allowed only for localhost)")
+            raise RuntimeError("FRONTEND_URL must be an exact origin, https://host[:port] (http only for localhost / "
+                               "127.0.0.1), with no path, query, fragment or credentials")
         if len(self.jwt_secret) < 32:
             raise RuntimeError("JWT_SECRET must be set (>=32 chars). See .env.example")
         try:

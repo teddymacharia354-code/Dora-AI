@@ -27,6 +27,7 @@ MESSAGES = {
     "password_required": "Please enter your password.",
     "password_too_short": f"Your password must contain at least {PASSWORD_MIN} characters.",
     "password_too_long": f"Your password must be {PASSWORD_MAX} characters or fewer.",
+    "confirm_required": "Please confirm your password.",
     "password_mismatch": "Your passwords don't match. Please try again.",
     "invalid_credentials": ("We couldn't sign you in with those details. Check your email and password, "
                             "or create an account if you're new to Dora."),
@@ -65,8 +66,8 @@ def check_new_password(password: str | None, confirm: str | None = None, *, requ
         raise auth_error(422, "password_too_short", field="password", min=PASSWORD_MIN)
     if len(p) > PASSWORD_MAX:
         raise auth_error(422, "password_too_long", field="password", max=PASSWORD_MAX)
-    if require_confirm and confirm is None:
-        raise auth_error(422, "missing_fields", field="password_confirm")
+    if require_confirm and not confirm:
+        raise auth_error(422, "confirm_required", field="password_confirm")
     if confirm is not None and confirm != p:
         raise auth_error(422, "password_mismatch", field="password_confirm")
     return p

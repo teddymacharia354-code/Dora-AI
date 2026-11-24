@@ -18,7 +18,7 @@ router = APIRouter(prefix="/api")
 class RegisterIn(BaseModel):
     email: str = ""
     password: str = ""
-    password_confirm: str | None = None  # compared with password, then discarded (never stored or logged)
+    password_confirm: str | None = None  # required; compared with password, then discarded (never stored/logged)
     org_name: str = ""
 
 
@@ -33,7 +33,7 @@ def register(b: RegisterIn, request: Request, db: Session = Depends(get_db)):
         raise authcore.auth_error(422, "missing_fields")
     email = authcore.normalize_email(b.email)
     authcore.enforce_rate_limit(request, email)
-    password = authcore.check_new_password(b.password, b.password_confirm)
+    password = authcore.check_new_password(b.password, b.password_confirm, require_confirm=True)
     org_name = (b.org_name or "").strip() or f"{email.split('@')[0]}'s workspace"
     if len(org_name) > 100:
         raise authcore.auth_error(422, "workspace_name_too_long", field="org_name")

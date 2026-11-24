@@ -54,8 +54,9 @@ Set on the backend (not in the frontend; nothing secret ever goes into `hosting/
 | `FRONTEND_URL` | `https://dora-ai-6ccc9.web.app` | where Google/GitHub sign-in returns the browser; also allowed for CORS |
 | `CORS_ALLOWED_ORIGINS` | `https://dora-ai-6ccc9.firebaseapp.com` | extra exact origins (comma separated) |
 
-Rules enforced at startup (`Settings.validate`): origins must be exact (`*` is rejected) and `https://`
-(`http://localhost` / `http://127.0.0.1` allowed for development). CORS is sent only to those origins, with
+Rules enforced at startup (`Settings.validate`, parsed with `urllib.parse.urlsplit`): each origin must be exactly
+`https://host[:port]` in lower case, with no wildcard, credentials, path, query or fragment. `http://` is accepted only
+when the hostname is exactly `localhost` or `127.0.0.1` (so `http://localhost.attacker.com` is rejected). CORS is sent only to those origins, with
 `allow_credentials=False` (the API uses an `Authorization` header, not cookies) and only the `Authorization` and
 `Content-Type` request headers. With neither variable set, no CORS headers are sent at all.
 
