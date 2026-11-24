@@ -126,6 +126,10 @@ def test_failed_turn_is_persisted_and_retry_updates_same_exchange(client):
     }, headers=h)
     assert failed.status_code == 200
     retry_id = failed.json()["retry_turn_id"]
+    repeated = c.post("/api/hybrid/turn/fail", json={
+        "conversation_id": cid, "turn_id": tid, "user_text": start["user_text"], "partial": "ignored"
+    }, headers=h)
+    assert repeated.status_code == 200 and repeated.json()["retry_turn_id"] == retry_id
     msgs = c.get(f"/api/chats/{cid}", headers=h).json()["messages"]
     assert [m["role"] for m in msgs] == ["user", "assistant"]
     assert msgs[1]["turn_status"] == "failed" and msgs[1]["content"].startswith("A VPC")
