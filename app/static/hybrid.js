@@ -149,15 +149,19 @@ async function loadFirebase() {
     import(`${FB}/firebase-app.js`), import(`${FB}/firebase-ai.js`), import(`${FB}/firebase-app-check.js`)]);
   const app = appMod.initializeApp(H.cfg.firebase);
   const k = H.cfg.appcheck || {};
-  // App Check is optional: only initialized when a site key or a debug token is configured.
-  // With nothing configured, requests go out without a token (works only while App Check is NOT enforced for AI Logic).
-  if (k.enterprise_key || k.v3_key || k.debug_token) {
-    if (k.debug_token) self.FIREBASE_APPCHECK_DEBUG_TOKEN = k.debug_token; // debug provider, local development only
+  // A debug token may be supplied only by a developer's localhost browser storage.
+  // The server never stores or returns this value, and hosted Dora ignores it.
+  const localHost = ["localhost", "127.0.0.1"].includes(location.hostname);
+  const localDebugToken = localHost ? localStorage.getItem("dora_appcheck_debug_token") : null;
+  // Firebase's web debug-token override still needs a real App Check provider/site key.
+  // Never substitute a placeholder key: without a provider, use the Unenforced demo mode.
+  if (k.enterprise_key || k.v3_key) {
+    if (localDebugToken) self.FIREBASE_APPCHECK_DEBUG_TOKEN = localDebugToken;
     try {
       const provider = k.enterprise_key ? new acMod.ReCaptchaEnterpriseProvider(k.enterprise_key)
-        : new acMod.ReCaptchaV3Provider(k.v3_key || "debug-token-only");
+        : new acMod.ReCaptchaV3Provider(k.v3_key);
       acMod.initializeAppCheck(app, { provider, isTokenAutoRefreshEnabled: true });
-      H.appCheck = k.enterprise_key ? "enterprise" : k.v3_key ? "recaptcha-v3" : "debug";
+      H.appCheck = k.enterprise_key ? "enterprise" : localDebugToken ? "debug" : "recaptcha-v3";
     } catch (e) { console.warn("App Check", e); }
   } else H.appCheck = "off";
   // Remote Config: change the cloud model or snapshot interval without redeploying.
@@ -238,7 +242,7 @@ async function cloudTurn(start, onStep) {
       else {
         onStep && onStep(fc.name);
         try {
-          const d = await authed("/hybrid/tool", { method: "POST", body: { conversation_id: start.conversation_id, name: fc.name, args: fc.args || {} } });
+          const d = await authed("/hybrid/tool", { method: "POST", body: { conversation_id: start.conversation_id, turn_id: start.turn_id, name: fc.name, args: fc.args || {} } });
           planIds.push(...(d.plan_ids || [])); result = d.result;
         } catch (e) { result = { error: String(e.message || e) }; }
       }
@@ -314,7 +318,7 @@ export async function turn({ text, conversationId, attachmentIds = [], onStep })
   }
   track("cloud_turn", { plans: r.planIds.length });
   const fin = await authed("/hybrid/turn/finish", { method: "POST", body: {
-    conversation_id: start.conversation_id, user_text: start.user_text, reply: r.reply, plan_ids: r.planIds,
+    conversation_id: start.conversation_id, turn_id: start.turn_id, user_text: start.user_text, reply: r.reply, plan_ids: r.planIds,
     attachment_ids: attachmentIds, inference_source: r.source === "on_device" ? "on_device" : "in_cloud", notice: start.notice } });
   return { ...fin, source: r.source };
 }

@@ -78,18 +78,38 @@ def test_config_is_public_and_hides_debug_token_by_default(client):
     assert "debug_token" not in d["appcheck"]
 
 
+def test_debug_token_is_never_returned_even_if_legacy_setting_exists(client, monkeypatch):
+    c, _, _ = client
+    monkeypatch.setattr(hybrid_api.settings, "appcheck_debug_token", "secret-debug-token", raising=False)
+    d = c.get("/api/hybrid/config").json()
+    assert "debug_token" not in d["appcheck"]
+    assert "secret-debug-token" not in str(d)
+
+
+def test_turn_tool_call_limit_is_enforced_server_side(client, monkeypatch):
+    c, h, _ = client
+    st = c.post("/api/hybrid/turn/start", json={"message": "list my accounts"}, headers=h).json()
+    monkeypatch.setattr(agent, "run_tool", lambda *args, **kwargs: [])
+    payload = {"conversation_id": st["conversation_id"], "turn_id": st["turn_id"], "name": "list_cloud_accounts", "args": {}}
+    for _ in range(hybrid_api.MAX_TOOL_CALLS_PER_TURN):
+        assert c.post("/api/hybrid/tool", json=payload, headers=h).status_code == 200
+    blocked = c.post("/api/hybrid/tool", json=payload, headers=h)
+    assert blocked.status_code == 429
+    assert "24 tool calls" in blocked.json()["detail"]
+
+
 def test_turn_flow_and_isolation(client):
     c, h, other = client
     st = c.post("/api/hybrid/turn/start", json={"message": "list my accounts, key AKIAIOSFODNN7EXAMPLE"}, headers=h).json()
     assert "AKIAIOSFODNN7EXAMPLE" not in st["turn"] and st["notice"]
     assert "You are Dora" in st["system"]
     cid = st["conversation_id"]
-    t = c.post("/api/hybrid/tool", json={"conversation_id": cid, "name": "list_cloud_accounts", "args": {}}, headers=h).json()
+    t = c.post("/api/hybrid/tool", json={"conversation_id": cid, "turn_id": st["turn_id"], "name": "list_cloud_accounts", "args": {}}, headers=h).json()
     assert t["result"][0]["name"] == "AWS test"
-    assert c.post("/api/hybrid/tool", json={"conversation_id": cid, "name": "rm_rf", "args": {}}, headers=h).json()["result"]["error"]
+    assert c.post("/api/hybrid/tool", json={"conversation_id": cid, "turn_id": st["turn_id"], "name": "rm_rf", "args": {}}, headers=h).json()["result"]["error"]
     # another org's user can't touch this chat
-    assert c.post("/api/hybrid/tool", json={"conversation_id": cid, "name": "list_cloud_accounts"}, headers=other).status_code == 404
-    f = c.post("/api/hybrid/turn/finish", json={"conversation_id": cid, "user_text": st["user_text"], "reply": "You have 1 account.",
+    assert c.post("/api/hybrid/tool", json={"conversation_id": cid, "turn_id": st["turn_id"], "name": "list_cloud_accounts"}, headers=other).status_code == 404
+    f = c.post("/api/hybrid/turn/finish", json={"conversation_id": cid, "turn_id": st["turn_id"], "user_text": st["user_text"], "reply": "You have 1 account.",
                                                 "plan_ids": [999], "inference_source": "in_cloud", "notice": st["notice"]}, headers=h).json()
     assert f["plan_ids"] == [] and f["reply"].startswith("Heads up")
     msgs = c.get(f"/api/chats/{cid}", headers=h).json()["messages"]
