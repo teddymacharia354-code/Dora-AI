@@ -894,8 +894,16 @@ export async function turn({ text, conversationId, attachmentIds = [], onStep, o
   } catch (e) {
     // The answer was generated but the finish request failed. Persist the interrupted exchange too.
     let retryId = null;
-    try { const saved = await api("/hybrid/turn/fail", { method: "POST", body: { conversation_id: start.conversation_id, turn_id: start.turn_id, user_text: start.user_text, partial: r.reply || "", attachment_ids: attachmentIds, retry_turn_id: retryTurnId } }); retryId = saved.retry_turn_id || start.turn_id; }
-    catch (saveError) { log("turn.failure_save_failed", { code: saveError.code || classify(saveError) }); }
+    try {
+      const saved = await api("/hybrid/turn/fail", { method: "POST", body: { conversation_id: start.conversation_id, turn_id: start.turn_id, user_text: start.user_text, partial: r.reply || "", attachment_ids: attachmentIds, retry_turn_id: retryTurnId } });
+      retryId = saved.retry_turn_id || start.turn_id;
+      if (saved.already_completed) {
+        const timing = { ...r.timing, start_api_ms: startMs, finish_api_ms: Math.round(performance.now() - tf), total_ms: Math.round(performance.now() - t0) };
+        metric("cloud", { ok: true, recovered_finish: true, model: r.model, ...timing });
+        return { conversation_id: start.conversation_id, reply: saved.reply, plan_ids: saved.plan_ids || [],
+                 title: saved.title, context: saved.context, summarize: null, source: r.source, model: r.model, timing };
+      }
+    } catch (saveError) { log("turn.failure_save_failed", { code: saveError.code || classify(saveError) }); }
     throw Object.assign(e, { partial: r.reply, conversationId: start.conversation_id, planIds: r.planIds, retryTurnId: retryId });
   }
   const timing = { ...r.timing, start_api_ms: startMs, finish_api_ms: Math.round(performance.now() - tf), total_ms: Math.round(performance.now() - t0) };
