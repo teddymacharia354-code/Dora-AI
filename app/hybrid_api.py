@@ -14,7 +14,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy import delete, update
 from sqlalchemy.orm import Session
-from . import agent, bindings, memory, models, secretscan, snapshots
+from . import agent, bindings, memory, models, secretscan, snapshots, storage
 from .config import SUPPORTED_CLOUD_MODELS, settings
 from .db import get_db
 from .memwindow import title_from
@@ -423,7 +423,9 @@ def _take(db, u, reason):
         out.update(snapshots.store(db, u, snap, reason))
     except snapshots.SnapshotStoreError as e:
         db.rollback()
-        out["store_error"] = e.code  # the browser still caches it; the previous server copy is untouched
+        out["store_error"] = e.code  # the previous server copy is untouched
+        if e.code == "snapshot_incomplete":
+            snap["incomplete"] = True  # the browser must not replace a good cached copy with this one
     return out
 
 
@@ -447,6 +449,16 @@ def snapshot_latest(u: models.User = Depends(current_user), db: Session = Depend
         raise err(404, "no_snapshot", "No saved snapshot yet.")
     try:
         snap = snapshots.load(db, u)
-    except Exception as e:
-        raise err(502, "snapshot_download_failed", f"{type(e).__name__}")
-    return {"snapshot": snap, "stored_at": snapshots.iso(row.stored_at), "location": row.location}
+    except snapshots.SnapshotReadError as e:
+        raise err(502, e.code, e.detail or e.code)
+    return {"snapshot": snap, "stored_at": snapshots.iso(row.stored_at), "location": row.location,
+            "reason": row.reason, "size": row.size}
+
+
+@router.get("/snapshots")
+def snapshot_list(u: models.User = Depends(current_user), db: Session = Depends(get_db)):
+    """The snapshots the server really holds for this user (one per user, replaced in place), with a read-back check.
+    Lets the browser show what exists and whether its own cached copy matches, without downloading the content."""
+    info = snapshots.describe(db, u)
+    return {"items": [info] if info else [], "storage": "s3" if storage.enabled() else "db",
+            "table_ready": snapshots.table_ready(db)}

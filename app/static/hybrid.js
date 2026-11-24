@@ -22,7 +22,8 @@ const DB_NAME = "dora-hybrid";
 // Timeouts are LIMITS, not measurements. Measured latencies are recorded separately in H.lat (see metric()).
 const T = { firstByte: 30000, idle: 45000, turn: 150000, health: 4000, offlineAnswer: 60000 };
 const MIN_SNAPSHOT_GAP = 30000;
-const SNAP_DEFAULT = () => ({ created_at: null, uploaded_at: null, cached_at: null, available_offline: false, error: null, location: null });
+const SNAP_DEFAULT = () => ({ created_at: null, uploaded_at: null, cached_at: null, available_offline: false, error: null, location: null,
+                              sync: "unknown", server: null, server_hash: null, server_error: null });
 const H = {
   net: navigator.onLine ? "online" : "offline", fails: 0, cfg: null, ai: null, mods: null, rc: null, analytics: null,
   uid: null, device: { state: "unknown", progress: 0, langs: {} }, listeners: new Set(), timer: null, ready: null, aiError: null,
@@ -225,6 +226,12 @@ function withLock(name, fn) {
 const setSealed = async (k, v) => kvSet(key(k), await seal(v));
 
 /* ---------------- snapshots ---------------- */
+function snapSummary(snap) {
+  const accts = (snap && snap.accounts) || [];
+  return { accounts: accts.length, resources: accts.reduce((n, a) => n + ((a.resources || []).length), 0),
+           projects: ((snap && snap.projects) || []).length, plans: ((snap && snap.plans) || []).length,
+           chats: ((snap && snap.chats) || []).length, incomplete: !!(snap && snap.incomplete) };
+}
 async function saveMeta() { await kvSet(key("snapmeta"), { ...H.snap }); emit(); }
 
 export const Snapshots = {
@@ -246,20 +253,29 @@ export const Snapshots = {
         if (H.uid !== uid) return null; // signed out or switched user while the request was in flight
         if (!r.meaningful) { log("snapshot.skipped", { reason, why: "no project state yet" }); return r; }
         const cur = await kvGet(key("snap:current"));
-        const changed = !cur || (await unseal(cur))?.content_hash !== r.snapshot.content_hash;
-        if (changed) {
-          // cache first, then rotate: the previous copy is kept only for the reconnect diff
+        const curSnap = cur ? await unseal(cur).catch(() => null) : null;
+        const changed = !curSnap || curSnap.content_hash !== r.snapshot.content_hash;
+        // A snapshot built while a cloud read failed and that the server refused to store is never allowed to
+        // replace a good cached copy on this device.
+        const keepLocal = r.snapshot.incomplete && curSnap;
+        if (changed && !keepLocal) {
+          // cache first, then rotate: the previous copy is kept for the reconnect diff and can be restored
           const sealed = await seal(r.snapshot);
           if (cur) await kvSet(key("snap:previous"), cur);
           await kvSet(key("snap:current"), sealed);
         }
-        H.snap.created_at = r.snapshot.taken_at;
-        H.snap.cached_at = new Date().toISOString();
-        H.snap.available_offline = true;
-        if (r.stored_at) { H.snap.uploaded_at = r.stored_at; H.snap.location = r.location; }
+        if (!keepLocal) {
+          H.snap.created_at = r.snapshot.taken_at;
+          H.snap.cached_at = new Date().toISOString();
+          H.snap.available_offline = true;
+        }
+        if (r.stored_at && !r.store_error) {
+          H.snap.uploaded_at = r.stored_at; H.snap.location = r.location;
+          H.snap.server_hash = r.snapshot.content_hash; H.snap.sync = keepLocal ? "differs" : "in_sync";
+        } else if (r.store_error) H.snap.sync = "upload_failed";
         H.snap.error = r.store_error || null;
         await saveMeta();
-        log("snapshot", { reason, changed: r.changed, cached: changed, uploaded: !!r.stored_at && !r.store_error,
+        log("snapshot", { reason, changed: r.changed, cached: changed && !keepLocal, uploaded: !!r.stored_at && !r.store_error,
                           error: r.store_error, ms: Math.round(performance.now() - t0) });
         return r;
       } catch (e) {
@@ -270,19 +286,75 @@ export const Snapshots = {
     })();
     return H.snapBusy;
   },
-  // New device or cleared storage: recover the last snapshot the server stored.
-  async restore() {
-    if (await kvGet(key("snap:current"))) return false;
+  // What this device holds: the current offline copy and the previous one (metadata only, decrypted locally).
+  async local() {
+    const meta = async (name) => {
+      const s = await getSealed(name).catch(() => null);
+      return s ? { taken_at: s.taken_at, content_hash: s.content_hash, summary: snapSummary(s) } : null;
+    };
+    return { current: await meta("snap:current"), previous: await meta("snap:previous"), cached_at: H.snap.cached_at };
+  },
+  // What the server really holds for this user (GET /api/hybrid/snapshots, with a read-back check).
+  async server() {
+    const r = await api("/hybrid/snapshots");
+    return (r && r.items && r.items[0]) || null;
+  },
+  // Compare this device's copy with the server copy by content hash. Never assumes a local copy is synced.
+  async verify() {
+    if (!isOnline() || !localStorage.t) return H.snap;
+    const uid = H.uid;
+    let srv;
+    try { srv = await this.server(); } catch (e) { H.snap.sync = "unknown"; H.snap.server_error = e.code || classify(e); emit(); return H.snap; }
+    if (H.uid !== uid) return H.snap;
+    const loc = (await this.local()).current;
+    H.snap.server = srv; // exactly what the server reported (metadata and read-back result, no snapshot content)
+    H.snap.server_error = srv && srv.error || null;
+    if (!srv) H.snap.sync = loc ? "server_missing" : "none";
+    else if (!srv.readable) H.snap.sync = "server_unreadable";
+    else if (!loc) H.snap.sync = "local_missing";
+    else if (loc.content_hash === srv.content_hash) H.snap.sync = "in_sync";
+    else H.snap.sync = new Date(loc.taken_at) < new Date(srv.taken_at) ? "server_newer" : "local_newer";
+    if (srv && srv.readable) { H.snap.uploaded_at = srv.stored_at; H.snap.location = srv.location; H.snap.server_hash = srv.content_hash; }
+    await saveMeta();
+    return H.snap;
+  },
+  // Download the server copy into this device. The copy it replaces is kept as the previous copy, never discarded.
+  async restore({ force = false } = {}) {
+    if (!force && await kvGet(key("snap:current"))) return false;
     const uid = H.uid;
     try {
       const r = await api("/hybrid/snapshot/latest");
       if (H.uid !== uid || !r?.snapshot) return false;
-      await kvSet(key("snap:current"), await seal(r.snapshot));
+      const cur = await kvGet(key("snap:current"));
+      const curSnap = cur ? await unseal(cur).catch(() => null) : null;
+      if (!curSnap || curSnap.content_hash !== r.snapshot.content_hash) {
+        if (cur) await kvSet(key("snap:previous"), cur);
+        await kvSet(key("snap:current"), await seal(r.snapshot));
+      }
       Object.assign(H.snap, { created_at: r.snapshot.taken_at, uploaded_at: r.stored_at, location: r.location,
-                              cached_at: new Date().toISOString(), available_offline: true, error: null });
-      await saveMeta(); log("snapshot.restored", {});
+                              cached_at: new Date().toISOString(), available_offline: true, error: null,
+                              server_hash: r.snapshot.content_hash, sync: "in_sync", server_error: null });
+      await saveMeta(); log("snapshot.restored", { forced: force, location: r.location });
       return true;
-    } catch (e) { log("snapshot.restore_failed", { code: e.code || classify(e) }); return false; }
+    } catch (e) {
+      const code = e.code || classify(e);
+      H.snap.server_error = code; if (force) H.snap.error = code; await saveMeta();
+      log("snapshot.restore_failed", { code });
+      if (force) throw e;
+      return false;
+    }
+  },
+  // Make this device's previous copy the current offline copy again (the two are swapped, nothing is lost).
+  async usePrevious() {
+    const cur = await kvGet(key("snap:current")), prev = await kvGet(key("snap:previous"));
+    if (!prev) return false;
+    await kvSet(key("snap:current"), prev);
+    if (cur) await kvSet(key("snap:previous"), cur);
+    const s = await unseal(prev);
+    Object.assign(H.snap, { created_at: s.taken_at, cached_at: new Date().toISOString(), available_offline: true,
+                            sync: H.snap.server_hash === s.content_hash ? "in_sync" : "differs" });
+    await saveMeta(); log("snapshot.use_previous", {});
+    return true;
   },
   async clear() { await kvDel(key("snap:current")); await kvDel(key("snap:previous")); await kvDel(key("snapmeta")); },
 };
@@ -991,7 +1063,7 @@ async function tick() {
   else if (!navigator.onLine) { H.fails = 2; setNet("offline"); }
   else { H.fails++; setNet(H.fails >= 2 ? "offline" : H.net === "offline" ? "offline" : "reconnecting"); }
   clearTimeout(H.timer); H.timer = setTimeout(tick, H.net === "online" ? 15000 : 5000);
-  if (isOnline() && localStorage.t && H.started) {
+  if (isOnline() && localStorage.t && H.started && !H.snapSync) {
     const last = H.snap.created_at ? new Date(H.snap.created_at).getTime() : 0;
     if (!last) Snapshots.take("first");
     else if (Date.now() - last > snapshotMinutes() * 60000) Snapshots.take("interval");
@@ -1040,6 +1112,17 @@ function askNotifyPermission() {
   try { if ("Notification" in window && Notification.permission === "default") Notification.requestPermission(); } catch {}
 }
 
+async function syncSnapshotsAtStart(uid) {
+  try {
+    const st = await Snapshots.verify();
+    if (H.uid !== uid) return;
+    if (st.sync === "local_missing" || st.sync === "server_newer") await Snapshots.restore({ force: true }).catch(() => {});
+    else if (st.sync === "server_missing" || st.sync === "local_newer" || st.sync === "none") await Snapshots.take(st.sync === "none" ? "first" : "startup", { force: true });
+  } catch (e) { log("snapshot.sync_failed", { code: e?.code || classify(e) }); }
+  // Drafts and offline turns from an earlier session are offered for sync even if the snapshot check failed.
+  if (H.uid === uid && ((await Drafts.list()).length || (await OfflineTurns.keys()).length)) onReconnect("boot");
+}
+
 let visibilityHooked = false;
 export async function start(user) {
   const uid = (user && user.id) || null;
@@ -1050,13 +1133,10 @@ export async function start(user) {
   H.snap.available_offline = !!(await kvGet(key("snap:current")).catch(() => null));
   emit();
   refreshDevice();
-  if (isOnline()) {
-    // Restore the last server snapshot before deciding whether the first snapshot is needed.
-    await Snapshots.restore();
-    // If a local cache exists but the server never confirmed storage, retry the upload at startup.
-    if (!H.snap.created_at || !H.snap.uploaded_at) await Snapshots.take("startup", { force: true });
-    if ((await Drafts.list()).length || (await OfflineTurns.keys()).length) onReconnect("boot");
-  }
+  // Startup never waits for snapshots: the chat is usable at once. In the background the local copy is compared
+  // with the server copy by content hash and reconciled (the server copy is only ever downloaded, never overwritten
+  // from this device; a new server snapshot is always built from live data on the server).
+  if (isOnline()) H.snapSync = syncSnapshotsAtStart(uid).finally(() => { H.snapSync = null; });
   tick();
   if (!visibilityHooked) { visibilityHooked = true; document.addEventListener("visibilitychange", () => { if (!document.hidden && H.started) tick(); }); }
 }

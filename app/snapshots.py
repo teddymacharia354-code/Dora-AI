@@ -27,7 +27,19 @@ _KIND = {("aws", "ec2"): "EC2 instance", ("aws", "s3"): "S3 bucket", ("aws", "se
          ("azure", "resource_groups"): "Resource group", ("azure", "vms"): "Virtual machine",
          ("azure", "storage_accounts"): "Storage account", ("azure", "nsgs"): "NSG rule",
          ("gcp", "instances"): "VM instance", ("gcp", "buckets"): "Storage bucket", ("gcp", "firewalls"): "Firewall rule"}
-REASONS = {"interval", "first", "plan_proposed", "plan_completed", "reconnect", "manual"}
+REASONS = {"interval", "first", "startup", "plan_proposed", "plan_completed", "account_connected", "reconnect", "manual",
+           "restore"}
+
+
+class SnapshotReadError(RuntimeError):
+    """The stored snapshot exists but could not be read back. `code` is a stable, translatable error code:
+    snapshot_download_failed (object storage read failed, e.g. missing s3:GetObject / kms:Decrypt, or the object is
+    gone) or snapshot_unreadable (the object was read but could not be decrypted or parsed, e.g. FERNET_KEY changed)."""
+
+    def __init__(self, code: str, detail: str = ""):
+        super().__init__(detail or code)
+        self.code = code
+        self.detail = detail
 
 
 class SnapshotStoreError(RuntimeError):
@@ -198,6 +210,14 @@ def store(db, u, snap: dict, reason: str) -> dict:
     if not table_ready(db):
         raise SnapshotStoreError("snapshot_store_unavailable", "database not migrated (alembic upgrade head)")
     row = db.get(models.WorkspaceSnapshot, u.id)
+    if row and failed_targets(snap):
+        # A cloud read failed while building this snapshot (expired credentials, throttling, a network blip). Never
+        # replace a good stored inventory with an empty one: carry the last known rows forward, marked stale.
+        try:
+            prev = load(db, u)
+        except SnapshotReadError as e:
+            raise SnapshotStoreError("snapshot_incomplete", f"cloud inventory incomplete and previous copy unreadable: {e.code}")
+        carry_forward(snap, prev)
     if row and row.content_hash == snap["content_hash"]:
         return {"changed": False, "stored_at": iso(row.stored_at), "location": row.location}
     data = json.dumps(snap, default=str).encode()
@@ -236,9 +256,100 @@ def _decode(raw: bytes) -> dict:
 
 
 def load(db, u) -> dict | None:
+    """The stored snapshot, or None when there is none. Raises SnapshotReadError when it exists but cannot be read."""
     row = current(db, u)
     if not row:
         return None
     if row.location == "s3" and row.s3_key:
-        return _decode(storage.get(row.s3_key))
-    return decrypt_json(row.data_enc) if row.data_enc else None
+        try:
+            raw = storage.get(row.s3_key)
+        except storage.StorageError as e:
+            raise SnapshotReadError("snapshot_download_failed", str(e)[:300])
+        try:
+            return _decode(raw)
+        except Exception as e:
+            raise SnapshotReadError("snapshot_unreadable", type(e).__name__)
+    if not row.data_enc:
+        raise SnapshotReadError("snapshot_unreadable", "row has no data")
+    try:
+        return decrypt_json(row.data_enc)
+    except Exception as e:
+        raise SnapshotReadError("snapshot_unreadable", type(e).__name__)
+
+
+# ---------- incomplete inventories ----------
+_TARGET_OF = {v: k[1] for k, v in _KIND.items()}
+
+
+def failed_targets(snap: dict) -> dict[int, set[str]]:
+    """{account_id: {target, ...}} for every cloud read that failed while this snapshot was built."""
+    out = {}
+    for a in snap.get("accounts") or []:
+        targets = set(SNAPSHOT_TARGETS.get(a.get("provider"), []))
+        bad = set()
+        for e in a.get("errors") or []:
+            if e == "credentials unreadable":
+                bad |= targets
+            else:
+                t = str(e).split(":", 1)[0].strip()
+                if t in targets:
+                    bad.add(t)
+        if bad:
+            out[a.get("account_id")] = bad
+    return out
+
+
+def carry_forward(snap: dict, prev: dict | None) -> dict:
+    """For each failed (account, target), reuse the rows of that kind from the previous snapshot, marked stale with
+    the time they were last seen. Rows from targets that were read successfully are never touched. Updates the
+    content hash. The snapshot still lists the errors, so nothing is hidden from the user or the model."""
+    bad = failed_targets(snap)
+    prev_accts = {a.get("account_id"): a for a in (prev or {}).get("accounts") or []}
+    for a in snap.get("accounts") or []:
+        targets = bad.get(a.get("account_id"))
+        old = prev_accts.get(a.get("account_id"))
+        if not targets or not old:
+            continue
+        kinds = {_KIND.get((a.get("provider"), t), t) for t in targets}
+        as_of = old.get("resources_as_of") or (prev or {}).get("taken_at")
+        kept = []
+        for r in old.get("resources") or []:
+            if r.get("kind") in kinds:
+                r = dict(r)
+                r["stale"] = True
+                r.setdefault("as_of", r.get("as_of") or as_of)
+                kept.append(r)
+        if kept:
+            a["resources"] = (a.get("resources") or []) + kept
+            a["stale_targets"] = sorted(targets)
+    snap["content_hash"] = content_hash(snap)
+    return snap
+
+
+def summary(snap: dict | None) -> dict | None:
+    """Counts shown in the Snapshots page; derived from the real stored content, never estimated."""
+    if not snap:
+        return None
+    accts = snap.get("accounts") or []
+    return {"accounts": len(accts), "resources": sum(len(a.get("resources") or []) for a in accts),
+            "stale_resources": sum(1 for a in accts for r in a.get("resources") or [] if r.get("stale")),
+            "inventory_errors": sum(len(a.get("errors") or []) for a in accts),
+            "projects": len(snap.get("projects") or []), "plans": len(snap.get("plans") or []),
+            "chats": len(snap.get("chats") or []), "preferences": len(snap.get("preferences") or [])}
+
+
+def describe(db, u) -> dict | None:
+    """Metadata of the stored snapshot plus a real read-back check. None when the user has no stored snapshot."""
+    row = current(db, u)
+    if not row:
+        return None
+    info = {"stored_at": iso(row.stored_at), "taken_at": iso(row.taken_at), "location": row.location, "size": row.size,
+            "reason": row.reason, "content_hash": row.content_hash, "readable": None, "error": None, "detail": None,
+            "summary": None}
+    try:
+        snap = load(db, u)
+        info["readable"] = snap is not None
+        info["summary"] = summary(snap)
+    except SnapshotReadError as e:
+        info.update(readable=False, error=e.code, detail=e.detail)
+    return info

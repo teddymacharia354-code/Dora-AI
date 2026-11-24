@@ -1,3 +1,63 @@
+# Dora v5.2: PR #6 integration fixes
+
+Keeps PR #6's chat-first design (dark glass look, docked sidebar, single composer) and all of PR #5 (hybrid
+Nano/cloud routing, App Check, offline drafts and recovery, snapshots, idempotent sync). Fixes the defects below.
+
+## Workspace snapshots
+- New `GET /api/hybrid/snapshots`: the user's stored snapshot (one per user, replaced in place) with stored/taken
+  time, location (S3 or DB), size, reason, content hash and summary counts. The server reads the stored copy back
+  to report whether it's readable. If it isn't, the response gives the specific code (`snapshot_download_failed`
+  for S3 read errors, `snapshot_unreadable` for decrypt/parse errors) and the exception type. Nothing is deleted.
+- `/snapshot/latest` returns those codes as a 502 and includes reason and size. Before, every failure was reported
+  as `snapshot_download_failed`, and the browser swallowed restore errors.
+- New Settings > Workspace snapshots page. It shows the server copy, this device's copy, the previous device copy
+  and the sync state (matched by content hash: in sync, server newer, device newer, only on device, not downloaded,
+  server unreadable). Actions: restore to this device (the replaced copy is kept as the previous copy), use the
+  previous copy, and save a snapshot now (shows the real result). Offline and error states are shown as they are.
+- A local cached copy no longer counts as synced. Sync state comes from comparing hashes with the server.
+- Startup no longer waits for snapshot calls. Reconciliation runs in the background. A server copy is never
+  replaced from a device copy, because new server snapshots are always built from live server data.
+- A snapshot taken while a cloud account can't be read no longer replaces a complete one. The last-known resources
+  for that account are carried forward and marked stale (`as_of`, `stale_targets`). If the previous copy can't be
+  read, the store is refused with `snapshot_incomplete`.
+- `startup`, `account_connected` and `restore` are now valid snapshot reasons. Before, `startup` was rejected.
+
+## Navigation and layout
+- One stylesheet replaces the base layout, the PR #6 "glass" layer (which forced dark mode and broke the theme
+  switch), the persistent-nav patch and the `!important` override block.
+- Root cause of the missing mobile menu: `@media(max-width:820px){body.chatmode #side{display:none}}`, plus a
+  leftover block in the landing CSS that hid `#main` outside chat. Both are removed. Below 1024px the sidebar is a
+  real drawer (scrim, Escape, `inert` when closed, closes on navigation). At 1024px and above it docks and can be
+  collapsed, and the setting is remembered.
+- `renderNav` used `$` instead of `$$` (TypeError), so nav clicks did nothing after the first render.
+- Every destination has an address (`#/settings/accounts`, `/integrations`, `/appearance`, `/snapshots`,
+  `/diagnostics`, `/activity`, plus projects, library, memories, explore and plans). Back and Forward work. Old
+  addresses (`#/accounts`, `#/channels`, `#/diagnostics`, ...) redirect with `replaceState`. A sequence guard stops
+  a slow page from overwriting a newer one.
+- Every page shows a loading state, then either content or an error card with Retry.
+- Removed dead duplicates: the second scrim, the back button, the memory drawer, `#ct` and the separate paste
+  button (`+` opens the attach dialog). Dialogs close on Escape and when you navigate away.
+
+## Startup and placeholders
+- PR #6 rendered before translations loaded, so raw keys such as `offline.no_snapshot` appeared (14 browser tests
+  failed on f9eec81). The app now waits for `dora:i18n-ready` (at most 2.5 s) and loads translations in parallel
+  with `/me`.
+- The suggestion chips come from the real templates. Placeholders show only while they load, and the row is removed
+  if loading fails. The name and avatar come from `/me`. The chat list shows a loading state and an error with Retry.
+
+## Interaction styles
+- No Android blue tap flash (`-webkit-tap-highlight-color: transparent`). Keyboard focus gets a `:focus-visible`
+  ring. Hover effects apply only on devices that hover. A neutral press state replaces the blue flash. Controls
+  can't be text-selected by accident.
+- Dark (default), light and system themes all work. The theme-color meta follows the theme.
+- On phones (600px and below), dialogs open as bottom sheets. Safe-area insets are respected. The file picker
+  button matches the other buttons.
+
+## Translations
+- About 90 new strings (navigation, settings, snapshots, errors) in all seven locales (en, es, fr, de, it, pt, sw).
+
+## Tests
+- `tests/test_snapshot_lifecycle.py` (8 backend tests) and `tests/browser/test_ui_shell.py` (15 browser tests).
 # Dora v5.1: PR #5 follow-up fixes
 
 - `enableOfflineAI()` no longer falls back to English. An unsupported language returns `language_unsupported`, nothing is downloaded and Nano is not reported as enabled for that language. The on-device self-test does the same.

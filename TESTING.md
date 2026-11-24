@@ -98,6 +98,34 @@ model-not-found errors (en/fr), bounded retries on 500, Stop/cancel with retry, 
 dialog, concurrent draft writes, snapshot recovery on a new device, browser restart while offline (service worker),
 App Check disabled/declared/rejected states with no token leak, Remote Config model allowlist, and latency metrics.
 
+### UI shell and snapshot page (tests/browser/test_ui_shell.py)
+
+| Test | What it proves |
+|---|---|
+| `test_every_destination_renders_its_page` | Every route (including all settings subpages) renders its own heading, no raw translation keys and no page errors |
+| `test_sidebar_items_navigate_and_mark_active` | Each sidebar item opens its page and is the only one marked `aria-current` |
+| `test_back_forward_and_alias_redirects` | Back/Forward across pages and subpages; old addresses redirect in place |
+| `test_mobile_drawer` | 360x740 touch: drawer opens, closes with Escape, the scrim and navigation; `inert` when closed; no horizontal overflow |
+| `test_desktop_sidebar_collapse_persists` | 1366x768: the collapse setting is saved and restored after reload |
+| `test_interaction_styles_no_tap_glow_but_keyboard_focus` | Tap highlight is transparent; keyboard focus shows a ring |
+| `test_theme_control` | Light/dark switch works and persists |
+| `test_snapshots_page_shows_the_real_server_copy_and_restores_it` | A new device sees the server's real snapshot (hash, location), restores it, and becomes "in sync" |
+| `test_snapshots_page_reports_an_unreadable_server_copy` | An unreadable S3 copy shows its metadata and error, with no restore button |
+| `test_no_horizontal_overflow[...]` | 360, 412, 768, 1366 and 1920 px wide: chat, settings, snapshots, accounts and explore fit without horizontal scrolling |
+| `test_dialogs_close_on_escape_and_navigation` | Dialogs don't stay open on top of another page |
+
+Backend: `tests/test_snapshot_lifecycle.py` covers the listing endpoint (no snapshot, readable with counts, S3
+GetObject failure, Fernet key mismatch), the `startup` reason, and carrying forward stale resources instead of
+replacing a complete snapshot with a degraded one (or refusing the store if the previous copy can't be read).
+
+### Checking a real deployment's snapshot (read-only)
+
+Signed in as the affected user, open Settings > Workspace snapshots, or call `GET /api/hybrid/snapshots`. If the
+copy is unreadable, `error` is `snapshot_download_failed` (the instance can't read the S3 object: check
+`s3:GetObject`, and `kms:Decrypt` if the bucket uses a KMS key) or `snapshot_unreadable` (the object was read but
+couldn't be decrypted: check that `FERNET_KEY` matches the one used when it was written). `detail` gives the
+exception type. These checks read only; they never write or delete.
+
 ## Tests that need a compatible physical Chrome device
 
 These cannot be automated here and have **not** been run as part of this PR. They need real hardware:
