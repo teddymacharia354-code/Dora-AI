@@ -879,7 +879,7 @@ function showChatMode(on){document.body.classList.toggle("chatmode",on)}
 async function newChat(quiet){document.body.classList.remove("drawer-open");if(HST.net==="offline"){CONV={id:null,title:tr("chat.new"),created:null,context:null};STAGED=[];renderChat({...CONV,messages:[],plans:{},attachments:{}},true);await showOfflineTurns(null);showChatMode(true);return}
  try{CONV=await api("/chats",{method:"POST",body:{force_new:true}})}catch(e){toast(e.message);return}
  STAGED=[];renderChat({...CONV,messages:[],plans:{},attachments:{}},true);const target="#/chat/"+CONV.id;if(location.hash!==target)history.pushState(null,"",target);ROUTE=target;renderNav();refreshCtx();if(!quiet)showChatMode(true);refreshLists()}
-async function openChat(id){const d=await api("/chats/"+id);CONV=d;STAGED=[];renderChat(d);showChatMode(true);setRoute("#/chat/"+id);refreshCtx();refreshLists();
+async function openChat(id){const d=await api("/chats/"+id);CONV=d;STAGED=[];renderChat(d);showChatMode(true);const target="#/chat/"+id;if(location.hash!==target)history.pushState(null,"",target);ROUTE=target;renderNav();refreshCtx();refreshLists();
  hyb().then(H=>H.ChatCache.putChat(d)).catch(()=>{})}
 function ctxLabel(){const c=CONV&&CONV.context;return c&&c.name?`${esc(c.name)} \u2022 ${esc(c.region||"region not set")}`:tr("chat.no_account")}
 function renderChat(d,empty){const v=$("#view");v.innerHTML=`<div class="chat"><button class="back" id="back">&#8592; Chats</button><h1 id="ct">${esc(d.title||tr("chat.new"))}</h1>
