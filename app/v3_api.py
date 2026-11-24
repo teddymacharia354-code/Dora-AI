@@ -54,12 +54,13 @@ class NewChatIn(BaseModel):
     account_id: int | None = None
     region: str | None = None
     prompt: str | None = None
+    force_new: bool = False
 
 
 @router.post("/chats")
 def new_chat(b: NewChatIn, u: models.User = Depends(current_user), db: Session = Depends(get_db)):
     # reuse the user's latest empty draft chat instead of piling up empty rows
-    c = (db.query(models.Conversation).filter_by(user_id=u.id, archived=False, channel="web")
+    c = None if b.force_new else (db.query(models.Conversation).filter_by(user_id=u.id, archived=False, channel="web")
          .filter(models.Conversation.title.is_(None)).order_by(models.Conversation.id.desc()).first())
     if c is not None and db.query(models.Message.id).filter_by(conversation_id=c.id).first() is None:
         c.account_id = c.region = None  # a fresh chat starts from the user's default again
@@ -99,7 +100,10 @@ def chat_get(cid: int, before: int | None = None, u: models.User = Depends(curre
     return {**_chat_row(db, u, c), "has_more": bool(rows) and db.query(M.id).filter(M.conversation_id == c.id, M.id < rows[0].id).first() is not None,
             "messages": [{"id": m.id, "role": m.role, "content": m.content, "created": _ago(m.created),
                           "plan_ids": (m.meta or {}).get("plan_ids") or [],
-                          "attachment_ids": (m.meta or {}).get("attachment_ids") or []} for m in rows],
+                          "attachment_ids": (m.meta or {}).get("attachment_ids") or [],
+                          "offline": bool((m.meta or {}).get("offline")),
+                          "turn_status": (m.meta or {}).get("turn_status"),
+                          "hybrid_turn_id": (m.meta or {}).get("hybrid_turn_id")} for m in rows],
             "plans": plans, "attachments": atts, "has_summary": bool(c.summary)}
 
 

@@ -1,3 +1,115 @@
+# Dora v5.2: PR #6 integration fixes
+
+Keeps PR #6's chat-first design (dark glass look, docked sidebar, single composer) and all of PR #5 (hybrid
+Nano/cloud routing, App Check, offline drafts and recovery, snapshots, idempotent sync). Fixes the defects below.
+
+## Workspace snapshots
+- New `GET /api/hybrid/snapshots`: the user's stored snapshot (one per user, replaced in place) with stored/taken
+  time, location (S3 or DB), size, reason, content hash and summary counts. The server reads the stored copy back
+  to report whether it's readable. If it isn't, the response gives the specific code (`snapshot_download_failed`
+  for S3 read errors, `snapshot_unreadable` for decrypt/parse errors) and the exception type. Nothing is deleted.
+- `/snapshot/latest` returns those codes as a 502 and includes reason and size. Before, every failure was reported
+  as `snapshot_download_failed`, and the browser swallowed restore errors.
+- New Settings > Workspace snapshots page. It shows the server copy, this device's copy, the previous device copy
+  and the sync state (matched by content hash: in sync, server newer, device newer, only on device, not downloaded,
+  server unreadable). Actions: restore to this device (the replaced copy is kept as the previous copy), use the
+  previous copy, and save a snapshot now (shows the real result). Offline and error states are shown as they are.
+- A local cached copy no longer counts as synced. Sync state comes from comparing hashes with the server.
+- Startup no longer waits for snapshot calls. Reconciliation runs in the background. A server copy is never
+  replaced from a device copy, because new server snapshots are always built from live server data.
+- A snapshot taken while a cloud account can't be read no longer replaces a complete one. The last-known resources
+  for that account are carried forward and marked stale (`as_of`, `stale_targets`). If the previous copy can't be
+  read, the store is refused with `snapshot_incomplete`.
+- `startup`, `account_connected` and `restore` are now valid snapshot reasons. Before, `startup` was rejected.
+
+## Navigation and layout
+- One stylesheet replaces the base layout, the PR #6 "glass" layer (which forced dark mode and broke the theme
+  switch), the persistent-nav patch and the `!important` override block.
+- Root cause of the missing mobile menu: `@media(max-width:820px){body.chatmode #side{display:none}}`, plus a
+  leftover block in the landing CSS that hid `#main` outside chat. Both are removed. Below 1024px the sidebar is a
+  real drawer (scrim, Escape, `inert` when closed, closes on navigation). At 1024px and above it docks and can be
+  collapsed, and the setting is remembered.
+- `renderNav` used `$` instead of `$$` (TypeError), so nav clicks did nothing after the first render.
+- Every destination has an address (`#/settings/accounts`, `/integrations`, `/appearance`, `/snapshots`,
+  `/diagnostics`, `/activity`, plus projects, library, memories, explore and plans). Back and Forward work. Old
+  addresses (`#/accounts`, `#/channels`, `#/diagnostics`, ...) redirect with `replaceState`. A sequence guard stops
+  a slow page from overwriting a newer one.
+- Every page shows a loading state, then either content or an error card with Retry.
+- Removed dead duplicates: the second scrim, the back button, the memory drawer, `#ct` and the separate paste
+  button (`+` opens the attach dialog). Dialogs close on Escape and when you navigate away.
+
+## Startup and placeholders
+- PR #6 rendered before translations loaded, so raw keys such as `offline.no_snapshot` appeared (14 browser tests
+  failed on f9eec81). The app now waits for `dora:i18n-ready` (at most 2.5 s) and loads translations in parallel
+  with `/me`.
+- The suggestion chips come from the real templates. Placeholders show only while they load, and the row is removed
+  if loading fails. The name and avatar come from `/me`. The chat list shows a loading state and an error with Retry.
+
+## Interaction styles
+- No Android blue tap flash (`-webkit-tap-highlight-color: transparent`). Keyboard focus gets a `:focus-visible`
+  ring. Hover effects apply only on devices that hover. A neutral press state replaces the blue flash. Controls
+  can't be text-selected by accident.
+- Dark (default), light and system themes all work. The theme-color meta follows the theme.
+- On phones (600px and below), dialogs open as bottom sheets. Safe-area insets are respected. The file picker
+  button matches the other buttons.
+
+## Translations
+- About 90 new strings (navigation, settings, snapshots, errors) in all seven locales (en, es, fr, de, it, pt, sw).
+
+## Tests
+- `tests/test_snapshot_lifecycle.py` (8 backend tests) and `tests/browser/test_ui_shell.py` (15 browser tests).
+# Dora v5.1: PR #5 follow-up fixes
+
+- `enableOfflineAI()` no longer falls back to English. An unsupported language returns `language_unsupported`, nothing is downloaded and Nano is not reported as enabled for that language. The on-device self-test does the same.
+- Offline turns and the on-device self-test accept only responses the SDK labels `inferenceSource: "on_device"`. Responses labelled `in_cloud`, or with no label, are discarded unread (`device_unverified`). They are never shown as Nano answers, saved as drafts or counted as Nano latency. `nanoGenerate()` no longer assumes `on_device` when the label is missing.
+- Billing-required models (`gemini-4-neon`, `gemini-4-carbon`, `gemini-4-argon`) were removed from the allowlist, so neither env vars nor Remote Config can select them. Defaults stay `gemini-3.5-flash-lite` / `gemini-3.8-flash`.
+- README, TESTING.md, SUBMISSION.md and `.env.example` now describe the actual demo setup: Firebase AI Logic App Check enforcement Unenforced, `APPCHECK_ENFORCEMENT=unenforced`, and no reCAPTCHA key or debug token. Enforcing App Check is documented as optional.
+
+# Dora v5: PR #5 review fixes
+
+## Languages
+- Gemini Nano uses only the Prompt API's supported languages (en, es, ja, de, fr). `NANO_LANGS`, `nanoLang()`, `expectedInputs` and `expectedOutputs` now agree; the same options go to `availability()` and `create()`. Unsupported languages are never mapped to English: Dora explains that on-device AI does not support the language, saves a draft and offers cloud Gemini on reconnect. Availability is checked per language.
+- Cloud replies follow the language of the latest message (`content_lang`). Language detection uses Chrome's LanguageDetector, then script detection, then a heuristic.
+
+## App Check
+- New `APPCHECK_ENFORCEMENT` declaration and diagnostics states (disabled, not_configured, active, enforced, misconfigured, unverified). Missing reCAPTCHA keys with enforcement declared off is reported as intentionally disabled, not as an error. One token probe records only ok or the error code; tokens are never stored or shown.
+
+## Models
+- Model IDs are validated against `SUPPORTED_CLOUD_MODELS` (checked against the Firebase AI Logic model list on 24 Nov 2026) on the server and for Remote Config values in the browser. Fallback only goes to a distinct valid model. `model_not_found` is classified before overload and shown as a clear localized error.
+
+## Latency
+- Real measurements for cloud (start, first chunk, first text, model, total), Nano (availability, first chunk, total), UI (first visible, done), initialisation steps and Nano download, with last/median/p95. Timeouts are reported separately as limits.
+
+## Reliability and security
+- Per-key locks for drafts, offline turns and the chat cache; single-flight reconnect; sync drops only the synced turn ids; uid re-checked after awaits in snapshot take/restore; sign-out clears key cache and timers. Stop produces a "cancelled" result with the partial text and a retry. Diagnostics event names can no longer be overwritten by event data.
+- S3 snapshot objects are Fernet-encrypted before upload (legacy plaintext still restores). docker-compose no longer defaults to a bucket name or fake credentials.
+
+## Tests and docs
+- 9 new backend tests (botocore Stubber S3 tests, App Check declaration, model allowlist, content language). New opt-in Playwright suite `tests/browser` (27 tests, simulated Nano and Gemini). TESTING.md rewritten without MinIO; device-only tests listed separately.
+
+# Dora v4: genuine hybrid AI
+
+## AI routing
+- All of Dora's AI now runs through Firebase AI Logic in the browser. `/api/chat` and the server-side model loop are retired (`410 endpoint_retired`); the third-party model key and dependency are removed.
+- Fast cloud model `gemini-3.5-flash-lite` for conversation, `gemini-3.8-flash` only for build requests and attachments, Gemini Nano (`ONLY_ON_DEVICE`) for offline single-turn work, `PREFER_ON_DEVICE` for summaries.
+- Cloud model initialised once; Nano is not touched during online chat. Streaming, idle timeouts, one retry for transient faults, at most one model fallback, a 12-step tool budget. Quota, rate limit, overload, server error, timeout and network failures are classified separately.
+- Chat channels (Telegram, Slack, WhatsApp) handle plan commands and notifications; free-text chat points to the web app.
+
+## Snapshots and offline
+- `app/snapshots.py`, `WorkspaceSnapshot` model, migration `0007`: build, content hash, meaningful-state check, stable S3 key per user, upload-then-replace, structured upload errors.
+- `POST /api/hybrid/snapshot`, `GET /api/hybrid/snapshot/latest`, `POST /api/hybrid/offline/sync` (idempotent), `POST /api/hybrid/summary`.
+- Browser: automatic first snapshot, 5-minute refresh, refresh after plans, deployments, account changes and reconnect; encrypted IndexedDB copy; four snapshot states and "Saved X ago". Fixed a race where concurrent first use could create two local keys and leave the cached snapshot unreadable.
+- Offline turns and drafts are kept locally and synced on reconnect; the reconnect dialog continues drafts in their original chat.
+
+## Product
+- Structured error codes with localized explanations and Retry / Answer from snapshot / Save as draft. Translations in `app/static/locales/` (en, fr, it, sw, es, de, pt) with a language picker; `app/static/i18n.js`.
+- The chat no longer advertises its architecture: no source badges or model names; status pill says Dora is ready / Offline / Reconnecting. A Diagnostics page (user menu) shows `inferenceSource`, models, App Check, device model state, snapshot states, events and self-tests.
+- Login only on an explicit Sign in click; Enter does not submit; duplicate requests are blocked.
+- User messages appear immediately, replies stream, a Stop button cancels.
+- Hash router with distinct Chat, Projects, Library, Memories, Cloud accounts and Diagnostics destinations; Memories is a drawer.
+- Dark theme fix for cards and forms on the Projects, Accounts and Diagnostics pages.
+- Tests: `tests/test_hybrid.py` (snapshot, sync, errors), `tests/test_locales.py` (key and placeholder parity).
+
 # Dora v3: exactly what changed
 
 ## Untouched (byte for byte)
@@ -11,7 +123,7 @@ digest required) all behave as before. GitHub repo integration is still NOT buil
 | File | Change |
 |---|---|
 | `Dockerfile` | OpenTofu binary instead of Terraform 1.9.8 (BSL). `TERRAFORM_BIN=tofu`. |
-| `docker-compose.yml` | + MinIO (dev S3) and its bucket init; S3/tofu env. `docker compose up --build -d` unchanged. |
+| `docker-compose.yml` | S3/tofu env (MinIO was removed in v5; S3 is off by default locally). `docker compose up --build -d` unchanged. |
 | `.env.example` | + S3, agent, OAuth settings. |
 | `config.py` | + S3, memory, OAuth, agent settings. |
 | `models.py` | + columns (user name/defaults, account owner/shared, chat title/pin/binding/summary, plan provider/region/hash_v, artifact assets/S3 keys, workspace region); + tables attachments, memories, resources, templates. |

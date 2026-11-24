@@ -1,16 +1,12 @@
 import re
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
-from sqlalchemy import update
 from sqlalchemy.orm import Session
 import json
-from . import aws, azure_cloud, bindings, gcp_cloud, memory, models, secretscan
-from .agent import chat_turn
-from .config import settings
+from . import aws, azure_cloud, bindings, gcp_cloud, models
 from .db import get_db
-from .planning import is_expired, plan_digest
 from . import approvals, tfservice
-from .security import (create_token, current_user, decrypt_json, encrypt_json, hash_password,
+from .security import (create_token, current_user, encrypt_json, hash_password,
                        require_admin, verify_password)
 
 router = APIRouter(prefix="/api")
@@ -182,44 +178,11 @@ def revoke(aid: int, u: models.User = Depends(require_admin), db: Session = Depe
 
 
 # ---------- chat ----------
-class ChatIn(BaseModel):
-    message: str = Field(min_length=1, max_length=20000)
-    conversation_id: int | None = None
-    attachment_ids: list[int] = []
-
-
 @router.post("/chat")
-def chat(b: ChatIn, u: models.User = Depends(current_user), db: Session = Depends(get_db)):
-    if not settings.groq_api_key:
-        raise HTTPException(503, "The web app's AI runs in the browser through Firebase AI Logic (/api/hybrid/*). "
-                                 "This server-side endpoint needs GROQ_API_KEY.")
-    if b.conversation_id:
-        conv = db.get(models.Conversation, b.conversation_id)
-        if not conv or conv.user_id != u.id:
-            raise HTTPException(404, "conversation not found")
-    else:
-        conv = models.Conversation(org_id=u.org_id, user_id=u.id)
-        db.add(conv)
-        db.commit()  # persist before tools run (tool errors roll back the session)
-    text, found = secretscan.redact(b.message)  # secrets are never stored or sent to the model
-    atts = []
-    for aid in b.attachment_ids[:10]:
-        att = db.get(models.Attachment, aid)
-        if att and att.org_id == u.org_id and att.user_id == u.id:
-            att.conversation_id = conv.id
-            atts.append(att)
-    db.commit()
-    try:
-        reply, plan_ids = chat_turn(db, u, conv, text, atts)
-    except Exception as e:
-        db.rollback()
-        raise HTTPException(502, f"agent error: {type(e).__name__}: {e}")
-    if found:
-        reply = ("Heads up: your message contained " + secretscan.describe(found) +
-                 ". I removed it before saving or using it, and I won't deploy secrets. Rotate it if it was real.\n\n" + reply)
-    memory.save_turn(db, u, conv, text, reply, plan_ids, [a.id for a in atts])
-    return {"conversation_id": conv.id, "reply": reply, "plan_ids": plan_ids, "title": conv.title,
-            "context": bindings.describe(bindings.resolve(db, u, conv))}
+def chat():
+    # Retired: Dora's AI no longer runs on the server. The web app talks to Gemini through Firebase AI Logic.
+    raise HTTPException(410, {"code": "endpoint_retired",
+                              "message": "Chat runs in the Dora web app through Firebase AI Logic (/api/hybrid/*)."})
 
 
 # ---------- plans & approvals ----------

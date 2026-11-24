@@ -1,8 +1,9 @@
 # Test script (the 10 scenarios)
 
-Setup: `cp .env.example .env`, fill `JWT_SECRET`, `FERNET_KEY`, an App Check key (README > Hybrid AI setup), then
+Setup: `cp .env.example .env`, fill `JWT_SECRET` and `FERNET_KEY`. Keep `APPCHECK_ENFORCEMENT=unenforced` with no
+reCAPTCHA key or debug token (the demo's Firebase AI Logic App Check enforcement is Unenforced), then
 `docker compose up --build -d` and `curl localhost:8000/health` -> `{"ok":true}`. Open http://localhost:8000.
-Automated: `docker compose run --rm api pytest -q` (new: tests/test_v3_*.py).
+Automated: `docker compose run --rm api pytest -q` (see "Automated backend tests" below).
 
 1. **Web login** - Continue with Email, Create workspace (Google/GitHub buttons show only if configured).
 2. **Connect AWS** - Cloud Accounts, Validate and connect (region us-east-1). Sidebar shows "AWS - us-east-1".
@@ -27,3 +28,156 @@ Automated: `docker compose run --rm api pytest -q` (new: tests/test_v3_*.py).
 
 Secret scanning: paste a file containing `AKIA...` or `password = "..."`: the chip turns red, the file is not stored,
 and nothing deploys. Pasting a secret in the message text is redacted before it is saved or sent to the model.
+
+
+# Hybrid acceptance tests (v5)
+
+## Automated backend tests
+
+```bash
+python -m venv .venv && . .venv/bin/activate
+pip install -r requirements.txt -r requirements-dev.txt
+python -m pytest -q
+```
+
+These use a temporary SQLite database and never contact AWS, Firebase or Gemini. They cover snapshot dedup,
+upload-then-replace, failed uploads, offline sync idempotency, the retired `/api/chat` endpoint, structured error
+codes, locale key parity, App Check enforcement declarations, the model allowlist and the reply-language rule.
+
+### S3 snapshot storage (no real bucket, nothing deleted)
+
+Snapshots go to `org/<org_id>/snapshots/user-<user_id>.json` with a single `PutObject` per change. The body is
+Fernet-encrypted before upload (on top of bucket SSE). Because S3 replaces an object atomically, a failed PUT leaves
+the previous snapshot in place. Dora never calls `DeleteObject` on snapshots.
+
+| Test (tests/test_hybrid.py) | What it proves |
+|---|---|
+| `test_s3_snapshot_uses_stable_key` | One stable key per user; later snapshots overwrite it |
+| `test_s3_put_uses_stable_key_and_sse_with_stubbed_boto3` | A real boto3 client with a botocore `Stubber` gets exactly one `PutObject` with the expected bucket, key, content type and `ServerSideEncryption` |
+| `test_s3_access_denied_keeps_previous_snapshot_with_stubbed_boto3` | `AccessDenied` from S3 returns `snapshot_upload_failed`, and the latest stored snapshot is still the previous one |
+| `test_s3_snapshot_is_encrypted_and_legacy_plaintext_still_loads` | Uploaded bytes are not readable JSON, and older plaintext objects still restore |
+| `test_failed_upload_keeps_previous_snapshot` | A storage error never replaces the last good snapshot |
+| `test_snapshot_code_never_deletes_objects` | The snapshot code path has no delete call |
+
+### Manual S3 check (optional)
+
+Use a dedicated throwaway bucket, or a prefix that holds no user data, and an IAM user limited to
+`s3:PutObject`/`s3:GetObject` on that bucket. Never point tests at a production bucket, never use real user accounts,
+and never delete objects as part of a test (let a lifecycle rule expire the test bucket).
+
+1. Set `S3_BUCKET=<throwaway-bucket>`, `S3_REGION`, and credentials for the test IAM user. Register a new test user,
+   connect a test cloud account and wait for "Saved just now". Then
+   `aws s3api head-object --bucket <throwaway-bucket> --key org/<org>/snapshots/user-<id>.json` shows
+   `ContentType: application/octet-stream` and the SSE header.
+2. **Failed upload.** Restart the API with `S3_ENDPOINT_URL=http://127.0.0.1:9` (nothing listens there), or attach an
+   IAM policy that denies `s3:PutObject`. Trigger a snapshot (deploy something or wait 5 minutes). The status panel
+   shows the upload error, the previous snapshot is still listed as uploaded, and the local IndexedDB copy still works
+   offline. Remove the override or deny; the next snapshot uploads and replaces the object.
+
+## Automated browser tests (simulated Nano and Gemini)
+
+```bash
+pip install -r requirements-dev.txt && python -m playwright install chromium
+DORA_BROWSER_TESTS=1 python -m pytest tests/browser -q
+# optional: DORA_CHROME=/path/to/chrome
+```
+
+The suite starts the real app (uvicorn + temporary SQLite + `alembic upgrade head`), registers a fresh test user for
+each test, and loads the real Firebase JS SDK from gstatic (cached in `tests/browser/.cache/`). What is simulated:
+
+- **Gemini (cloud):** `firebasevertexai.googleapis.com` is answered by a local fake that streams SSE chunks, returns
+  HTTP errors such as 404 model-not-found or 500, or hangs. No real Gemini call is made and no quota is used.
+- **Gemini Nano:** an init script installs a fake `LanguageModel` (availability, create, prompt, promptStreaming) and
+  records every options object the SDK passes. This proves Dora's language options, routing and error handling. It
+  does not prove that Nano runs on any device.
+- **Firebase Installations / Remote Config:** mocked. App Check and Analytics network calls are blocked.
+
+Covered: Nano language options for en/es/ja/de/fr, unsupported languages never sent to Nano, Nano
+unavailable/absent, per-language diagnostics, streaming, build request to the capable model with one fallback,
+model-not-found errors (en/fr), bounded retries on 500, Stop/cancel with retry, offline drafts and the reconnect
+dialog, concurrent draft writes, snapshot recovery on a new device, browser restart while offline (service worker),
+App Check disabled/declared/rejected states with no token leak, Remote Config model allowlist, and latency metrics.
+
+### UI shell and snapshot page (tests/browser/test_ui_shell.py)
+
+| Test | What it proves |
+|---|---|
+| `test_every_destination_renders_its_page` | Every route (including all settings subpages) renders its own heading, no raw translation keys and no page errors |
+| `test_sidebar_items_navigate_and_mark_active` | Each sidebar item opens its page and is the only one marked `aria-current` |
+| `test_back_forward_and_alias_redirects` | Back/Forward across pages and subpages; old addresses redirect in place |
+| `test_mobile_drawer` | 360x740 touch: drawer opens, closes with Escape, the scrim and navigation; `inert` when closed; no horizontal overflow |
+| `test_desktop_sidebar_collapse_persists` | 1366x768: the collapse setting is saved and restored after reload |
+| `test_interaction_styles_no_tap_glow_but_keyboard_focus` | Tap highlight is transparent; keyboard focus shows a ring |
+| `test_theme_control` | Light/dark switch works and persists |
+| `test_snapshots_page_shows_the_real_server_copy_and_restores_it` | A new device sees the server's real snapshot (hash, location), restores it, and becomes "in sync" |
+| `test_snapshots_page_reports_an_unreadable_server_copy` | An unreadable S3 copy shows its metadata and error, with no restore button |
+| `test_no_horizontal_overflow[...]` | 360, 412, 768, 1366 and 1920 px wide: chat, settings, snapshots, accounts and explore fit without horizontal scrolling |
+| `test_dialogs_close_on_escape_and_navigation` | Dialogs don't stay open on top of another page |
+
+Backend: `tests/test_snapshot_lifecycle.py` covers the listing endpoint (no snapshot, readable with counts, S3
+GetObject failure, Fernet key mismatch), the `startup` reason, and carrying forward stale resources instead of
+replacing a complete snapshot with a degraded one (or refusing the store if the previous copy can't be read).
+
+### Checking a real deployment's snapshot (read-only)
+
+Signed in as the affected user, open Settings > Workspace snapshots, or call `GET /api/hybrid/snapshots`. If the
+copy is unreadable, `error` is `snapshot_download_failed` (the instance can't read the S3 object: check
+`s3:GetObject`, and `kms:Decrypt` if the bucket uses a KMS key) or `snapshot_unreadable` (the object was read but
+couldn't be decrypted: check that `FERNET_KEY` matches the one used when it was written). `detail` gives the
+exception type. These checks read only; they never write or delete.
+
+## Tests that need a compatible physical Chrome device
+
+These cannot be automated here and have **not** been run as part of this PR. They need real hardware:
+
+- Desktop Chrome 148+ (Prompt API on by default). Chrome 139-147 needs `chrome://flags/#prompt-api-for-gemini-nano-multimodal-input`
+  (renamed `#prompt-api-multimodal-input`; the old name redirects).
+- Windows 10/11, macOS 13+, Linux, or ChromeOS on Chromebook Plus. **Not Android, iOS or other mobile.**
+- At least 22 GB free on the Chrome profile volume; GPU with more than 4 GB VRAM, or CPU with 16 GB RAM and 4+ cores.
+- An unmetered connection for the first model download.
+
+| Check | How | Expected |
+|---|---|---|
+| Nano availability and download | Diagnostics > Check all Nano languages, then Download Gemini Nano | Each of en/es/ja/de/fr shows `available` after download; progress is shown |
+| Enable in an unsupported UI language | Language > Kiswahili, then Download Gemini Nano | Message that on-device AI is not available in Swahili; nothing downloads; Nano is not shown as enabled |
+| Only verified on-device output | On-device self-test and an offline question | Results come only from responses labelled `on_device` |
+| On-device answers per language | Offline, ask a question in each supported language | Reply in the same language, event `inferenceSource: on_device` |
+| Unsupported language offline | Offline, ask in Swahili or Italian | Clear message naming the language and the supported ones; the request is saved as a draft and offered for cloud Gemini on reconnect; no Nano call |
+| Nano latency | Diagnostics > Latency | `nano.first_chunk_ms` and `nano.total_ms` have real values; `init.nano_download_ms` after a download |
+| On-device summaries | Long chat online with Nano available | `summary` events show `on_device` (PREFER_ON_DEVICE); unsupported languages use the fast cloud model |
+
+## Manual tests
+
+0. **Diagnostics self-test.** User menu > Diagnostics. Test cloud model (expect `inferenceSource: in_cloud`), Test
+   on-device model (expect `on_device` on a compatible device, otherwise a clear "not available" or "language not
+   supported"; a reply not labelled `on_device` is reported as `device_unverified`, never as a pass), Test hybrid
+   routing. **App Check (demo configuration):** with `APPCHECK_ENFORCEMENT=unenforced` and no reCAPTCHA key, the App
+   Check card shows `disabled` (intentional, not an error) and Test cloud model succeeds with observed
+   `accepted_without_token`. No reCAPTCHA key or debug token is needed. Other states (`active`, `enforced`,
+   `misconfigured`) only apply if you enforce App Check yourself (README > App Check). The card never shows a token
+   value.
+1. **Login.** Continue with Email, type the email and password, press Enter: nothing is sent. Click **Sign in** once:
+   exactly one `/api/auth/login` request (DevTools > Network). Double-clicking does not send a second one.
+2. **Immediate chat.** Send a message: it appears at once, a thinking line shows progress, the reply streams in. Stop
+   cancels it, shows "Stopped." with what had arrived, and Retry works.
+3. **Internet outage mid-project.** Connect an account, have a plan in a chat, wait for "Saved just now". DevTools >
+   Network > Offline. The pill shows Offline within a few seconds. Ask "what's running?" (answered from the snapshot by
+   Nano on a compatible device, or honestly "offline assistance unavailable" plus facts copied from the snapshot) and
+   "add a second bucket for backups" (saved as a draft). The Network tab shows no request to
+   `firebasevertexai.googleapis.com` while offline.
+4. **Model outage.** Set Remote Config `cloud_model_deep` to a non-existent model: Dora ignores it (it is not on the
+   allowlist) and logs `model.rejected`. To simulate an outage, block `firebasevertexai.googleapis.com` in DevTools >
+   Network request blocking and send a build request. Dora shows a localized explanation with Retry / Answer from
+   snapshot / Save as draft and never an invented answer. Diagnostics > Latency shows measured values (time to first
+   chunk, total, model time); "Configured limits" lists timeouts separately and they are not measurements.
+5. **Snapshot upload failure.** See "Manual S3 check" above (no MinIO; local compose leaves S3 off by default).
+6. **Browser restart while offline.** Go offline, close Chrome completely, reopen Dora. The app opens from the service
+   worker, the sidebar shows cached chats, the pill says Offline with the last snapshot time, and offline questions
+   still use the cached snapshot.
+7. **Reconnect with a queued draft.** From test 3 or 6, go back online. The pill shows Reconnecting, then Dora is
+   ready. Offline turns are saved to their chats, a fresh snapshot is taken and the "You're back online" dialog lists
+   the draft with Send / Delete / Later. Send continues it in the original chat against live cloud state.
+8. **Languages.** User menu > Language > Français (or Italiano, Kiswahili). Navigation, status, errors, offline notices
+   and the reconnect dialog switch language. Cloud replies follow the language of your latest message. On-device AI is
+   used only for English, Spanish, Japanese, German and French (the Prompt API's supported languages). Other languages
+   are never silently answered in English.

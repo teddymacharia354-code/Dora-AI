@@ -23,6 +23,9 @@ async def lifespan(app):
     if "locked_until" not in cols or not ins.has_table("channel_inbox") or "summary" not in conv_cols \
             or not ins.has_table("memories"):
         raise RuntimeError("Database is not migrated. Run: alembic upgrade head")
+    if not ins.has_table("workspace_snapshots"):
+        # Additive migration 0007. Dora still runs; server-side snapshot storage reports snapshot_store_unavailable.
+        print("[dora] WARNING: run `alembic upgrade head` to enable server-side snapshot storage (0007)", flush=True)
     yield
 
 

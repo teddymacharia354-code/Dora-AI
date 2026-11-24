@@ -14,3 +14,6 @@ tofu.tfstate
 # local SQLite databases (tests, dev)
 *.db
 *.sqlite3
+
+# browser test artefacts
+tests/browser/.cache/

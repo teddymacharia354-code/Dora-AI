@@ -10,70 +10,100 @@ Dora is an AI cloud engineer. You chat, Dora plans, you approve, Dora deploys on
 
 ## Why hybrid
 
-Cloud engineers lose connectivity all the time: on a matatu, during a power cut, on a flight, on an expensive mobile data plan. Dora keeps working:
+Cloud engineers lose connectivity all the time: on a matatu, during a power cut, on a flight, on an expensive mobile data plan. Dora splits the work between a cloud model and a local model so the project keeps moving:
 
 | | Online | Offline |
 |---|---|---|
-| AI | Gemini in the cloud through Firebase AI Logic (`InferenceMode.ONLY_IN_CLOUD`) with function calling to Dora's tools | Gemini Nano on the device (`InferenceMode.ONLY_ON_DEVICE`, Chrome Prompt API) with a JSON `responseConstraint` |
-| Your cloud | Live read-only inspection of AWS, Azure, GCP | Answers from the last encrypted snapshot, clearly labelled with its time |
-| Build requests | Plan, then wait for approval | Saved as a draft on the device. Nothing is created |
-| Reconnect | Dora takes a fresh snapshot, shows what changed while you were away and asks whether to continue each draft | |
+| Conversation | `gemini-3.5-flash-lite` (fast) through Firebase AI Logic, `InferenceMode.ONLY_IN_CLOUD`, streamed, with function calling to Dora's tools | Gemini Nano through Firebase AI Logic, `InferenceMode.ONLY_ON_DEVICE`, single turn with a JSON `responseConstraint` |
+| Build requests and attachments | `gemini-3.8-flash` (more capable), falls back to the fast model once on quota, overload or server errors | Saved as a draft. Nothing is created, and no cloud call is attempted |
+| Chat summaries | `InferenceMode.PREFER_ON_DEVICE`: Nano when installed, otherwise the fast cloud model | Not needed |
+| Project state | Automatic snapshots: first one as soon as the project has meaningful state, then every 5 minutes and after plans and deployments | Read from the encrypted local copy of the latest snapshot |
+| Reconnect | Dora detects it, refreshes the snapshot, shows what changed and asks whether to send each draft to cloud Gemini | |
 
-Every Dora reply shows where it came from: **Cloud • Gemini**, **On-device • Gemini Nano** or **Offline • from snapshot**.
+Nano does not do multi-turn chat or function calling, so Dora never uses it for those. Every request logs its real `inferenceSource` (`in_cloud` or `on_device`) on the **Diagnostics** page (user menu > Diagnostics), which also has self-tests for the cloud model, the on-device model and hybrid routing. The chat itself does not advertise the architecture; it just says "Dora is ready", "Offline" or "Reconnecting".
 
 ## How the offline flow works
 
-1. **Snapshots while online.** Every few minutes (`SNAPSHOT_MINUTES`, overridable with Remote Config) the browser calls `GET /api/hybrid/snapshot`, a read-only inspection of all connected accounts compacted into short rows. Dora keeps exactly two: `current` and `previous`. A new snapshot replaces the oldest, so storage never grows.
-2. **Stored encrypted.** Snapshots and drafts live in IndexedDB, encrypted with AES-GCM using a non-extractable WebCrypto key, separated per user and wiped on sign-out.
-3. **Offline questions.** "What's running in my AWS?" is answered by Gemini Nano from the relevant snapshot rows, prefixed with "You're offline. From your last snapshot (time)".
-4. **Offline build requests.** "Create a portfolio website" is classified by Nano (`intent: build`) and saved as a draft. Dora never approves or deploys offline.
-5. **Back online.** A `/health` probe plus browser online events detect the reconnect. Dora takes a fresh snapshot, diffs it against the old one (new, removed and changed resources), sends a notification and shows a "You're back online" dialog with the drafts: **Continue**, **Discard** or **Later**.
-6. **Continue = re-plan with fresh data.** The draft is sent to cloud Gemini with an instruction to check the current cloud first, then propose a plan. You still approve it as normal.
+1. **Automatic snapshots.** `POST /api/hybrid/snapshot {reason}` builds a compact working context: connected accounts and regions, resources from a read-only inspection, projects, recent plans with their status and outputs, recent chats with their summaries and last messages, and saved preferences. Secrets, access tokens and credentials are never included (`app/snapshots.py`).
+2. **One snapshot per user workspace, replaced safely.** The server hashes the content and skips the upload when nothing changed. It uploads the new copy to a stable object key in the existing S3 storage (`org/{org}/snapshots/user-{uid}.json`) and only then replaces the database pointer, so a failed upload never destroys the previous good snapshot.
+3. **Cached on the device.** The browser keeps the latest copy (and the previous one, for the reconnect diff) in IndexedDB, encrypted with AES-GCM using a non-extractable WebCrypto key, separated per user and wiped on sign-out. The status panel shows four states: created, uploaded, cached locally and available offline, plus "Saved 3 min ago".
+4. **Offline.** Gemini Nano receives the relevant snapshot rows plus the request and returns `{intent, answer, draft}`. Build requests become drafts. If Nano is not available on the device, Dora says so honestly in the user's language, shows only facts copied from the snapshot and saves the request as a draft. It never invents an answer.
+5. **Back online.** A health probe with hysteresis plus browser online events detect the reconnect. Offline turns are synced to the server (idempotently), a fresh snapshot is taken and diffed, and a "You're back online" dialog offers **Send**, **Delete** or **Later** for each draft. Send continues the draft in its original chat with an instruction to check the current cloud first. You still approve any plan as normal.
 
-If the device has no Gemini Nano (unsupported browser), Dora still answers offline with a deterministic summary from the snapshot and still saves drafts.
+## Errors and languages
+
+Errors are structured codes (`network`, `timeout`, `rate_limited`, `quota_exhausted`, `overloaded`, `server_error`, `model_not_found`, `app_check`, `api_not_enabled`, `offline`, ...), not canned assistant replies. Each one is shown as a short explanation with Retry, Answer from snapshot and Save as draft, in the user's language. Translations live in `app/static/locales/*.json` (English, French, Italian, Swahili, Spanish, German, Portuguese); the language comes from the user's choice in the user menu, then the language they are writing in, then the browser. Cloud replies follow the language of the user's latest message (the client sends `content_lang`, and the system prompt requires it). Gemini Nano is used only for the languages the Chrome Prompt API officially supports: English, Spanish, Japanese, German and French. Dora passes exactly that language in `expectedInputs`/`expectedOutputs` and checks availability per language. For any other language Dora never falls back to English silently. It says on-device AI does not support that language, saves the request as a draft, and offers to send it to cloud Gemini when back online. Cloud calls use timeouts, one retry for transient faults and at most one model fallback. They never retry indefinitely.
 
 ## Firebase services used
 
-- **Firebase AI Logic hybrid SDK** (`firebase/ai`, `getGenerativeModel` with `mode`), Gemini Developer API backend
-- **App Check** is integrated in code (`initializeAppCheck` in `app/static/hybrid.js`) with the reCAPTCHA Enterprise provider for production and the **debug provider** for development and judging. See [App Check](#app-check)
-- **Remote Config** for `cloud_model` and `snapshot_minutes`
-- **Google Analytics for Firebase** events: `cloud_turn`, `offline_turn`, `offline_ai_enabled`
-- PWA: service worker caches the app shell and Firebase modules so Dora opens with no network
+- **Firebase AI Logic hybrid SDK** (`firebase/ai`, `getGenerativeModel` with `mode`), Gemini Developer API backend, called from the browser at runtime
+- **App Check**: the demo runs Firebase AI Logic with App Check enforcement **Unenforced**, so no reCAPTCHA key or debug token is required. Optional reCAPTCHA support (`initializeAppCheck` in `app/static/hybrid.js`) is there for deployments that enforce it. See [App Check](#app-check)
+- **Remote Config** for `cloud_model`, `cloud_model_deep` and `snapshot_minutes`. Model values must be on the server's allowlist (`SUPPORTED_CLOUD_MODELS` in `app/config.py`, checked against the [Firebase AI Logic model list](https://firebase.google.com/docs/ai-logic/models)); anything else is ignored and logged as `model.rejected`. The same check applies to `CLOUD_MODEL`/`CLOUD_MODEL_DEEP` env values. Fallback only ever goes from the capable model to a different valid model.
+- **Google Analytics for Firebase** events for cloud turns, offline turns and snapshots
+- PWA: the service worker caches the app shell, locales and Firebase modules so Dora opens with no network
 
-The FastAPI backend never sees a Gemini key. It runs the tools (inspection, plans, OpenTofu) and enforces the approval rules; the model runs in Firebase (cloud) or in Chrome (device).
+The FastAPI backend never sees a Gemini key and does not call any other model. It runs the tools (inspection, plans, OpenTofu), stores snapshots and enforces the approval rules.
 
 ## Hybrid AI setup
 
 1. Firebase console > your project > **AI Logic** > Get started > Gemini Developer API.
-2. **App Check:** see [App Check](#app-check) below. Quick start for the demo: in App Check > APIs, leave Firebase AI Logic **Unenforced**.
+2. **App Check:** keep Firebase AI Logic's App Check enforcement on **Unenforced** and set `APPCHECK_ENFORCEMENT=unenforced`. No reCAPTCHA key or debug token is needed. See [App Check](#app-check).
 3. No Gemini API key goes in `.env`: the browser talks to Firebase AI Logic directly.
-4. Offline AI: desktop Chrome 139+ with the Prompt API. Open the status pill in the chat header and click **Enable offline AI** to download Gemini Nano.
+4. Offline AI: desktop Chrome 148+ on Windows 10/11, macOS 13+, Linux or ChromeOS Plus (Chrome 139-147 needs `chrome://flags/#prompt-api-for-gemini-nano-multimodal-input`), at least 22 GB free disk and a GPU with more than 4 GB VRAM or a CPU with 16 GB RAM and 4 cores. Open Diagnostics and click **Download Gemini Nano**. Chrome on Android does not run it.
 5. Using your own Firebase project? Set the `FIREBASE_*` values in `.env` (web config values are public identifiers, not secrets).
 
-Try it: chat online, open DevTools > Network > Offline, ask "what's running in my AWS?" and "create a portfolio website", then go back online.
+Try it: chat online, open DevTools > Network > Offline, ask "what's running in my AWS?" and "create a portfolio website", then go back online. See [TESTING.md](TESTING.md) for the full acceptance tests.
 
 ## App Check
 
-Firebase AI Logic requires App Check. Dora supports a localhost-only debug-token path and a production reCAPTCHA Enterprise path:
+**Demo configuration (what this repo ships):** Firebase AI Logic's App Check enforcement is set to **Unenforced**
+(Firebase console > Security > App Check > APIs > Firebase AI Logic). In this configuration:
 
-| Mode | How to enable | When |
-|---|---|---|
-| **Debug provider** | Firebase console > App Check > Apps > Dora web app > menu > **Manage debug tokens** > Add debug token. For localhost development only, configure a real App Check site key (`APPCHECK_RECAPTCHA_V3_KEY` or the Enterprise key) and set `localStorage.setItem('dora_appcheck_debug_token', '<registered-token>')` in the browser console before reloading. The debug-token override replaces the browser attestation step, but the Firebase SDK still requires a real provider configuration. Dora reads this value only on `localhost` or `127.0.0.1`; it is never sent by the server or enabled on the public demo | Local development, judging, the demo video |
-| **reCAPTCHA Enterprise** | Create a site key for your domain, set `APPCHECK_RECAPTCHA_ENTERPRISE_KEY` | Production (needs a billing-enabled Google Cloud project) |
-| Not configured | Leave all `APPCHECK_*` empty; Dora skips `initializeAppCheck` | Only while AI Logic is **Unenforced** |
+- No reCAPTCHA key and no debug token are needed. Leave `APPCHECK_RECAPTCHA_ENTERPRISE_KEY` and
+  `APPCHECK_RECAPTCHA_V3_KEY` empty.
+- Set `APPCHECK_ENFORCEMENT=unenforced` (the `.env.example` default). The server can't read the console setting, so
+  this declares it.
+- Dora doesn't call `initializeAppCheck`, and Firebase AI Logic accepts requests without an App Check token.
+- Diagnostics shows App Check as `disabled`: intentional, not an error.
 
-**Current demo setup:** App Check code ships in the app and **enforcement is off for the demo only**. No debug token is exposed by the public configuration endpoint. With enforcement off, the public demo can use Firebase AI Logic without configuring a paid App Check provider. To turn it on: register a debug token (or Enterprise key) as above, then App Check > APIs > Firebase AI Logic > **Enforce**. The chat header status panel shows which App Check mode is active.
+Diagnostics states:
 
-Keep debug tokens private. Never commit them, put them in server-side `.env` files, or expose them through public endpoints. The localhost-only browser storage setting is ignored on hosted domains.
+| State | Meaning |
+|---|---|
+| `disabled` | No provider and enforcement declared Unenforced. The demo configuration; not an error |
+| `not_configured` | No provider and `APPCHECK_ENFORCEMENT` not set |
+| `active` | Provider configured and a token was obtained; enforcement is controlled in the console |
+| `enforced` | Token obtained and enforcement declared on |
+| `misconfigured` | Enforcement declared on without a provider, or the provider could not obtain a token |
+| `unverified` | Provider configured, token not checked yet |
+
+Diagnostics also records whether Firebase accepted a request with or without a token, or rejected it. Token values
+are never shown or logged.
+
+### Optional: turning enforcement on later
+
+The demo doesn't need this. To enforce App Check in your own deployment:
+
+1. Create a reCAPTCHA site key for your domain and set `APPCHECK_RECAPTCHA_ENTERPRISE_KEY` (Enterprise needs a
+   billing-enabled Google Cloud project) or `APPCHECK_RECAPTCHA_V3_KEY`. Register the key under App Check > Apps.
+2. Reload Dora and check that Diagnostics shows `active` (a token was obtained).
+3. In the Firebase console, set Firebase AI Logic to **Enforced**, then set `APPCHECK_ENFORCEMENT=enforced`.
+   Diagnostics should show `enforced`.
+4. For local development against an enforced project only, you can register a debug token (App Check > Apps >
+   Manage debug tokens) and run `localStorage.setItem('dora_appcheck_debug_token', '<token>')` on `localhost`. A
+   site key from step 1 is still required. Dora ignores this setting on any other host, and the server never stores
+   or returns debug tokens. Never commit a debug token.
 
 ## What was built during the hackathon
 
-- Moved Dora's web AI from a server-side Groq loop to Firebase AI Logic (cloud Gemini with function calling, on-device Gemini Nano offline)
-- `/api/hybrid/*` endpoints: turn start/finish, tool execution, snapshot
-- Encrypted snapshot rotation, offline drafts, reconnect diff and resume flow, source badges, PWA
-- App Check (debug provider + reCAPTCHA Enterprise), Remote Config and Analytics integration
-- Tests in `tests/test_hybrid.py`; fixed a UI crash (`refreshCtx` missing) and a failing core test
-- Telegram, Slack and WhatsApp channels still use the optional server-side Groq loop (`GROQ_API_KEY`)
+- Moved all of Dora's AI to Firebase AI Logic: cloud Gemini with streaming and function calling, Gemini Nano on the device offline. The old server-side model loop and its third-party key are gone
+- Automatic, deduplicated, upload-then-replace project snapshots in S3 with an encrypted IndexedDB copy
+- Offline drafts, offline turn sync, reconnect diff and resume in the original chat
+- Structured, localized errors; translations in `app/static/locales`
+- Diagnostics page with `inferenceSource`, measured latency (cloud: start, first chunk, first text, model time and total; Nano: availability, first chunk and total; UI: first visible text and done; initialisation steps and Nano download), last/median/p95, and per-language Nano availability. Configured timeouts are listed separately as limits, not measurements
+- Fixes: login only on an explicit Sign in click (no auto-submit, no duplicate requests), immediate message display with streaming, distinct Chat / Projects / Library / Memories / Cloud accounts destinations, Memories as a drawer
+- App Check, Remote Config and Analytics integration; tests in `tests/test_hybrid.py` and `tests/test_locales.py`
+- Telegram, Slack and WhatsApp channels now handle plan commands and notifications only; chatting with Dora happens in the web app
 
 ## Platform status
 
@@ -149,7 +179,7 @@ What is **NOT** built yet (the UI/agent say so honestly): WhatsApp/Telegram/Slac
 cp .env.example .env
 python3 -c "import secrets;print('JWT_SECRET='+secrets.token_urlsafe(48))"        # paste into .env
 python3 -c "from cryptography.fernet import Fernet;print('FERNET_KEY='+Fernet.generate_key().decode())"  # paste
-# Firebase web config defaults are built in; App Check is optional (see Hybrid AI setup). GROQ_API_KEY only for chat channels.
+# Firebase web config defaults are built in. App Check: APPCHECK_ENFORCEMENT=unenforced, no keys (see App Check). No model API keys are needed.
 docker compose up --build   # runs: db -> migrate -> api + worker
 # open http://localhost:8000
 docker compose run --rm api pytest -q      # unit tests
