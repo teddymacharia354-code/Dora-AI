@@ -541,7 +541,7 @@ table.kv{border-collapse:collapse;width:100%}table.kv td{padding:4px 8px 4px 0;v
   <div id="lists"></div>
   <div class="foot"><button class="av" id="av">AM</button><button class="who" id="who"><b>-</b><span>Settings & account</span></button></div>
  </aside>
- <section id="main"><header id="appbar"><button id="workspaceMenu" type="button" aria-label="Open navigation">☰</button><button id="newb" type="button" aria-label="New chat">＋</button><span class="appbar-spacer"></span><button id="profileMenu" type="button" aria-label="Settings">⋯</button></header><div id="view" style="flex:1;min-height:0;display:flex;flex-direction:column"></div></section>
+ <section id="main"><header id="appbar"><button id="workspaceMenu" type="button" aria-label="Open navigation">☰</button><button id="newb" type="button" aria-label="New chat" title="New chat">✎</button><span class="appbar-spacer"></span><button id="profileMenu" type="button" aria-label="Settings">⋯</button></header><div id="view" style="flex:1;min-height:0;display:flex;flex-direction:column"></div></section>
 </div>
 <button id="drawerScrim" type="button" aria-label="Close navigation"></button>
 <div id="toast" class="hide"></div>
@@ -932,7 +932,7 @@ async function send(retry){const ta=$("#in");const t=retry?retry.text:ta.value.t
    d.plan_ids.forEach(id=>m.append(planEl(id)));if(location.hash!=="#/chat/"+CONV.id)history.replaceState(null,"","#/chat/"+CONV.id);refreshLists();refreshCtx()}
   if(stick)m.scrollTop=m.scrollHeight}
  catch(e){const code=e.code||H.classify(e);H.metric("ui",{first_visible_ms:firstVis,done_ms:Math.round(performance.now()-t0),error:code});if(e.conversationId&&CONV===conv&&!CONV.id){CONV.id=e.conversationId;refreshLists()}
-  w.querySelector(".t").innerHTML=e.partial?fmt(e.partial):"";w.append(errorCard(code,e,{text,ids,el:w,lang,retryTurnId:e.retryTurnId}))}
+  w.querySelector(".t").innerHTML=e.partial?fmt(e.partial):"";w.append(errorCard(code,e,{text,ids,el:w,lang,retryTurnId:e.retryTurnId||retry&&retry.retryTurnId}))}
  finally{SENDING=null;setSendBtn(false)}}
 function setSendBtn(busy){const b=$("#send");if(!b)return;b.classList.toggle("stop",busy);b.setAttribute("aria-label",busy?tr("action.stop"):"Send");
  b.innerHTML=busy?'<svg viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="2"/></svg>':'<svg viewBox="0 0 24 24"><path d="M12 19V5M5 12l7-7 7 7"/></svg>';
