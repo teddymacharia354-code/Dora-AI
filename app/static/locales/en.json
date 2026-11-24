@@ -115,5 +115,7 @@
  "error.cancelled": "Stopped. Nothing else was changed.",
  "error.device_model_unavailable": "The on-device model isn't available on this device right now.",
  "error.device_language_unsupported": "The on-device model doesn't support this language. Cloud Gemini can answer when you're online.",
- "error.device_error": "The on-device model couldn't produce an answer."
+ "error.device_error": "The on-device model couldn't produce an answer.",
+ "offlineai.lang_unsupported": "On-device AI isn't available in {language}. Gemini Nano supports English, Spanish, Japanese, German and French. Online, Dora uses cloud Gemini for {language}.",
+ "error.device_unverified": "The on-device answer couldn't be verified as running on this device, so it was discarded."
 }

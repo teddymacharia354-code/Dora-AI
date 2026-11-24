@@ -1,6 +1,7 @@
 # Test script (the 10 scenarios)
 
-Setup: `cp .env.example .env`, fill `JWT_SECRET`, `FERNET_KEY`, an App Check key (README > Hybrid AI setup), then
+Setup: `cp .env.example .env`, fill `JWT_SECRET` and `FERNET_KEY`. Keep `APPCHECK_ENFORCEMENT=unenforced` with no
+reCAPTCHA key or debug token (the demo's Firebase AI Logic App Check enforcement is Unenforced), then
 `docker compose up --build -d` and `curl localhost:8000/health` -> `{"ok":true}`. Open http://localhost:8000.
 Automated: `docker compose run --rm api pytest -q` (see "Automated backend tests" below).
 
@@ -110,6 +111,8 @@ These cannot be automated here and have **not** been run as part of this PR. The
 | Check | How | Expected |
 |---|---|---|
 | Nano availability and download | Diagnostics > Check all Nano languages, then Download Gemini Nano | Each of en/es/ja/de/fr shows `available` after download; progress is shown |
+| Enable in an unsupported UI language | Language > Kiswahili, then Download Gemini Nano | Message that on-device AI is not available in Swahili; nothing downloads; Nano is not shown as enabled |
+| Only verified on-device output | On-device self-test and an offline question | Results come only from responses labelled `on_device` |
 | On-device answers per language | Offline, ask a question in each supported language | Reply in the same language, event `inferenceSource: on_device` |
 | Unsupported language offline | Offline, ask in Swahili or Italian | Clear message naming the language and the supported ones; the request is saved as a draft and offered for cloud Gemini on reconnect; no Nano call |
 | Nano latency | Diagnostics > Latency | `nano.first_chunk_ms` and `nano.total_ms` have real values; `init.nano_download_ms` after a download |
@@ -119,15 +122,12 @@ These cannot be automated here and have **not** been run as part of this PR. The
 
 0. **Diagnostics self-test.** User menu > Diagnostics. Test cloud model (expect `inferenceSource: in_cloud`), Test
    on-device model (expect `on_device` on a compatible device, otherwise a clear "not available" or "language not
-   supported"), Test hybrid routing. The App Check card shows one of:
-   - `disabled` (server declares `APPCHECK_ENFORCEMENT=unenforced` and no provider: intentional, not an error)
-   - `not_configured` (no provider, nothing declared)
-   - `active` (token obtained; enforcement is set in the Firebase console)
-   - `enforced` (token obtained and enforcement declared)
-   - `misconfigured` (enforcement declared but no provider, or the provider cannot get a token)
-   - `unverified`
-
-   The card never shows a token value, only whether one was obtained and the error code.
+   supported"; a reply not labelled `on_device` is reported as `device_unverified`, never as a pass), Test hybrid
+   routing. **App Check (demo configuration):** with `APPCHECK_ENFORCEMENT=unenforced` and no reCAPTCHA key, the App
+   Check card shows `disabled` (intentional, not an error) and Test cloud model succeeds with observed
+   `accepted_without_token`. No reCAPTCHA key or debug token is needed. Other states (`active`, `enforced`,
+   `misconfigured`) only apply if you enforce App Check yourself (README > App Check). The card never shows a token
+   value.
 1. **Login.** Continue with Email, type the email and password, press Enter: nothing is sent. Click **Sign in** once:
    exactly one `/api/auth/login` request (DevTools > Network). Double-clicking does not send a second one.
 2. **Immediate chat.** Send a message: it appears at once, a thinking line shows progress, the reply streams in. Stop

@@ -320,6 +320,95 @@ def test_remote_config_valid_model_is_used(make_page, user, fake_gemini):
     assert fake_gemini.models() == ["gemini-4-hydrogen"]
 
 
+def test_remote_config_cannot_select_billing_models(make_page, user, fake_gemini):
+    for m in ("gemini-4-neon", "gemini-4-carbon", "gemini-4-argon"):
+        pg = make_page(nano=None, remote_config={"cloud_model": m, "cloud_model_deep": m})
+        open_app(pg, user)
+        pg.wait_for_function("DoraHybrid.diagnostics().events.some(e => e.kind === 'model.rejected')", timeout=15000)
+        d = pg.evaluate("DoraHybrid.diagnostics().models")
+        assert d["fast"] == FAST and d["deep"] == DEEP and m not in d["allowed"]
+        before = len(fake_gemini.models())
+        send(pg, "hello there friend")
+        assert fake_gemini.models()[before:] == [FAST]
+        pg.context.close()
+
+
+# ---------- v5.1: no English fallback when enabling Nano ----------
+@pytest.mark.parametrize("ui", ["sw", "it", "pt"])
+def test_enable_offline_ai_in_unsupported_language_is_explicit(make_page, user, ui):
+    pg = make_page(nano={"state": "downloadable"})
+    open_app(pg, user, lang=ui)
+    before = nano(pg)  # the app's own startup probe may already have checked English availability
+    res = pg.evaluate(f"DoraHybrid.enableOfflineAI({json.dumps(ui)})")
+    assert res == "language_unsupported"
+    n = nano(pg)
+    # enableOfflineAI made no Nano call at all: no English availability check, no session, no download
+    assert n["availability"] == before["availability"] and n["create"] == [] == before["create"]
+    d = pg.evaluate("DoraHybrid.diagnostics()")
+    assert d["device"]["langs"][ui] == "language_unsupported"
+    assert not any(e["kind"] == "device.enabled" for e in d["events"])
+    assert any(e["kind"] == "device.language_unsupported" and e["lang"] == ui for e in d["events"])
+    st = pg.evaluate(f"DoraHybrid.selfTest('device', {{ lang: {json.dumps(ui)} }})")
+    assert st["ok"] is False and st["code"] == "device_language_unsupported" and st["lang"] == ui
+
+
+def test_enable_offline_ai_uses_the_requested_supported_language(make_page, user):
+    pg = make_page(nano={"state": "available"})
+    open_app(pg, user, lang="es")
+    k = len(nano(pg)["availability"])
+    assert pg.evaluate("DoraHybrid.enableOfflineAI('es')") == "available"
+    n = nano(pg)
+    during = n["availability"][k:]
+    assert during and during[0] == opts("es")  # checked for Spanish itself, not swapped for English
+    assert all(c["expectedOutputs"] == opts("es")["expectedOutputs"] for c in n["create"])
+    assert pg.evaluate("DoraHybrid.diagnostics().device.langs.es") == "available"
+
+
+def test_unsupported_language_toast_in_ui(make_page, user):
+    pg = make_page(nano={"state": "downloadable"})
+    open_app(pg, user, lang="sw")
+    pg.goto(user["base"] + "/#/diagnostics")
+    pg.wait_for_selector("#dgdl", timeout=10000)
+    pg.click("#dgdl")
+    pg.wait_for_function("document.body.innerText.includes('AI ya kwenye kifaa haipatikani')", timeout=10000)
+    assert nano(pg)["create"] == []
+
+
+# ---------- v5.1: only verified on-device output is used ----------
+ONLY_ON_DEVICE_SRC = "case b.ONLY_ON_DEVICE:if(await t.isAvailable(e))return{response:await n(),inferenceSource:L.ON_DEVICE}"
+
+
+@pytest.mark.parametrize("label", ["L.IN_CLOUD", "void 0"], ids=["in_cloud", "missing"])
+def test_unverified_inference_source_is_never_shown_as_nano(make_page, user, label):
+    patch = ("firebase-ai.js", ONLY_ON_DEVICE_SRC, ONLY_ON_DEVICE_SRC.replace("L.ON_DEVICE", label))
+    pg = make_page(nano={"state": "available", "reply": {"intent": "question", "answer": "UNVERIFIED-ANSWER-XYZ"}}, sdk_patch=patch)
+    open_app(pg, user)
+    go_offline(pg)
+    reply = send(pg, "what is running in my project right now?")
+    assert nano(pg)["prompts"], "the (fake) model was called, so the label check is what rejected it"
+    assert "UNVERIFIED-ANSWER-XYZ" not in reply and "UNVERIFIED-ANSWER-XYZ" not in pg.content()
+    assert "isn't available on this device" in reply or "no saved snapshot" in reply, reply
+    d = pg.evaluate("DoraHybrid.diagnostics()")
+    turns = [e for e in d["events"] if e["kind"] == "turn.offline"]
+    assert turns and turns[0]["source"] == "none" and turns[0]["failure"] == "device_unverified"
+    assert any(e["kind"] == "device.error" and e["code"] == "device_unverified" for e in d["events"])
+    assert not d["latency"]["nano"].get("first_chunk_ms")  # no Nano success metric recorded
+    drafts = pg.evaluate("DoraHybrid.Drafts.list()")
+    assert drafts and all(x["source"] == "none" and "UNVERIFIED" not in json.dumps(x) for x in drafts)
+    assert pg.cloud_requests == []
+    st = pg.evaluate("DoraHybrid.selfTest('device', { lang: 'en' })")
+    assert st["ok"] is False and st["code"] == "device_unverified"
+
+
+def test_verified_on_device_answer_is_shown(make_page, user):
+    pg = make_page(nano={"state": "available", "reply": {"intent": "question", "answer": "VERIFIED-ANSWER-OK"}})
+    open_app(pg, user)
+    go_offline(pg)
+    assert "VERIFIED-ANSWER-OK" in send(pg, "what is running in my project right now?")
+    turns = [e for e in pg.evaluate("DoraHybrid.diagnostics().events") if e["kind"] == "turn.offline"]
+    assert turns[0]["source"] == "on_device"
+
+
 # ---------- latency ----------
 def test_latency_is_measured_not_configured(make_page, user, fake_gemini):
     fake_gemini.set(FAST, ("text", ["one ", "two"]))

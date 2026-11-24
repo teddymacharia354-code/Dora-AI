@@ -12,7 +12,7 @@ Cloud engineers lose connectivity all the time: on a matatu, during a power cut,
 - **On-device, offline:** `InferenceMode.ONLY_ON_DEVICE` with Gemini Nano in desktop Chrome, single turn, JSON `responseConstraint` (`intent`, `answer`, `draft`). Nano gets the request plus the relevant rows of the latest cached project snapshot. Nano is never initialised during online chat and never asked to do multi-turn chat or function calling.
 - **Summaries:** `InferenceMode.PREFER_ON_DEVICE`, so chat summaries run locally when Nano is installed.
 - **Proof of routing:** every turn records the SDK's `inferenceSource` (`in_cloud` / `on_device`) and latency on the Diagnostics page, which also has cloud, on-device and hybrid self-tests. The chat UI itself shows only "Dora is ready", "Offline" or "Reconnecting".
-- **App Check:** `initializeAppCheck` with reCAPTCHA Enterprise or v3 and a localhost-only debug-token path (debug tokens are accepted by the rules). Diagnostics distinguishes intentionally disabled enforcement from a misconfiguration and never shows token values.
+- **App Check:** the demo runs Firebase AI Logic with App Check enforcement Unenforced (`APPCHECK_ENFORCEMENT=unenforced`), so no reCAPTCHA key or debug token is required. Optional reCAPTCHA support via `initializeAppCheck` is there for deployments that enforce it. Diagnostics distinguishes intentionally disabled enforcement from a misconfiguration and never shows token values.
 - **Remote Config:** `cloud_model`, `cloud_model_deep` and `snapshot_minutes` can be changed without redeploying; model values outside the server's allowlist of current Firebase AI Logic models are ignored.
 - **Google Analytics for Firebase:** cloud turns, offline turns and snapshots.
 

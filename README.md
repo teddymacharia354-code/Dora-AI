@@ -37,7 +37,7 @@ Errors are structured codes (`network`, `timeout`, `rate_limited`, `quota_exhaus
 ## Firebase services used
 
 - **Firebase AI Logic hybrid SDK** (`firebase/ai`, `getGenerativeModel` with `mode`), Gemini Developer API backend, called from the browser at runtime
-- **App Check** (`initializeAppCheck` in `app/static/hybrid.js`) with reCAPTCHA Enterprise or v3 and a localhost-only debug-token path. See [App Check](#app-check)
+- **App Check**: the demo runs Firebase AI Logic with App Check enforcement **Unenforced**, so no reCAPTCHA key or debug token is required. Optional reCAPTCHA support (`initializeAppCheck` in `app/static/hybrid.js`) is there for deployments that enforce it. See [App Check](#app-check)
 - **Remote Config** for `cloud_model`, `cloud_model_deep` and `snapshot_minutes`. Model values must be on the server's allowlist (`SUPPORTED_CLOUD_MODELS` in `app/config.py`, checked against the [Firebase AI Logic model list](https://firebase.google.com/docs/ai-logic/models)); anything else is ignored and logged as `model.rejected`. The same check applies to `CLOUD_MODEL`/`CLOUD_MODEL_DEEP` env values. Fallback only ever goes from the capable model to a different valid model.
 - **Google Analytics for Firebase** events for cloud turns, offline turns and snapshots
 - PWA: the service worker caches the app shell, locales and Firebase modules so Dora opens with no network
@@ -47,7 +47,7 @@ The FastAPI backend never sees a Gemini key and does not call any other model. I
 ## Hybrid AI setup
 
 1. Firebase console > your project > **AI Logic** > Get started > Gemini Developer API.
-2. **App Check:** see [App Check](#app-check). The hackathon rules require it; debug tokens are accepted.
+2. **App Check:** keep Firebase AI Logic's App Check enforcement on **Unenforced** and set `APPCHECK_ENFORCEMENT=unenforced`. No reCAPTCHA key or debug token is needed. See [App Check](#app-check).
 3. No Gemini API key goes in `.env`: the browser talks to Firebase AI Logic directly.
 4. Offline AI: desktop Chrome 148+ on Windows 10/11, macOS 13+, Linux or ChromeOS Plus (Chrome 139-147 needs `chrome://flags/#prompt-api-for-gemini-nano-multimodal-input`), at least 22 GB free disk and a GPU with more than 4 GB VRAM or a CPU with 16 GB RAM and 4 cores. Open Diagnostics and click **Download Gemini Nano**. Chrome on Android does not run it.
 5. Using your own Firebase project? Set the `FIREBASE_*` values in `.env` (web config values are public identifiers, not secrets).
@@ -56,30 +56,43 @@ Try it: chat online, open DevTools > Network > Offline, ask "what's running in m
 
 ## App Check
 
-Firebase AI Logic requires App Check. Dora supports a localhost-only debug-token path and a production reCAPTCHA Enterprise path:
+**Demo configuration (what this repo ships):** Firebase AI Logic's App Check enforcement is set to **Unenforced**
+(Firebase console > Security > App Check > APIs > Firebase AI Logic). In this configuration:
 
-| Mode | How to enable | When |
-|---|---|---|
-| **Debug provider** | Firebase console > App Check > Apps > Dora web app > menu > **Manage debug tokens** > Add debug token. For localhost development only, configure a real App Check site key (`APPCHECK_RECAPTCHA_V3_KEY` or the Enterprise key) and set `localStorage.setItem('dora_appcheck_debug_token', '<registered-token>')` in the browser console before reloading. The debug-token override replaces the browser attestation step, but the Firebase SDK still requires a real provider configuration. Dora reads this value only on `localhost` or `127.0.0.1`; it is never sent by the server or enabled on the public demo | Local development, judging, the demo video |
-| **reCAPTCHA Enterprise** | Create a site key for your domain, set `APPCHECK_RECAPTCHA_ENTERPRISE_KEY` | Production (needs a billing-enabled Google Cloud project) |
-| Not configured | Leave all `APPCHECK_*` empty; Dora skips `initializeAppCheck` | Only while AI Logic is **Unenforced** |
+- No reCAPTCHA key and no debug token are needed. Leave `APPCHECK_RECAPTCHA_ENTERPRISE_KEY` and
+  `APPCHECK_RECAPTCHA_V3_KEY` empty.
+- Set `APPCHECK_ENFORCEMENT=unenforced` (the `.env.example` default). The server can't read the console setting, so
+  this declares it.
+- Dora doesn't call `initializeAppCheck`, and Firebase AI Logic accepts requests without an App Check token.
+- Diagnostics shows App Check as `disabled`: intentional, not an error.
 
-**Current demo setup:** App Check code ships in the app and **enforcement is off for the demo only**. No debug token is exposed by the public configuration endpoint. With enforcement off, the public demo can use Firebase AI Logic without configuring a paid App Check provider. To turn it on: register a debug token (or Enterprise key) as above, then App Check > APIs > Firebase AI Logic > **Enforce**. Set `APPCHECK_ENFORCEMENT=unenforced` (or `enforced`) so the server can declare the console setting; the client cannot read it from Firebase.
-
-Diagnostics shows the App Check state:
+Diagnostics states:
 
 | State | Meaning |
 |---|---|
-| `disabled` | No provider and enforcement declared off. Intentional; not an error |
-| `not_configured` | No provider and nothing declared |
+| `disabled` | No provider and enforcement declared Unenforced. The demo configuration; not an error |
+| `not_configured` | No provider and `APPCHECK_ENFORCEMENT` not set |
 | `active` | Provider configured and a token was obtained; enforcement is controlled in the console |
 | `enforced` | Token obtained and enforcement declared on |
 | `misconfigured` | Enforcement declared on without a provider, or the provider could not obtain a token |
 | `unverified` | Provider configured, token not checked yet |
 
-It also records whether Firebase accepted a request with or without a token, or rejected it. Token values and debug tokens are never shown or logged.
+Diagnostics also records whether Firebase accepted a request with or without a token, or rejected it. Token values
+are never shown or logged.
 
-Keep debug tokens private. Never commit them, put them in server-side `.env` files, or expose them through public endpoints. The localhost-only browser storage setting is ignored on hosted domains.
+### Optional: turning enforcement on later
+
+The demo doesn't need this. To enforce App Check in your own deployment:
+
+1. Create a reCAPTCHA site key for your domain and set `APPCHECK_RECAPTCHA_ENTERPRISE_KEY` (Enterprise needs a
+   billing-enabled Google Cloud project) or `APPCHECK_RECAPTCHA_V3_KEY`. Register the key under App Check > Apps.
+2. Reload Dora and check that Diagnostics shows `active` (a token was obtained).
+3. In the Firebase console, set Firebase AI Logic to **Enforced**, then set `APPCHECK_ENFORCEMENT=enforced`.
+   Diagnostics should show `enforced`.
+4. For local development against an enforced project only, you can register a debug token (App Check > Apps >
+   Manage debug tokens) and run `localStorage.setItem('dora_appcheck_debug_token', '<token>')` on `localhost`. A
+   site key from step 1 is still required. Dora ignores this setting on any other host, and the server never stores
+   or returns debug tokens. Never commit a debug token.
 
 ## What was built during the hackathon
 
@@ -166,7 +179,7 @@ What is **NOT** built yet (the UI/agent say so honestly): WhatsApp/Telegram/Slac
 cp .env.example .env
 python3 -c "import secrets;print('JWT_SECRET='+secrets.token_urlsafe(48))"        # paste into .env
 python3 -c "from cryptography.fernet import Fernet;print('FERNET_KEY='+Fernet.generate_key().decode())"  # paste
-# Firebase web config defaults are built in. Configure App Check (see App Check). No model API keys are needed.
+# Firebase web config defaults are built in. App Check: APPCHECK_ENFORCEMENT=unenforced, no keys (see App Check). No model API keys are needed.
 docker compose up --build   # runs: db -> migrate -> api + worker
 # open http://localhost:8000
 docker compose run --rm api pytest -q      # unit tests

@@ -115,5 +115,7 @@
  "error.cancelled": "Detenido. No se cambió nada más.",
  "error.device_model_unavailable": "El modelo del dispositivo no está disponible en este momento.",
  "error.device_language_unsupported": "El modelo del dispositivo no admite este idioma. Gemini en la nube podrá responder cuando estés en línea.",
- "error.device_error": "El modelo del dispositivo no pudo generar una respuesta."
+ "error.device_error": "El modelo del dispositivo no pudo generar una respuesta.",
+ "offlineai.lang_unsupported": "La IA en el dispositivo no está disponible en {language}. Gemini Nano admite inglés, español, japonés, alemán y francés. Con conexión, Dora usa Gemini en la nube para {language}.",
+ "error.device_unverified": "No se pudo verificar que la respuesta se generara en este dispositivo, así que se descartó."
 }

@@ -115,5 +115,7 @@
  "error.cancelled": "Gestoppt. Sonst wurde nichts geändert.",
  "error.device_model_unavailable": "Das Modell auf dem Gerät ist gerade nicht verfügbar.",
  "error.device_language_unsupported": "Das Modell auf dem Gerät unterstützt diese Sprache nicht. Cloud-Gemini kann antworten, sobald du online bist.",
- "error.device_error": "Das Modell auf dem Gerät konnte keine Antwort erzeugen."
+ "error.device_error": "Das Modell auf dem Gerät konnte keine Antwort erzeugen.",
+ "offlineai.lang_unsupported": "KI auf dem Gerät ist für {language} nicht verfügbar. Gemini Nano unterstützt Englisch, Spanisch, Japanisch, Deutsch und Französisch. Online nutzt Dora für {language} Gemini in der Cloud.",
+ "error.device_unverified": "Es ließ sich nicht bestätigen, dass die Antwort auf diesem Gerät erzeugt wurde; sie wurde daher verworfen."
 }

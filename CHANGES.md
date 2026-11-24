@@ -1,3 +1,10 @@
+# Dora v5.1: PR #5 follow-up fixes
+
+- `enableOfflineAI()` no longer falls back to English. An unsupported language returns `language_unsupported`, nothing is downloaded and Nano is not reported as enabled for that language. The on-device self-test does the same.
+- Offline turns and the on-device self-test accept only responses the SDK labels `inferenceSource: "on_device"`. Responses labelled `in_cloud`, or with no label, are discarded unread (`device_unverified`). They are never shown as Nano answers, saved as drafts or counted as Nano latency. `nanoGenerate()` no longer assumes `on_device` when the label is missing.
+- Billing-required models (`gemini-4-neon`, `gemini-4-carbon`, `gemini-4-argon`) were removed from the allowlist, so neither env vars nor Remote Config can select them. Defaults stay `gemini-3.5-flash-lite` / `gemini-3.8-flash`.
+- README, TESTING.md, SUBMISSION.md and `.env.example` now describe the actual demo setup: Firebase AI Logic App Check enforcement Unenforced, `APPCHECK_ENFORCEMENT=unenforced`, and no reCAPTCHA key or debug token. Enforcing App Check is documented as optional.
+
 # Dora v5: PR #5 review fixes
 
 ## Languages

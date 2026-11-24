@@ -5,11 +5,13 @@ from cryptography.fernet import Fernet
 
 # Current, stable, general-use Gemini text models supported by Firebase AI Logic (Gemini Developer API), from
 # https://firebase.google.com/docs/ai-logic/models. Preview, image/audio/Live and auto-routed or soon-to-shut-down
-# models are deliberately excluded. gemini-4-neon, -carbon and -argon need the Blaze plan.
+# models are deliberately excluded. The demo runs on the no-cost Spark plan, so models that require the Blaze
+# (billing) plan are not allowed either: gemini-4-neon, gemini-4-carbon and gemini-4-argon can't be selected through
+# env vars or Remote Config.
 SUPPORTED_CLOUD_MODELS = (
-    "gemini-3.5-flash-lite", "gemini-3.8-flash",
-    "gemini-4-hydrogen", "gemini-4-neon", "gemini-4-carbon", "gemini-4-argon",
+    "gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-4-hydrogen",
 )
+BILLING_REQUIRED_MODELS = ("gemini-4-neon", "gemini-4-carbon", "gemini-4-argon")
 DEFAULT_CLOUD_MODEL = "gemini-3.5-flash-lite"
 DEFAULT_CLOUD_MODEL_DEEP = "gemini-3.8-flash"
 

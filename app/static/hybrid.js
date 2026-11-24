@@ -101,7 +101,7 @@ export class DoraError extends Error {
 }
 const CODES = new Set(["offline", "network", "timeout", "cancelled", "quota_exhausted", "rate_limited", "overloaded", "app_check",
   "api_not_enabled", "model_not_found", "safety_blocked", "auth_expired", "server_error", "tool_limit", "ai_unavailable",
-  "device_model_unavailable", "device_language_unsupported", "device_error", "unknown"]);
+  "device_model_unavailable", "device_language_unsupported", "device_error", "device_unverified", "unknown"]);
 // Errors from Gemini Nano (Chrome Prompt API via Firebase AI Logic). They must not be mistaken for cloud errors:
 // "unavailable" here means the on-device model is missing, not that a cloud service is overloaded.
 export function classifyDevice(e) {
@@ -552,12 +552,20 @@ export async function deviceLanguages() {
   return out;
 }
 
-// Must be called from a user gesture. Downloads Gemini Nano in the background for English plus the UI language when
-// Nano supports it.
+// Must be called from a user gesture. Downloads Gemini Nano for the given language (default: the UI language).
+// A language the Prompt API does not support returns "language_unsupported": nothing is downloaded and Nano is never
+// reported as enabled for that language (no silent switch to English).
 export async function enableOfflineAI(lang = I18n.lang()) {
   await H.ready;
-  const l = nanoLang(lang) || NANO_SYSTEM_LANG;
-  if ((await refreshDevice(l)) === "unsupported") return "unsupported";
+  const l = nanoLang(lang);
+  if (!l) {
+    H.device.langs[baseLang(lang)] = "language_unsupported";
+    log("device.language_unsupported", { lang: baseLang(lang), supported: NANO_LANGS.join(",") });
+    emit();
+    return "language_unsupported";
+  }
+  const pre = await refreshDevice(l);
+  if (pre === "unsupported" || pre === "language_unsupported") return pre;
   const m = H.mods.getGenerativeModel(H.ai, { mode: H.mods.InferenceMode.PREFER_ON_DEVICE, onDeviceParams: { createOptions: nanoOptions(l) } });
   H.device.state = "downloading"; emit();
   const t0 = performance.now();
@@ -725,7 +733,8 @@ async function nanoGenerate(lang, prompt, { signal, onDelta } = {}) {
       const t = textOf(chunk); if (t) { text += t; onDelta && onDelta(text); }
     }
     const resp = await res.response;
-    return { source: resp.inferenceSource || "on_device", text: text || textOf(resp) };
+    // The SDK sets inferenceSource on every response. A missing value is not evidence of on-device inference.
+    return { source: resp.inferenceSource || "unknown", text: text || textOf(resp) };
   })();
   run.catch(() => {});
   const r = await withTimeout(run, T.offlineAnswer, signal);
@@ -755,8 +764,11 @@ async function offlineTurn({ text, conversationId, lang, contentLang, signal }) 
     const ctx = snapshotText(snap, text, conversationId, 14000 - Math.min(prior.length, 4000));
     try {
       const g = await nanoGenerate(nl, nanoPrompt({ text, ctx, history: prior.slice(-4000), lang: nl, when }), { signal });
+      // Only a response the SDK labels on_device is used. Anything else (in_cloud, missing) is discarded unread:
+      // it is never shown as a Nano answer and the turn is not reported as offline inference.
+      if (g.source !== "on_device") throw new DoraError("device_unverified", `inferenceSource=${String(g.source).slice(0, 20)}`);
+      source = "on_device";
       metric("nano", { lang: nl, availability_ms: availMs, first_chunk_ms: g.first_chunk_ms, total_ms: g.total_ms, ok: true });
-      source = g.source === "in_cloud" ? "none" : "on_device"; // ONLY_ON_DEVICE: anything else is a bug, never trusted
       out = JSON.parse(stripFences(g.text));
       if (!out || typeof out.answer !== "string" || !out.answer.trim()) throw new DoraError("device_error", "unparseable on-device answer");
     } catch (e) {
@@ -886,10 +898,12 @@ export async function selfTest(kind, { lang = I18n.lang() } = {}) {
       if (!isOnline()) return { ok: false, kind, code: "offline" };
       model = cloudModel(modelName("fast"));
     } else if (kind === "device") {
-      const l = nanoLang(lang) || NANO_SYSTEM_LANG;
+      const l = nanoLang(lang);
+      if (!l) return { ok: false, kind, lang: baseLang(lang), code: "device_language_unsupported", state: "language_unsupported" };
       const st = await refreshDevice(l);
       if (st !== "available") return { ok: false, kind, lang: l, code: st === "language_unsupported" ? "device_language_unsupported" : "device_model_unavailable", state: st };
       const g = await nanoGenerate(l, prompt);
+      if (g.source !== "on_device") { const r = { ok: false, kind, lang: l, code: "device_unverified", inferenceSource: g.source, ms: g.total_ms }; log("selftest", r); return r; }
       const r = { ok: true, kind, lang: l, inferenceSource: g.source, text: g.text.slice(0, 40), first_chunk_ms: g.first_chunk_ms, ms: g.total_ms };
       metric("selftest", r); log("selftest", r); return r;
     } else {

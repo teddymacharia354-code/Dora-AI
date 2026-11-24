@@ -200,12 +200,13 @@ def make_page(browser, user, fake_gemini):
     """make_page(nano=..., config_patch=..., service_workers='block', locale='en-US', remote_config=None)"""
     made = []
 
-    def _make(nano=None, config_patch=None, service_workers="block", locale="en-US", remote_config=None, context=None):
+    def _make(nano=None, config_patch=None, service_workers="block", locale="en-US", remote_config=None, context=None,
+              sdk_patch=None):
         ctx = context or browser.new_context(service_workers=service_workers, locale=locale)
         made.append(ctx)
         ctx.add_init_script(NANO_FAKE % json.dumps(nano))
         ctx.add_init_script(f"localStorage.t = {json.dumps(user['token'])}; localStorage.dora_lang = localStorage.dora_lang || 'auto';")
-        _route_google(ctx, fake_gemini, remote_config)
+        _route_google(ctx, fake_gemini, remote_config, sdk_patch)
         if config_patch:
             def patch(route):
                 r = route.fetch()
@@ -232,19 +233,26 @@ def make_page(browser, user, fake_gemini):
             pass
 
 
-def _route_google(ctx, fake, remote_config):
+def _route_google(ctx, fake, remote_config, sdk_patch=None):
     CACHE.mkdir(exist_ok=True)
 
     def gstatic(route):
         name = re.sub(r"[^A-Za-z0-9_.-]", "_", route.request.url.split("gstatic.com/")[-1])
         f = CACHE / name
-        if f.exists():
-            route.fulfill(status=200, body=f.read_bytes(), headers={"content-type": "text/javascript", "access-control-allow-origin": "*"})
-            return
-        r = route.fetch()
-        if r.ok:
+        if not f.exists():
+            r = route.fetch()
+            if not r.ok:
+                route.fulfill(response=r)
+                return
             f.write_bytes(r.body())
-        route.fulfill(response=r)
+        body = f.read_bytes()
+        # sdk_patch=(file_suffix, old, new): rewrite one exact string in the real SDK to simulate SDK behaviour that
+        # can't be produced otherwise (e.g. a mislabelled inferenceSource). Fails loudly if the string isn't there.
+        if sdk_patch and name.endswith(sdk_patch[0]):
+            old, new = sdk_patch[1].encode(), sdk_patch[2].encode()
+            assert body.count(old) == 1, f"sdk_patch target not found exactly once in {name}"
+            body = body.replace(old, new)
+        route.fulfill(status=200, body=body, headers={"content-type": "text/javascript", "access-control-allow-origin": "*"})
 
     ctx.route("https://www.gstatic.com/firebasejs/**", gstatic)
     ctx.route("https://firebasevertexai.googleapis.com/**", fake.handle)

@@ -115,5 +115,7 @@
  "error.cancelled": "Imesimamishwa. Hakuna kingine kilichobadilishwa.",
  "error.device_model_unavailable": "Modeli ya kwenye kifaa haipatikani kwa sasa.",
  "error.device_language_unsupported": "Modeli ya kwenye kifaa haiauni lugha hii. Gemini ya wingu itajibu ukiwa mtandaoni.",
- "error.device_error": "Modeli ya kwenye kifaa imeshindwa kutoa jibu."
+ "error.device_error": "Modeli ya kwenye kifaa imeshindwa kutoa jibu.",
+ "offlineai.lang_unsupported": "AI ya kwenye kifaa haipatikani kwa {language}. Gemini Nano inaauni Kiingereza, Kihispania, Kijapani, Kijerumani na Kifaransa. Ukiwa mtandaoni, Dora hutumia Gemini ya wingu kwa {language}.",
+ "error.device_unverified": "Haikuwezekana kuthibitisha kuwa jibu lilitengenezwa kwenye kifaa hiki, kwa hivyo limetupwa."
 }

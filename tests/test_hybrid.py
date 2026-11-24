@@ -370,3 +370,56 @@ def test_snapshot_code_never_deletes_objects():
     import inspect
     src = inspect.getsource(snapshots)
     assert "storage.delete" not in src and "delete_object" not in src
+
+
+# ---------- v5.1: billing-required models excluded, App Check demo configuration documented ----------
+BILLING_MODELS = ("gemini-4-neon", "gemini-4-carbon", "gemini-4-argon")
+
+
+def test_billing_required_models_are_not_allowed(monkeypatch, caplog):
+    from app.config import (BILLING_REQUIRED_MODELS, DEFAULT_CLOUD_MODEL, DEFAULT_CLOUD_MODEL_DEEP,
+                            SUPPORTED_CLOUD_MODELS, _model)
+    assert set(BILLING_REQUIRED_MODELS) == set(BILLING_MODELS)
+    assert not set(BILLING_MODELS) & set(SUPPORTED_CLOUD_MODELS)
+    assert (DEFAULT_CLOUD_MODEL, DEFAULT_CLOUD_MODEL_DEEP) == ("gemini-3.5-flash-lite", "gemini-3.8-flash")
+    for m in BILLING_MODELS:
+        for env, default in (("FIREBASE_CLOUD_MODEL", DEFAULT_CLOUD_MODEL), ("FIREBASE_CLOUD_MODEL_DEEP", DEFAULT_CLOUD_MODEL_DEEP)):
+            monkeypatch.setenv(env, m)
+            assert _model(env, default) == default  # env can't select a billing model
+    assert "not a supported" in caplog.text
+
+
+def test_config_models_allowed_excludes_billing_models(client):
+    d = client[0].get("/api/hybrid/config").json()
+    assert d["cloud_model"] == "gemini-3.5-flash-lite" and d["cloud_model_deep"] == "gemini-3.8-flash"
+    # The browser only accepts Remote Config values from this list, so Remote Config can't select them either.
+    assert not set(BILLING_MODELS) & set(d["models_allowed"])
+
+
+def test_unenforced_app_check_needs_no_key_or_token(client, monkeypatch):
+    c, _, _ = client
+    from app.config import settings
+    monkeypatch.setattr(settings, "appcheck_enforcement", "unenforced")
+    monkeypatch.setattr(settings, "appcheck_recaptcha_enterprise_key", "")
+    monkeypatch.setattr(settings, "appcheck_recaptcha_v3_key", "")
+    d = c.get("/api/hybrid/config").json()["appcheck"]
+    assert d == {"enterprise_key": "", "v3_key": "", "enforcement": "unenforced"}
+
+
+def test_docs_describe_unenforced_app_check_without_required_keys():
+    import pathlib
+    root = pathlib.Path(__file__).resolve().parents[1]
+    readme, testing, env = ((root / n).read_text(encoding="utf-8") for n in ("README.md", "TESTING.md", ".env.example"))
+    sub = (root / "SUBMISSION.md").read_text(encoding="utf-8")
+    assert "\nAPPCHECK_ENFORCEMENT=unenforced\n" in env
+    for doc in (readme, testing, env, sub):
+        assert "Unenforced" in doc
+        assert "No reCAPTCHA key" in doc or "no reCAPTCHA key" in doc
+    # The old, contradictory instructions must be gone.
+    stale = ("App Check is required by the hackathon rules", "Set ONE site key", "an App Check key (README",
+             "Firebase AI Logic requires App Check. Dora supports", "debug tokens are accepted", "Configure App Check (see App Check)")
+    for doc in (readme, testing, env, sub):
+        for s in stale:
+            assert s not in doc, s
+    # Enabling enforcement is documented only as optional.
+    assert "### Optional: turning enforcement on later" in readme and "The demo doesn't need this." in readme
