@@ -282,7 +282,7 @@ export const Snapshots = {
                               cached_at: new Date().toISOString(), available_offline: true, error: null });
       await saveMeta(); log("snapshot.restored", {});
       return true;
-    } catch { return false; }
+    } catch (e) { log("snapshot.restore_failed", { code: e.code || classify(e) }); return false; }
   },
   async clear() { await kvDel(key("snap:current")); await kvDel(key("snap:previous")); await kvDel(key("snapmeta")); },
 };
@@ -912,9 +912,17 @@ export async function selfTest(kind, { lang = I18n.lang() } = {}) {
   const t0 = performance.now();
   try {
     let model, prompt = "Reply with the single word OK.";
-    if (kind === "cloud") {
+    if (kind === "cloud" || kind === "cloud_stream") {
       if (!isOnline()) return { ok: false, kind, code: "offline" };
       model = cloudModel(modelName("fast"));
+      if (kind === "cloud_stream") {
+        const res = await model.generateContentStream(prompt);
+        let chunks = 0, streamed = "";
+        for await (const chunk of res.stream) { chunks++; streamed += textOf(chunk); }
+        const final = await res.response;
+        const r = { ok: true, kind, inferenceSource: final.inferenceSource || null, chunks, streamed_chars: streamed.length, text: (streamed || textOf(final)).slice(0, 40), ms: Math.round(performance.now() - t0) };
+        metric("selftest", r); log("selftest", r); return r;
+      }
     } else if (kind === "device") {
       const l = nanoLang(lang);
       if (!l) return { ok: false, kind, lang: baseLang(lang), code: "device_language_unsupported", state: "language_unsupported" };
@@ -1023,12 +1031,14 @@ export async function start(user) {
   H.snap.available_offline = !!(await kvGet(key("snap:current")).catch(() => null));
   emit();
   refreshDevice();
-  tick();
-  if (!visibilityHooked) { visibilityHooked = true; document.addEventListener("visibilitychange", () => { if (!document.hidden && H.started) tick(); }); }
   if (isOnline()) {
-    Snapshots.restore();
+    // Restore the last server snapshot before deciding whether the first snapshot is needed.
+    await Snapshots.restore();
+    if (!H.snap.created_at) await Snapshots.take("first", { force: true });
     if ((await Drafts.list()).length || (await OfflineTurns.keys()).length) onReconnect("boot");
   }
+  tick();
+  if (!visibilityHooked) { visibilityHooked = true; document.addEventListener("visibilitychange", () => { if (!document.hidden && H.started) tick(); }); }
 }
 export async function signOut() {
   await Snapshots.clear();
