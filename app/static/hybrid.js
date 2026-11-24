@@ -19,28 +19,70 @@ import I18n from "/static/i18n.js";
 
 const FB = "https://www.gstatic.com/firebasejs/13.4.0";
 const DB_NAME = "dora-hybrid";
+// Timeouts are LIMITS, not measurements. Measured latencies are recorded separately in H.lat (see metric()).
 const T = { firstByte: 30000, idle: 45000, turn: 150000, health: 4000, offlineAnswer: 60000 };
 const MIN_SNAPSHOT_GAP = 30000;
+const SNAP_DEFAULT = () => ({ created_at: null, uploaded_at: null, cached_at: null, available_offline: false, error: null, location: null });
 const H = {
   net: navigator.onLine ? "online" : "offline", fails: 0, cfg: null, ai: null, mods: null, rc: null, analytics: null,
-  uid: null, device: { state: "unknown", progress: 0 }, listeners: new Set(), timer: null, ready: null, aiError: null,
-  appCheck: "loading", models: new Map(), lastSnapTry: 0, snapBusy: null,
-  snap: { created_at: null, uploaded_at: null, cached_at: null, available_offline: false, error: null, location: null },
-  diag: [],
+  uid: null, device: { state: "unknown", progress: 0, langs: {} }, listeners: new Set(), timer: null, ready: null, aiError: null,
+  appCheck: "loading", models: new Map(), lastSnapTry: 0, snapBusy: null, reconnecting: null,
+  // App Check facts only. Never a token, never a key value.
+  ac: { provider: "none", debugTokenSet: false, declared: "unknown", token: "not_checked", tokenError: null, observed: "none", initError: null },
+  snap: SNAP_DEFAULT(), diag: [], lat: [], init: {},
 };
 
 /* ---------------- diagnostics ---------------- */
 function log(kind, data = {}) {
-  H.diag.push({ at: new Date().toISOString(), kind, ...data });
+  H.diag.push({ at: new Date().toISOString(), ...data, kind }); // data can never overwrite the event name
   if (H.diag.length > 80) H.diag.shift();
+}
+// Measured latencies (milliseconds, performance.now() based). kind: cloud | nano | summary | ui | selftest
+export function metric(kind, data) {
+  H.lat.push({ at: new Date().toISOString(), kind, ...data });
+  if (H.lat.length > 100) H.lat.shift();
+}
+function stats(vals) {
+  const v = vals.filter((x) => typeof x === "number" && isFinite(x)).sort((a, b) => a - b);
+  if (!v.length) return null;
+  const q = (p) => v[Math.min(v.length - 1, Math.ceil(p * v.length) - 1)];
+  return { n: v.length, last: vals.filter((x) => typeof x === "number").slice(-1)[0], median: q(0.5), p95: q(0.95) };
+}
+export function latency() {
+  const by = (kind, field) => stats(H.lat.filter((x) => x.kind === kind).map((x) => x[field]));
+  return {
+    init: { ...H.init },
+    cloud: { start_api_ms: by("cloud", "start_api_ms"), first_chunk_ms: by("cloud", "first_chunk_ms"), first_text_ms: by("cloud", "first_text_ms"),
+             model_ms: by("cloud", "model_ms"), tool_ms: by("cloud", "tool_ms"), finish_api_ms: by("cloud", "finish_api_ms"), total_ms: by("cloud", "total_ms") },
+    nano: { availability_ms: by("nano", "availability_ms"), first_chunk_ms: by("nano", "first_chunk_ms"), total_ms: by("nano", "total_ms") },
+    summary: { on_device_ms: stats(H.lat.filter((x) => x.kind === "summary" && x.source === "on_device").map((x) => x.ms)),
+               in_cloud_ms: stats(H.lat.filter((x) => x.kind === "summary" && x.source === "in_cloud").map((x) => x.ms)) },
+    ui: { first_visible_ms: by("ui", "first_visible_ms"), done_ms: by("ui", "done_ms") },
+    samples: H.lat.slice(-30).reverse(),
+    limits: { ...T }, // configured timeouts, NOT measurements
+  };
+}
+export function appCheckState() {
+  const a = H.ac;
+  let state, reason;
+  if (a.observed === "rejected") { state = "misconfigured"; reason = "the AI service rejected a request for App Check"; }
+  else if (a.initError) { state = "misconfigured"; reason = "App Check failed to initialise"; }
+  else if (a.provider !== "none" && a.token === "error") { state = "misconfigured"; reason = "the provider could not obtain a token"; }
+  else if (a.provider === "none" && a.declared === "enforced") { state = "misconfigured"; reason = "enforcement is declared on but no provider is configured"; }
+  else if (a.provider === "none" && a.declared === "unenforced") { state = "disabled"; reason = "enforcement is intentionally off (declared by the server)"; }
+  else if (a.provider !== "none" && a.token === "ok") { state = a.declared === "enforced" ? "enforced" : "active"; reason = a.declared === "enforced" ? "tokens attached and enforcement declared on" : "tokens attached; enforcement is set in the Firebase console"; }
+  else if (a.provider === "none") { state = "not_configured"; reason = "no provider configured; enforcement state not declared"; }
+  else { state = "unverified"; reason = "token not checked yet"; }
+  return { state, reason, provider: a.provider, debug_token_set: a.debugTokenSet, declared_enforcement: a.declared,
+           token: a.token, token_error: a.tokenError, observed: a.observed };
 }
 export function diagnostics() {
   return {
-    net: H.net, device: { ...H.device }, appCheck: H.appCheck, aiReady: !!H.ai, aiError: H.aiError,
-    models: H.cfg ? { fast: modelName("fast"), deep: modelName("deep") } : null, snapshot: { ...H.snap },
+    net: H.net, device: { ...H.device, langs: { ...H.device.langs } }, appCheck: appCheckState(), aiReady: !!H.ai, aiError: H.aiError,
+    models: H.cfg ? { fast: modelName("fast"), deep: modelName("deep"), allowed: H.cfg.models_allowed || null } : null, snapshot: { ...H.snap },
     sdk: FB.split("/").pop(), chrome: (navigator.userAgent.match(/Chrome\/(\d+)/) || [])[1] || null,
-    promptApi: typeof LanguageModel !== "undefined", language: I18n.lang(), languageChoice: I18n.chosen(),
-    events: H.diag.slice().reverse(),
+    promptApi: typeof LanguageModel !== "undefined", language: I18n.lang(), languageChoice: I18n.chosen(), nanoLanguages: NANO_LANGS.slice(),
+    latency: latency(), events: H.diag.slice().reverse(),
   };
 }
 
@@ -48,7 +90,7 @@ export function diagnostics() {
 const emit = () => H.listeners.forEach((f) => { try { f(status()); } catch (e) { console.warn(e); } });
 function status() {
   return { net: H.net, online: H.net === "online", device: { ...H.device }, snapshot: { ...H.snap },
-           snapshotAt: H.snap.created_at, ready: !!H.ai, appCheck: H.appCheck };
+           snapshotAt: H.snap.created_at, ready: !!H.ai, appCheck: appCheckState().state };
 }
 export function onStatus(f) { H.listeners.add(f); f(status()); return () => H.listeners.delete(f); }
 export function isOnline() { return H.net === "online"; }
@@ -57,10 +99,22 @@ export function isOnline() { return H.net === "online"; }
 export class DoraError extends Error {
   constructor(code, detail = "", extra = {}) { super(code); this.code = code; this.detail = String(detail || ""); Object.assign(this, extra); }
 }
-const CODES = new Set(["offline", "network", "timeout", "quota_exhausted", "rate_limited", "overloaded", "app_check",
-  "api_not_enabled", "model_not_found", "safety_blocked", "auth_expired", "server_error", "tool_limit", "ai_unavailable", "unknown"]);
+const CODES = new Set(["offline", "network", "timeout", "cancelled", "quota_exhausted", "rate_limited", "overloaded", "app_check",
+  "api_not_enabled", "model_not_found", "safety_blocked", "auth_expired", "server_error", "tool_limit", "ai_unavailable",
+  "device_model_unavailable", "device_language_unsupported", "device_error", "unknown"]);
+// Errors from Gemini Nano (Chrome Prompt API via Firebase AI Logic). They must not be mistaken for cloud errors:
+// "unavailable" here means the on-device model is missing, not that a cloud service is overloaded.
+export function classifyDevice(e) {
+  if (e instanceof DoraError && CODES.has(e.code)) return e.code;
+  const name = e?.name || "", msg = String(e?.message || e || "").toLowerCase();
+  if (name === "NotSupportedError" || /language|not supported/.test(msg)) return "device_language_unsupported";
+  if (e?.code === "api-not-enabled" || name === "NotAllowedError" || /unavailable|not available|downloadable|downloading/.test(msg)) return "device_model_unavailable";
+  if (name === "AbortError" || name === "TimeoutError" || /timed out|timeout/.test(msg)) return "timeout";
+  return "device_error";
+}
 export function classify(e) {
   if (e instanceof DoraError && CODES.has(e.code)) return e.code;
+  if (e?.name === "AbortError" && /cancel/i.test(String(e?.message || ""))) return "cancelled";
   if (!navigator.onLine || H.net === "offline") return "offline";
   const status = e?.status || e?.customErrorData?.status || 0;
   const msg = String(e?.message || e || "").toLowerCase();
@@ -70,16 +124,17 @@ export function classify(e) {
   if (e?.dora && status === 401) return "auth_expired";
   if (e?.code === "tool_limit") return "tool_limit";
   if (status === 429 || /resource.?exhausted|\b429\b/.test(msg)) return /quota|billing|exceeded your current|limit: 0|per day/.test(msg) ? "quota_exhausted" : "rate_limited";
-  if (status === 503 || /overloaded|\b503\b|unavailable/.test(msg)) return "overloaded";
   if (status === 404 || /model.*not found|not found.*model|is not supported for|no-model/.test(msg)) return "model_not_found";
+  if (status === 503 || /overloaded|\b503\b|unavailable/.test(msg)) return "overloaded";
   if (/safety|blocked|prohibited_content|recitation/.test(msg)) return "safety_blocked";
   if (status >= 500) return "server_error"; // the server answered, so this is not a connectivity problem
   if (/failed to fetch|networkerror|network error|load failed|fetch-error/.test(msg) || e instanceof TypeError) return "network";
   if (/\[5\d\d\b|internal error|\binternal\b/.test(msg)) return "server_error";
   return "unknown";
 }
-const RETRYABLE = new Set(["network", "overloaded", "server_error", "timeout"]);
+const RETRYABLE = new Set(["network", "overloaded", "server_error"]);
 const FALLBACK = new Set(["quota_exhausted", "rate_limited", "overloaded", "model_not_found", "server_error"]);
+const cancelled = (extra = {}) => new DoraError("cancelled", "stopped by the user", { cancelled: true, ...extra });
 
 /* Dora server calls. Errors carry status + structured code so they can be translated. */
 async function api(path, { method = "GET", body, signal } = {}) {
@@ -88,7 +143,10 @@ async function api(path, { method = "GET", body, signal } = {}) {
   try {
     r = await fetch("/api" + path, { method, signal, headers: { "Content-Type": "application/json", ...(tok ? { Authorization: "Bearer " + tok } : {}) },
                                       body: body === undefined ? undefined : JSON.stringify(body) });
-  } catch (e) { throw new DoraError(e?.name === "AbortError" ? "timeout" : navigator.onLine ? "network" : "offline", e?.message); }
+  } catch (e) {
+    if (e?.name === "AbortError" && signal?.aborted) throw cancelled();
+    throw new DoraError(e?.name === "AbortError" ? "timeout" : navigator.onLine ? "network" : "offline", e?.message);
+  }
   const d = await r.json().catch(() => ({}));
   if (!r.ok) {
     const det = d.detail;
@@ -154,6 +212,16 @@ async function unseal(rec) {
   } catch { return null; }
 }
 const getSealed = async (k) => unseal(await kvGet(key(k)));
+// Serialise read-modify-write updates per key in this tab, so two concurrent add() calls cannot drop one another.
+const locks = new Map();
+function withLock(name, fn) {
+  const prev = locks.get(name) || Promise.resolve();
+  const next = prev.catch(() => {}).then(fn);
+  const tail = next.catch(() => {});
+  locks.set(name, tail);
+  tail.then(() => { if (locks.get(name) === tail) locks.delete(name); });
+  return next;
+}
 const setSealed = async (k, v) => kvSet(key(k), await seal(v));
 
 /* ---------------- snapshots ---------------- */
@@ -170,10 +238,12 @@ export const Snapshots = {
     if (H.snapBusy) return H.snapBusy;
     if (!force && Date.now() - H.lastSnapTry < MIN_SNAPSHOT_GAP) return null;
     H.lastSnapTry = Date.now();
+    const uid = H.uid;
     H.snapBusy = (async () => {
       const t0 = performance.now();
       try {
         const r = await api("/hybrid/snapshot", { method: "POST", body: { reason } });
+        if (H.uid !== uid) return null; // signed out or switched user while the request was in flight
         if (!r.meaningful) { log("snapshot.skipped", { reason, why: "no project state yet" }); return r; }
         const cur = await kvGet(key("snap:current"));
         const changed = !cur || (await unseal(cur))?.content_hash !== r.snapshot.content_hash;
@@ -203,8 +273,10 @@ export const Snapshots = {
   // New device or cleared storage: recover the last snapshot the server stored.
   async restore() {
     if (await kvGet(key("snap:current"))) return false;
+    const uid = H.uid;
     try {
       const r = await api("/hybrid/snapshot/latest");
+      if (H.uid !== uid || !r?.snapshot) return false;
       await kvSet(key("snap:current"), await seal(r.snapshot));
       Object.assign(H.snap, { created_at: r.snapshot.taken_at, uploaded_at: r.stored_at, location: r.location,
                               cached_at: new Date().toISOString(), available_offline: true, error: null });
@@ -278,29 +350,36 @@ export function snapshotMatches(snap, question, max = 12) {
 export const Drafts = {
   async list() { return (await getSealed("drafts")) || []; },
   async save(list) { await setSealed("drafts", list); emit(); },
-  async add(d) {
-    const l = await this.list();
+  update(fn) { return withLock(key("drafts"), async () => { const l = await this.list(); const out = await fn(l); await this.save(l); return out; }); },
+  add(d) {
     const x = { id: crypto.randomUUID(), created: new Date().toISOString(), ...d };
-    l.push(x); await this.save(l); return x;
+    return this.update((l) => { l.push(x); return x; });
   },
-  async remove(id) { await this.save((await this.list()).filter((d) => d.id !== id)); },
+  remove(id) { return this.update((l) => { const i = l.findIndex((d) => d.id === id); if (i >= 0) l.splice(i, 1); }); },
 };
 const convKey = (cid) => `offline:${cid || "new"}`;
 export const OfflineTurns = {
   async list(cid) { return (await getSealed(convKey(cid))) || []; },
-  async add(cid, turn) { const l = await this.list(cid); l.push(turn); await setSealed(convKey(cid), l.slice(-50)); },
+  add(cid, turn) { return withLock(key(convKey(cid)), async () => { const l = await this.list(cid); l.push(turn); await setSealed(convKey(cid), l.slice(-50)); }); },
   async keys() { return ((await kvKeys()) || []).filter((k) => String(k).startsWith(key("offline:"))).map((k) => String(k).slice(key("offline:").length)); },
-  async clear(cid) { await kvDel(key(convKey(cid))); },
+  clear(cid) { return withLock(key(convKey(cid)), () => kvDel(key(convKey(cid)))); },
+  // Remove only the turns that were synced; turns added while the sync request was in flight are kept.
+  drop(cid, ids) { return withLock(key(convKey(cid)), async () => {
+    const left = (await this.list(cid)).filter((t) => !ids.includes(t.id));
+    if (left.length) await setSealed(convKey(cid), left); else await kvDel(key(convKey(cid)));
+  }); },
 };
 // The last chats and their recent messages, so Dora can open with your work after a browser restart while offline.
 export const ChatCache = {
   async putList(d) { await setSealed("chats", d); },
   async list() { return (await getSealed("chats")) || null; },
-  async putChat(d) {
-    const all = (await getSealed("chatbodies")) || {};
-    all[d.id] = { ...d, messages: (d.messages || []).slice(-30), cached_at: new Date().toISOString() };
-    const ids = Object.keys(all).sort((a, b) => (all[b].cached_at > all[a].cached_at ? 1 : -1)).slice(0, 15);
-    await setSealed("chatbodies", Object.fromEntries(ids.map((i) => [i, all[i]])));
+  putChat(d) {
+    return withLock(key("chatbodies"), async () => {
+      const all = (await getSealed("chatbodies")) || {};
+      all[d.id] = { ...d, messages: (d.messages || []).slice(-30), cached_at: new Date().toISOString() };
+      const ids = Object.keys(all).sort((a, b) => (all[b].cached_at > all[a].cached_at ? 1 : -1)).slice(0, 15);
+      await setSealed("chatbodies", Object.fromEntries(ids.map((i) => [i, all[i]])));
+    });
   },
   async chat(id) { return ((await getSealed("chatbodies")) || {})[id] || null; },
 };
@@ -308,6 +387,7 @@ export const ChatCache = {
 /* ---------------- Firebase AI Logic ---------------- */
 async function loadFirebase() {
   const t0 = performance.now();
+  const mark = (k, since) => { H.init[k] = Math.round(performance.now() - since); };
   try {
     const r = await fetch("/api/hybrid/config", { cache: "no-store" });
     if (!r.ok) throw new Error(r.status);
@@ -316,26 +396,46 @@ async function loadFirebase() {
   } catch {
     H.cfg = JSON.parse(localStorage.dora_hybrid_cfg || "null");
   }
+  mark("config_ms", t0);
   if (!H.cfg) throw new DoraError("ai_unavailable", "no cached configuration");
+  const t1 = performance.now();
   const [appMod, aiMod, acMod] = await Promise.all([
     import(`${FB}/firebase-app.js`), import(`${FB}/firebase-ai.js`), import(`${FB}/firebase-app-check.js`)]);
+  mark("sdk_import_ms", t1);
   const app = appMod.initializeApp(H.cfg.firebase);
   const k = H.cfg.appcheck || {};
-  // A debug token may be supplied only from a developer's localhost browser storage. The server never returns one.
+  H.ac.declared = ["enforced", "unenforced"].includes(k.enforcement) ? k.enforcement : "unknown";
+  // A debug token may be supplied only from a developer's localhost browser storage. The server never returns one,
+  // and diagnostics only report whether one is set, never its value.
   const localHost = ["localhost", "127.0.0.1"].includes(location.hostname);
   const localDebugToken = localHost ? localStorage.getItem("dora_appcheck_debug_token") : null;
+  let appCheck = null;
   if (k.enterprise_key || k.v3_key) {
-    if (localDebugToken) self.FIREBASE_APPCHECK_DEBUG_TOKEN = localDebugToken;
+    const t2 = performance.now();
+    if (localDebugToken) { self.FIREBASE_APPCHECK_DEBUG_TOKEN = localDebugToken; H.ac.debugTokenSet = true; }
     try {
       const provider = k.enterprise_key ? new acMod.ReCaptchaEnterpriseProvider(k.enterprise_key) : new acMod.ReCaptchaV3Provider(k.v3_key);
-      acMod.initializeAppCheck(app, { provider, isTokenAutoRefreshEnabled: true });
-      H.appCheck = localDebugToken ? "debug" : k.enterprise_key ? "enterprise" : "recaptcha-v3";
-    } catch (e) { H.appCheck = "error"; log("appcheck.failed", { message: String(e.message || e) }); }
-  } else H.appCheck = "off";
+      appCheck = acMod.initializeAppCheck(app, { provider, isTokenAutoRefreshEnabled: true });
+      H.ac.provider = k.enterprise_key ? "recaptcha-enterprise" : "recaptcha-v3";
+    } catch (e) { H.ac.initError = String(e.code || e.name || "init-failed"); log("appcheck.failed", { code: H.ac.initError }); }
+    mark("appcheck_init_ms", t2);
+  }
+  const t3 = performance.now();
   H.ai = aiMod.getAI(app, { backend: new aiMod.GoogleAIBackend() });
   H.mods = aiMod;
-  log("ai.ready", { ms: Math.round(performance.now() - t0), appCheck: H.appCheck });
+  mark("get_ai_ms", t3);
+  mark("total_ms", t0);
+  H.appCheck = appCheckState().state;
+  log("ai.ready", { ms: H.init.total_ms, appCheck: H.appCheck });
   emit();
+  // One token request to verify the provider works. Only "ok" or the error code is kept; the token is discarded.
+  if (appCheck && isOnline()) {
+    const t4 = performance.now();
+    acMod.getToken(appCheck, false).then(
+      (r) => { H.ac.token = r && r.token ? "ok" : "error"; if (!r?.token) H.ac.tokenError = "empty-token"; },
+      (e) => { H.ac.token = "error"; H.ac.tokenError = String(e?.code || e?.name || "token-failed").slice(0, 80); },
+    ).finally(() => { mark("appcheck_token_ms", t4); H.appCheck = appCheckState().state; log("appcheck.token", { result: H.ac.token, code: H.ac.tokenError }); emit(); });
+  }
   // Non-critical services load in the background and never delay the first reply.
   (async () => {
     try {
@@ -352,9 +452,17 @@ async function loadFirebase() {
     } catch { /* optional */ }
   })();
 }
+// Cloud model IDs come from the server (validated there against the Firebase AI Logic model list) and may be
+// overridden by Remote Config. A Remote Config value that is not on the server's allowlist is ignored.
+const rejectedRC = new Set();
 function modelName(kind) {
+  const def = kind === "deep" ? H.cfg.cloud_model_deep || H.cfg.cloud_model : H.cfg.cloud_model;
   const rc = H.rcGet && H.rcGet(kind === "deep" ? "cloud_model_deep" : "cloud_model").asString();
-  return rc || (kind === "deep" ? H.cfg.cloud_model_deep || H.cfg.cloud_model : H.cfg.cloud_model);
+  if (!rc || rc === def) return def;
+  const allowed = H.cfg.models_allowed || [];
+  if (allowed.includes(rc)) return rc;
+  if (!rejectedRC.has(rc)) { rejectedRC.add(rc); log("model.rejected", { model_kind: kind, value: rc.slice(0, 60), using: def }); }
+  return def;
 }
 const snapshotMinutes = () => Number((H.rcGet && H.rcGet("snapshot_minutes").asNumber()) || H.cfg?.snapshot_minutes || 5);
 const track = (name, p) => { try { H.analytics && H.logEvent(H.analytics, name, p); } catch {} };
@@ -378,51 +486,85 @@ const OFFLINE_SCHEMA = {
   },
   required: ["intent", "answer"],
 };
-const NANO_LANGS = ["en", "es", "ja"];
-const nanoLang = (l) => (NANO_LANGS.includes(l) ? l : "en");
-function deviceModel(lang) {
-  const id = "device:" + nanoLang(lang);
+// Languages the Chrome Prompt API officially accepts for expectedInputs / expectedOutputs
+// (https://developer.chrome.com/docs/ai/prompt-api, "Add expected input and output"). Anything else is NOT mapped
+// to English: Dora tells the user offline help is unavailable in that language and offers cloud Gemini instead.
+export const NANO_LANGS = ["en", "es", "ja", "de", "fr"];
+const NANO_SYSTEM_LANG = "en"; // Dora's instructions to the model are written in English
+const baseLang = (l) => String(l || "").toLowerCase().split(/[-_]/)[0];
+export function nanoLang(l) { const b = baseLang(l); return NANO_LANGS.includes(b) ? b : null; }
+// The exact options used for availability(), create() and the Firebase AI Logic onDeviceParams. The Prompt API docs
+// require availability() to be called with the same options as create().
+export function nanoOptions(lang) {
+  const l = nanoLang(lang);
+  if (!l) return null;
+  return { expectedInputs: [{ type: "text", languages: [...new Set([NANO_SYSTEM_LANG, l])] }],
+           expectedOutputs: [{ type: "text", languages: [l] }] };
+}
+function deviceModel(lang, constraint = OFFLINE_SCHEMA) {
+  const l = nanoLang(lang);
+  if (!l) throw new DoraError("device_language_unsupported", lang);
+  const id = "device:" + l + (constraint ? ":json" : "");
   if (!H.models.has(id)) {
     const { getGenerativeModel, InferenceMode } = H.mods;
     H.models.set(id, getGenerativeModel(H.ai, {
       mode: InferenceMode.ONLY_ON_DEVICE,
-      onDeviceParams: {
-        createOptions: { expectedInputs: [{ type: "text", languages: ["en"] }], expectedOutputs: [{ type: "text", languages: [nanoLang(lang)] }] },
-        promptOptions: { responseConstraint: OFFLINE_SCHEMA },
-      },
+      onDeviceParams: { createOptions: nanoOptions(l), ...(constraint ? { promptOptions: { responseConstraint: constraint } } : {}) },
     }));
   }
   return H.models.get(id);
 }
-function hybridModel() {
-  if (!H.models.has("hybrid")) {
+// Summaries: Gemini Nano when it is installed for this language, otherwise the fast cloud model. Languages Nano does
+// not support go straight to the cloud model, so the device is never asked for a language it cannot write.
+function summaryModel(lang) {
+  const l = nanoLang(lang);
+  if (!l) return cloudModel(modelName("fast"));
+  const id = "hybrid:" + l + ":" + modelName("fast");
+  if (!H.models.has(id)) {
     const { getGenerativeModel, InferenceMode } = H.mods;
-    H.models.set("hybrid", getGenerativeModel(H.ai, { mode: InferenceMode.PREFER_ON_DEVICE, inCloudParams: { model: modelName("fast") } }, { timeout: T.firstByte }));
+    H.models.set(id, getGenerativeModel(H.ai, { mode: InferenceMode.PREFER_ON_DEVICE, onDeviceParams: { createOptions: nanoOptions(l) },
+                                                inCloudParams: { model: modelName("fast") } }, { timeout: T.firstByte }));
   }
-  return H.models.get("hybrid");
+  return H.models.get(id);
 }
 
-/* On-device model availability (Chrome Prompt API, used through Firebase AI Logic). */
-async function deviceAvailability() {
+/* On-device model availability (Chrome Prompt API, used through Firebase AI Logic), per language. */
+async function deviceAvailability(lang = NANO_SYSTEM_LANG) {
+  const opts = nanoOptions(lang);
+  if (!opts) return "language_unsupported";
   try {
     if (typeof LanguageModel === "undefined") return "unsupported";
-    return await LanguageModel.availability({ expectedInputs: [{ type: "text", languages: ["en"] }], expectedOutputs: [{ type: "text", languages: ["en"] }] });
-  } catch { return "unsupported"; }
+    return await LanguageModel.availability(opts);
+  } catch (e) { return e?.name === "NotSupportedError" ? "language_unsupported" : "unsupported"; }
 }
-async function refreshDevice() {
-  const s = await deviceAvailability();
-  H.device.state = s === "unavailable" ? "unsupported" : s; emit(); return H.device.state;
+async function refreshDevice(lang = NANO_SYSTEM_LANG) {
+  const t0 = performance.now();
+  const s = await deviceAvailability(lang);
+  const st = s === "unavailable" ? "unsupported" : s;
+  H.device.langs[baseLang(lang)] = st;
+  if (baseLang(lang) === NANO_SYSTEM_LANG || H.device.state === "unknown") H.device.state = st === "language_unsupported" ? H.device.state : st;
+  H.device.lastCheckMs = Math.round(performance.now() - t0);
+  emit(); return st;
+}
+export async function deviceLanguages() {
+  const out = {};
+  for (const l of NANO_LANGS) out[l] = await refreshDevice(l);
+  return out;
 }
 
-// Must be called from a user gesture. Downloads Gemini Nano in the background.
-export async function enableOfflineAI() {
+// Must be called from a user gesture. Downloads Gemini Nano in the background for English plus the UI language when
+// Nano supports it.
+export async function enableOfflineAI(lang = I18n.lang()) {
   await H.ready;
-  if ((await refreshDevice()) === "unsupported") return "unsupported";
-  const m = H.mods.getGenerativeModel(H.ai, { mode: H.mods.InferenceMode.PREFER_ON_DEVICE });
+  const l = nanoLang(lang) || NANO_SYSTEM_LANG;
+  if ((await refreshDevice(l)) === "unsupported") return "unsupported";
+  const m = H.mods.getGenerativeModel(H.ai, { mode: H.mods.InferenceMode.PREFER_ON_DEVICE, onDeviceParams: { createOptions: nanoOptions(l) } });
   H.device.state = "downloading"; emit();
+  const t0 = performance.now();
   try { await m.initializeDeviceModel((p) => { H.device.progress = p; emit(); }); }
-  finally { await refreshDevice(); }
-  log("device.enabled", { state: H.device.state });
+  finally { await refreshDevice(NANO_SYSTEM_LANG); if (l !== NANO_SYSTEM_LANG) await refreshDevice(l); }
+  H.init.nano_download_ms = Math.round(performance.now() - t0);
+  log("device.enabled", { state: H.device.state, lang: l });
   track("offline_ai_enabled", { state: H.device.state });
   return H.device.state;
 }
@@ -441,61 +583,71 @@ function toContents(history) {
 }
 const textOf = (resp) => { try { return resp.text() || ""; } catch { return ""; } };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const BUILD_RE = /\b(create|build|deploy|launch|set ?up|spin up|provision|host|delete|remove|destroy|terminate|scale|resize|migrate|crée|créer|déployer|supprimer|crea|creare|distribuire|eliminare|unda|tengeneza|weka|futa|crear|desplegar|eliminar|erstelle|erstellen|bereitstellen|löschen|criar|implantar|excluir)\b/i;
+// Unicode-aware word boundaries (JS \b is ASCII-only, so "crée" or "löschen" at the end of a word never matched).
+const BUILD_RE = /(?<![\p{L}\p{N}])(create|build|deploy|launch|set ?up|spin up|provision|host|delete|remove|destroy|terminate|scale|resize|migrate|crée|créer|déployer|supprimer|crea|creare|distribuire|eliminare|unda|tengeneza|weka|futa|crear|desplegar|eliminar|erstelle|erstellen|bereitstellen|löschen|criar|implantar|excluir)(?![\p{L}\p{N}])/iu;
+export const isBuildRequest = (t) => BUILD_RE.test(String(t || ""));
 
 // Streams one model step. The SDK timeout covers the time to first byte; an idle timer covers stalled streams.
-async function streamStep(model, req, { onText, signal }) {
+// Reports when the first chunk arrived (any chunk, including function calls) and when the first text arrived.
+async function streamStep(model, req, { onText, signal, t0 }) {
   const ctl = new AbortController();
   const stop = () => ctl.abort(new DOMException("Timeout has expired.", "AbortError"));
   const outer = () => ctl.abort(signal.reason);
   if (signal) { if (signal.aborted) outer(); else signal.addEventListener("abort", outer, { once: true }); }
-  let idle = setTimeout(stop, T.firstByte + T.idle), text = "";
+  let idle = setTimeout(stop, T.firstByte + T.idle), text = "", firstChunk = null, firstText = null;
+  const ts = performance.now();
   try {
     const res = await model.generateContentStream(req, { signal: ctl.signal });
     for await (const chunk of res.stream) {
+      if (firstChunk === null) firstChunk = performance.now() - t0;
       clearTimeout(idle); idle = setTimeout(stop, T.idle);
       const t = textOf(chunk);
-      if (t) { text += t; onText && onText(text); }
+      if (t) { if (firstText === null) firstText = performance.now() - t0; text += t; onText && onText(text); }
     }
     const resp = await res.response;
-    return { resp, text: text || textOf(resp) };
-  } finally { clearTimeout(idle); signal && signal.removeEventListener("abort", outer); }
+    return { resp, text: text || textOf(resp), firstChunk, firstText, ms: performance.now() - ts };
+  } catch (e) { e.streamed = text; throw e; }
+  finally { clearTimeout(idle); signal && signal.removeEventListener("abort", outer); }
 }
 
-async function cloudTurn(start, { onStep, onDelta, signal, deep }) {
-  const tier = deep ? "deep" : "fast";
+async function cloudTurn(start, { onStep, onDelta, signal, deep, t0 = performance.now() }) {
+  const tier = deep ? "deep" : "fast", other = deep ? "fast" : "deep";
   let name = modelName(tier), switched = false;
   const contents = toContents(start.history);
   contents.push({ role: "user", parts: [{ text: start.turn }] });
   const planIds = [], segs = [];
-  let calls = 0, source = "in_cloud", stopped = true, firstByte = null;
-  const t0 = performance.now();
+  let calls = 0, source = "in_cloud", stopped = true, firstChunk = null, firstText = null, modelMs = 0, toolMs = 0, steps = 0;
   const deadline = Date.now() + T.turn;
+  const partial = (cur = "") => [...segs, cur].filter(Boolean).join("\n\n");
   for (let step = 0; step < 12; step++) {
-    if (Date.now() > deadline) throw new DoraError("timeout", "turn budget exceeded");
+    if (signal?.aborted) throw cancelled({ partial: partial(), planIds });
+    if (Date.now() > deadline) throw new DoraError("timeout", "turn budget exceeded", { partial: partial(), planIds });
     let out, attempt = 0;
     for (;;) {
       try {
         out = await streamStep(cloudModel(name), { contents, systemInstruction: start.system, tools: [{ functionDeclarations: H.cfg.tools }] }, {
-          signal,
-          onText: (t) => { if (firstByte === null) firstByte = Math.round(performance.now() - t0); onDelta && onDelta([...segs, t].join("\n\n")); },
+          signal, t0, onText: (t) => { onDelta && onDelta(partial(t)); },
         });
         break;
       } catch (e) {
-        if (signal?.aborted) throw new DoraError("timeout", "cancelled", { cancelled: true });
+        if (signal?.aborted) throw cancelled({ partial: partial(e.streamed), planIds });
         const code = classify(e);
         log("cloud.error", { model: name, code, status: e?.customErrorData?.status || null, step });
         // A step that already streamed text or ran tools is never silently re-sent with a different model.
         // Bounded recovery: one retry on the same model for transient faults, then at most one switch to the other
-        // configured model (first step only, nothing streamed yet), then a structured error. Never an endless loop.
-        if (RETRYABLE.has(code) && attempt === 0 && code !== "timeout") { attempt++; await sleep(1200); continue; }
-        if (FALLBACK.has(code) && !switched && step === 0 && !segs.length && modelName(tier === "deep" ? "fast" : "deep") !== name) {
-          switched = true; attempt = 0; name = modelName(tier === "deep" ? "fast" : "deep"); log("cloud.fallback", { to: name, code }); continue;
+        // configured (and validated) model, first step only, nothing streamed yet; then a structured error.
+        if (RETRYABLE.has(code) && attempt === 0 && !e.streamed) { attempt++; await sleep(1200); continue; }
+        const alt = modelName(other);
+        if (FALLBACK.has(code) && !switched && step === 0 && !segs.length && !e.streamed && alt && alt !== name) {
+          switched = true; attempt = 0; log("cloud.fallback", { from: name, to: alt, code }); name = alt; continue;
         }
-        throw new DoraError(code, e?.message || String(e), { status: e?.customErrorData?.status });
+        throw new DoraError(code, e?.message || String(e), { status: e?.customErrorData?.status, model: name, partial: partial(e.streamed), planIds });
       }
     }
     const { resp, text } = out;
+    steps++; modelMs += out.ms;
+    if (firstChunk === null && out.firstChunk !== null) firstChunk = out.firstChunk;
+    if (firstText === null && out.firstText !== null) firstText = out.firstText;
     source = resp.inferenceSource || source;
     if (text) segs.push(text);
     const fcs = resp.functionCalls() || [];
@@ -507,27 +659,30 @@ async function cloudTurn(start, { onStep, onDelta, signal, deep }) {
       if (++calls > (start.max_tool_calls || 24)) result = { error: "tool call limit reached for this turn" };
       else {
         onStep && onStep(fc.name);
+        const tt = performance.now();
         try {
           const d = await api("/hybrid/tool", { method: "POST", signal, body: { conversation_id: start.conversation_id, turn_id: start.turn_id, name: fc.name, args: fc.args || {} } });
           planIds.push(...(d.plan_ids || [])); result = d.result;
         } catch (e) {
-          if (e.code === "tool_limit") throw e;
-          if (e.code === "auth_expired") throw e;
+          if (e.code === "cancelled" || signal?.aborted) throw cancelled({ partial: partial(), planIds });
+          if (e.code === "tool_limit" || e.code === "auth_expired") throw Object.assign(e, { partial: partial(), planIds });
           result = { error: e.detail || e.code };
-        }
+        } finally { toolMs += performance.now() - tt; }
       }
       if (JSON.stringify(result ?? null).length > 12000) result = { truncated: JSON.stringify(result).slice(0, 12000) };
       parts.push({ functionResponse: { name: fc.name, response: { result } } });
     }
     contents.push({ role: "user", parts });
   }
-  if (stopped) throw new DoraError("tool_limit", "12 model steps", { partial: segs.join("\n\n"), planIds });
-  const ms = Math.round(performance.now() - t0);
-  log("turn.cloud", { model: name, source, steps: calls, first_text_ms: firstByte, total_ms: ms, plans: planIds.length });
-  return { reply: segs.join("\n\n"), planIds, source, model: name, ms };
+  if (stopped) throw new DoraError("tool_limit", "12 model steps", { partial: partial(), planIds });
+  const r = { first_chunk_ms: firstChunk === null ? null : Math.round(firstChunk), first_text_ms: firstText === null ? null : Math.round(firstText),
+              model_ms: Math.round(modelMs), tool_ms: Math.round(toolMs), steps, tool_calls: calls };
+  log("turn.cloud", { model: name, source, ...r, plans: planIds.length });
+  return { reply: segs.join("\n\n"), planIds, source, model: name, timing: r };
 }
 
 /* ---------------- offline turn (Gemini Nano on this device) ---------------- */
+const LANG_NAMES = { en: "English", es: "Spanish", ja: "Japanese", de: "German", fr: "French" };
 function nanoPrompt({ text, ctx, history, lang, when }) {
   return `You are Dora, an assistant that helps people build and run their cloud projects.
 The device is OFFLINE. You cannot reach the cloud and you cannot run tools.
@@ -540,7 +695,7 @@ Rules:
   a short title (max 8 words), a one-sentence summary, and 2 to 6 concrete steps Dora should take when back online.
   In "answer", briefly say the request is saved as a draft for when the connection returns.
 - Otherwise set intent "question" (or "other") and answer briefly.
-- Write "answer" and the draft in the language with code "${lang}".
+- Write "answer" and the draft in ${LANG_NAMES[lang] || lang} (language code "${lang}"), the language the user wrote in.
 
 PROJECT SNAPSHOT
 ${ctx}
@@ -549,56 +704,106 @@ USER REQUEST
 ${text}`;
 }
 
-async function offlineTurn({ text, conversationId, lang }) {
+// The SDK does not pass an AbortSignal to the on-device prompt, so the time limit is enforced with a race.
+function withTimeout(p, ms, signal) {
+  return new Promise((res, rej) => {
+    const to = setTimeout(() => rej(new DoraError("timeout", `on-device answer took longer than ${ms} ms`)), ms);
+    const ab = () => rej(cancelled());
+    if (signal) { if (signal.aborted) ab(); else signal.addEventListener("abort", ab, { once: true }); }
+    p.then(res, rej).finally(() => { clearTimeout(to); signal && signal.removeEventListener("abort", ab); });
+  });
+}
+const stripFences = (t) => String(t || "").trim().replace(/^```(?:json)?\s*/i, "").replace(/```\s*$/, "");
+
+async function nanoGenerate(lang, prompt, { signal, onDelta } = {}) {
   const t0 = performance.now();
+  let first = null, text = "";
+  const run = (async () => {
+    const res = await deviceModel(lang).generateContentStream(prompt);
+    for await (const chunk of res.stream) {
+      if (first === null) first = performance.now() - t0;
+      const t = textOf(chunk); if (t) { text += t; onDelta && onDelta(text); }
+    }
+    const resp = await res.response;
+    return { source: resp.inferenceSource || "on_device", text: text || textOf(resp) };
+  })();
+  run.catch(() => {});
+  const r = await withTimeout(run, T.offlineAnswer, signal);
+  return { ...r, first_chunk_ms: first === null ? null : Math.round(first), total_ms: Math.round(performance.now() - t0) };
+}
+
+// uiLang: language of Dora's own notices. contentLang: language the user actually wrote in (may differ, e.g. Japanese
+// typed into an English UI). Nano is only used when it officially supports contentLang.
+async function offlineTurn({ text, conversationId, lang, contentLang, signal }) {
+  const t0 = performance.now();
+  const uiLang = lang;
+  const wrote = baseLang(contentLang || lang);
   const snap = await Snapshots.latest();
-  const when = snap ? new Date(snap.taken_at).toLocaleString(lang, { dateStyle: "medium", timeStyle: "short" }) : "-";
+  const when = snap ? new Date(snap.taken_at).toLocaleString(uiLang, { dateStyle: "medium", timeStyle: "short" }) : "-";
   const prior = (await OfflineTurns.list(conversationId)).slice(-3).map((x) => `user: ${x.user_text}\ndora: ${x.reply}`).join("\n");
-  let out = null, source = "none", failure = null;
-  if (H.ai && (await refreshDevice()) === "available") {
+  let out = null, source = "none", failure = null, avail = null, availMs = null;
+  const nl = nanoLang(wrote);
+  if (!nl) failure = "device_language_unsupported";
+  else if (!H.ai) failure = "ai_unavailable";
+  else {
+    const ta = performance.now();
+    avail = await refreshDevice(nl);
+    availMs = Math.round(performance.now() - ta);
+    if (avail !== "available") failure = avail === "language_unsupported" ? "device_language_unsupported" : "device_model_unavailable";
+  }
+  if (!failure) {
     const ctx = snapshotText(snap, text, conversationId, 14000 - Math.min(prior.length, 4000));
-    const ctl = new AbortController(); const to = setTimeout(() => ctl.abort(), T.offlineAnswer);
     try {
-      const resp = (await deviceModel(lang).generateContent(nanoPrompt({ text, ctx, history: prior.slice(-4000), lang, when }), { signal: ctl.signal })).response;
-      source = resp.inferenceSource || "on_device";
-      out = JSON.parse(textOf(resp));
-      if (typeof out.answer !== "string") throw new Error("parse-failed");
-    } catch (e) { failure = classify(e); log("device.error", { code: failure, message: String(e.message || e).slice(0, 200) }); out = null; source = "none"; }
-    finally { clearTimeout(to); }
+      const g = await nanoGenerate(nl, nanoPrompt({ text, ctx, history: prior.slice(-4000), lang: nl, when }), { signal });
+      metric("nano", { lang: nl, availability_ms: availMs, first_chunk_ms: g.first_chunk_ms, total_ms: g.total_ms, ok: true });
+      source = g.source === "in_cloud" ? "none" : "on_device"; // ONLY_ON_DEVICE: anything else is a bug, never trusted
+      out = JSON.parse(stripFences(g.text));
+      if (!out || typeof out.answer !== "string" || !out.answer.trim()) throw new DoraError("device_error", "unparseable on-device answer");
+    } catch (e) {
+      if (e?.code === "cancelled") throw e;
+      failure = classifyDevice(e);
+      metric("nano", { lang: nl, availability_ms: availMs, total_ms: Math.round(performance.now() - t0), ok: false, code: failure });
+      log("device.error", { code: failure, message: String(e.message || e).slice(0, 200) }); out = null; source = "none";
+    }
   }
   let reply, draft = null;
   if (out) {
-    reply = `${I18n.t("offline.reply_head", { when }, lang)}\n\n${out.answer}`;
+    reply = `${I18n.t("offline.reply_head", { when }, uiLang)}\n\n${out.answer}`;
     if (out.intent === "build_request") {
       const d = out.draft || {};
-      draft = await Drafts.add({ title: (d.title || text).slice(0, 80), summary: d.summary || "", steps: (d.steps || []).slice(0, 6),
-                                 request: text, conversation_id: conversationId || null, snapshot_at: snap?.taken_at || null, lang, source });
+      draft = await Drafts.add({ title: String(d.title || text).slice(0, 80), summary: String(d.summary || ""), steps: (Array.isArray(d.steps) ? d.steps : []).slice(0, 6).map(String),
+                                 request: text, conversation_id: conversationId || null, snapshot_at: snap?.taken_at || null, lang: wrote, source });
     }
   } else {
-    // No local model: say so honestly, keep the request, and show only facts copied from the snapshot.
+    // No usable local model: say so honestly, keep the request for cloud Gemini, and show only facts copied from the snapshot.
     draft = await Drafts.add({ title: text.slice(0, 80), summary: "", steps: [], request: text, conversation_id: conversationId || null,
-                               snapshot_at: snap?.taken_at || null, lang, source: "none" });
+                               snapshot_at: snap?.taken_at || null, lang: wrote, source: "none" });
     const rows = snap ? snapshotMatches(snap, text) : [];
-    reply = I18n.t(snap ? "offline.no_model" : "offline.no_snapshot", {}, lang) +
-      (rows.length ? `\n\n${I18n.t("offline.reply_head", { when }, lang)}\n` + rows.map((r) => "- " + r).join("\n") : "");
+    const head = failure === "device_language_unsupported"
+      ? I18n.t("offline.lang_unsupported", { language: langLabel(wrote, uiLang) }, uiLang)
+      : I18n.t(snap ? "offline.no_model" : "offline.no_snapshot", {}, uiLang);
+    reply = head + (rows.length ? `\n\n${I18n.t("offline.reply_head", { when }, uiLang)}\n` + rows.map((r) => "- " + r).join("\n") : "");
   }
   // The UI renders the saved-draft card itself, so the note is not repeated in the reply text.
   const turn = { id: crypto.randomUUID(), user_text: text, reply, at: new Date().toISOString(), source: source === "on_device" ? "on_device" : "snapshot",
                  draft_id: draft?.id || null };
   await OfflineTurns.add(conversationId, turn);
   askNotifyPermission();
-  log("turn.offline", { source, intent: out?.intent || null, failure, ms: Math.round(performance.now() - t0), snapshot: !!snap });
+  log("turn.offline", { source, intent: out?.intent || null, failure, lang: wrote, ms: Math.round(performance.now() - t0), snapshot: !!snap });
   track("offline_turn", { source, intent: out?.intent || "none" });
-  return { offline: true, reply, plan_ids: [], source, draft, snapshot_at: snap?.taken_at || null, conversation_id: conversationId };
+  return { offline: true, reply, plan_ids: [], source, draft, failure, snapshot_at: snap?.taken_at || null, conversation_id: conversationId };
+}
+function langLabel(code, uiLang) {
+  try { return new Intl.DisplayNames([uiLang], { type: "language" }).of(code) || code; } catch { return code; }
 }
 
 /* ---------------- rolling summary (hybrid routing) ---------------- */
-async function summarize(job, conversationId) {
+async function summarize(job, conversationId, lang) {
   if (!job || !H.ai || !isOnline()) return;
   const lines = job.messages.map((m) => `${m.role}: ${m.content}`).join("\n").slice(-12000);
   const prompt = `Update this running summary of a conversation between a user and Dora, a cloud engineering assistant.
 Keep facts: goals, chosen accounts and regions, resources, plan numbers and outcomes, preferences and open questions.
-Use at most 180 words, in the language of the conversation. Output only the summary.
+Use at most 180 words, in the language of the conversation${nanoLang(lang) ? ` (${LANG_NAMES[nanoLang(lang)]})` : ""}. Output only the summary.
 
 PREVIOUS SUMMARY
 ${job.previous || "(none)"}
@@ -607,10 +812,11 @@ NEW MESSAGES
 ${lines}`;
   const t0 = performance.now();
   try {
-    const resp = (await hybridModel().generateContent(prompt)).response;
+    const resp = (await summaryModel(lang).generateContent(prompt)).response;
     const text = textOf(resp).trim();
-    if (!text) return;
     const src = resp.inferenceSource === "on_device" ? "on_device" : "in_cloud";
+    metric("summary", { source: src, lang: baseLang(lang), ms: Math.round(performance.now() - t0) });
+    if (!text) return;
     await api("/hybrid/summary", { method: "POST", body: { conversation_id: conversationId, through: job.through, summary: text.slice(0, 4000), inference_source: src } });
     log("summary", { source: src, ms: Math.round(performance.now() - t0) });
   } catch (e) { log("summary.failed", { code: e.code || classify(e) }); }
@@ -618,25 +824,43 @@ ${lines}`;
 const idle = (f) => (window.requestIdleCallback ? requestIdleCallback(f, { timeout: 5000 }) : setTimeout(f, 1500));
 
 /* ---------------- public: one chat turn ---------------- */
-export async function turn({ text, conversationId, attachmentIds = [], onStep, onDelta, signal, lang }) {
+// lang: the UI / reply language. contentLang: the language detected in the text itself (defaults to lang).
+export async function turn({ text, conversationId, attachmentIds = [], onStep, onDelta, signal, lang, contentLang }) {
   lang = lang || I18n.lang();
+  contentLang = contentLang || lang;
+  const t0 = performance.now();
   if (H.net === "reconnecting") await tick();
-  if (!isOnline()) return offlineTurn({ text, conversationId, lang });
+  if (!isOnline()) return offlineTurn({ text, conversationId, lang, contentLang, signal });
   try { await H.ready; } catch (e) { throw new DoraError("ai_unavailable", e?.detail || e?.message); }
-  const start = await api("/hybrid/turn/start", { method: "POST", signal, body: { message: text, conversation_id: conversationId, attachment_ids: attachmentIds, locale: lang } });
-  const deep = BUILD_RE.test(text) || attachmentIds.length > 0;
+  if (signal?.aborted) throw cancelled();
+  const start = await api("/hybrid/turn/start", { method: "POST", signal, body: { message: text, conversation_id: conversationId, attachment_ids: attachmentIds, locale: lang, content_lang: baseLang(contentLang) } });
+  const startMs = Math.round(performance.now() - t0);
+  const deep = isBuildRequest(text) || attachmentIds.length > 0;
   let r;
-  try { r = await cloudTurn(start, { onStep, onDelta, signal, deep }); }
+  try { r = await cloudTurn(start, { onStep, onDelta, signal, deep, t0 }); }
   catch (e) {
-    if (!navigator.onLine) { setNet("offline"); throw new DoraError("offline", e.message, { conversationId: start.conversation_id }); }
+    if (e?.code !== "cancelled" && !navigator.onLine) { setNet("offline"); throw new DoraError("offline", e.message, { conversationId: start.conversation_id, partial: e.partial }); }
+    if (e?.code === "app_check") { H.ac.observed = "rejected"; H.appCheck = appCheckState().state; emit(); }
+    metric("cloud", { ok: false, code: e?.code || classify(e), start_api_ms: startMs, total_ms: Math.round(performance.now() - t0) });
     throw Object.assign(e instanceof DoraError ? e : new DoraError(classify(e), e?.message), { conversationId: start.conversation_id });
   }
+  // A successful cloud call without an App Check provider proves enforcement is off for this API.
+  if (H.ac.observed !== "rejected") { H.ac.observed = H.ac.provider === "none" ? "accepted_without_token" : "accepted_with_token"; H.appCheck = appCheckState().state; }
   track("cloud_turn", { plans: r.planIds.length, model: r.model });
-  const fin = await api("/hybrid/turn/finish", { method: "POST", body: {
-    conversation_id: start.conversation_id, turn_id: start.turn_id, user_text: start.user_text, reply: r.reply || "…", plan_ids: r.planIds,
-    attachment_ids: attachmentIds, inference_source: r.source === "on_device" ? "on_device" : "in_cloud", notice: start.notice } });
-  if (fin.summarize) idle(() => summarize(fin.summarize, fin.conversation_id));
-  return { ...fin, source: r.source, model: r.model };
+  const tf = performance.now();
+  let fin;
+  try {
+    fin = await api("/hybrid/turn/finish", { method: "POST", body: {
+      conversation_id: start.conversation_id, turn_id: start.turn_id, user_text: start.user_text, reply: r.reply || "…", plan_ids: r.planIds,
+      attachment_ids: attachmentIds, inference_source: r.source === "on_device" ? "on_device" : "in_cloud", notice: start.notice } });
+  } catch (e) {
+    // The answer was generated but could not be saved: show it, and say it was not saved.
+    throw Object.assign(e, { partial: r.reply, conversationId: start.conversation_id, planIds: r.planIds });
+  }
+  const timing = { ...r.timing, start_api_ms: startMs, finish_api_ms: Math.round(performance.now() - tf), total_ms: Math.round(performance.now() - t0) };
+  metric("cloud", { ok: true, model: r.model, ...timing });
+  if (fin.summarize) idle(() => summarize(fin.summarize, fin.conversation_id, contentLang));
+  return { ...fin, source: r.source, model: r.model, timing };
 }
 
 // Save a request as a draft without asking any model (used from error cards: quota, overload, offline).
@@ -653,22 +877,34 @@ export function event(name) {
 }
 
 // Diagnostics page: run one tiny request through a given routing mode and report where it actually ran.
-export async function selfTest(kind) {
-  await H.ready;
+export async function selfTest(kind, { lang = I18n.lang() } = {}) {
+  try { await H.ready; } catch (e) { return { ok: false, kind, code: "ai_unavailable" }; }
   const t0 = performance.now();
   try {
-    let model;
-    if (kind === "cloud") model = cloudModel(modelName("fast"));
-    else if (kind === "device") {
-      if ((await refreshDevice()) !== "available") return { ok: false, code: "device_model_unavailable", state: H.device.state };
-      model = H.mods.getGenerativeModel(H.ai, { mode: H.mods.InferenceMode.ONLY_ON_DEVICE });
-    } else model = hybridModel();
-    const resp = (await model.generateContent("Reply with the single word OK.")).response;
+    let model, prompt = "Reply with the single word OK.";
+    if (kind === "cloud") {
+      if (!isOnline()) return { ok: false, kind, code: "offline" };
+      model = cloudModel(modelName("fast"));
+    } else if (kind === "device") {
+      const l = nanoLang(lang) || NANO_SYSTEM_LANG;
+      const st = await refreshDevice(l);
+      if (st !== "available") return { ok: false, kind, lang: l, code: st === "language_unsupported" ? "device_language_unsupported" : "device_model_unavailable", state: st };
+      const g = await nanoGenerate(l, prompt);
+      const r = { ok: true, kind, lang: l, inferenceSource: g.source, text: g.text.slice(0, 40), first_chunk_ms: g.first_chunk_ms, ms: g.total_ms };
+      metric("selftest", r); log("selftest", r); return r;
+    } else {
+      if (!isOnline()) return { ok: false, kind, code: "offline" };
+      model = summaryModel(lang);
+    }
+    const resp = (await model.generateContent(prompt)).response;
     const r = { ok: true, kind, inferenceSource: resp.inferenceSource || null, text: textOf(resp).slice(0, 40), ms: Math.round(performance.now() - t0) };
-    log("selftest", r);
+    if (kind === "cloud" && H.ac.observed !== "rejected") { H.ac.observed = H.ac.provider === "none" ? "accepted_without_token" : "accepted_with_token"; H.appCheck = appCheckState().state; }
+    metric("selftest", r); log("selftest", r);
     return r;
   } catch (e) {
-    const r = { ok: false, kind, code: classify(e), message: String(e.message || e).slice(0, 300), ms: Math.round(performance.now() - t0) };
+    const code = kind === "device" ? classifyDevice(e) : classify(e);
+    if (code === "app_check") { H.ac.observed = "rejected"; H.appCheck = appCheckState().state; }
+    const r = { ok: false, kind, code, message: String(e.message || e).slice(0, 300), ms: Math.round(performance.now() - t0) };
     log("selftest", r);
     return r;
   }
@@ -696,7 +932,7 @@ async function tick() {
   else if (!navigator.onLine) { H.fails = 2; setNet("offline"); }
   else { H.fails++; setNet(H.fails >= 2 ? "offline" : H.net === "offline" ? "offline" : "reconnecting"); }
   clearTimeout(H.timer); H.timer = setTimeout(tick, H.net === "online" ? 15000 : 5000);
-  if (isOnline() && localStorage.t) {
+  if (isOnline() && localStorage.t && H.started) {
     const last = H.snap.created_at ? new Date(H.snap.created_at).getTime() : 0;
     if (!last) Snapshots.take("first");
     else if (Date.now() - last > snapshotMinutes() * 60000) Snapshots.take("interval");
@@ -705,27 +941,32 @@ async function tick() {
 async function syncOffline() {
   const out = [];
   for (const k of await OfflineTurns.keys()) {
-    const turns = await OfflineTurns.list(k === "new" ? null : k);
-    if (!turns.length) { await OfflineTurns.clear(k === "new" ? null : k); continue; }
+    const cid = k === "new" ? null : k;
+    const turns = await OfflineTurns.list(cid);
+    if (!turns.length) { await OfflineTurns.clear(cid); continue; }
     try {
-      const r = await api("/hybrid/offline/sync", { method: "POST", body: { conversation_id: k === "new" ? null : +k, turns } });
-      await OfflineTurns.clear(k === "new" ? null : k);
+      const r = await api("/hybrid/offline/sync", { method: "POST", body: { conversation_id: cid === null ? null : +cid, turns } });
+      await OfflineTurns.drop(cid, turns.map((t) => t.id));
       // drafts written in a brand-new offline chat now belong to the chat the server just created
-      if (k === "new") {
-        const ds = await Drafts.list();
-        ds.forEach((d) => { if (!d.conversation_id) d.conversation_id = r.conversation_id; });
-        await Drafts.save(ds);
-      }
+      if (k === "new") await Drafts.update((ds) => { ds.forEach((d) => { if (!d.conversation_id) d.conversation_id = r.conversation_id; }); });
       out.push({ from: k, conversation_id: r.conversation_id, saved: r.saved });
     } catch (e) { log("sync.failed", { conversation: k, code: e.code || classify(e) }); }
   }
   if (out.length) log("sync", { chats: out.length, turns: out.reduce((a, x) => a + x.saved, 0) });
   return out;
 }
-async function onReconnect(was) {
+// Single flight: the browser "online" event, the health probe and boot can all trigger this at once.
+function onReconnect(was) {
+  if (!H.reconnecting) H.reconnecting = doReconnect(was).catch((e) => log("reconnect.failed", { code: e?.code || classify(e) })).finally(() => { H.reconnecting = null; });
+  return H.reconnecting;
+}
+async function doReconnect(was) {
+  if (!localStorage.t || !H.uid) return;
+  const uid = H.uid;
   const before = await Snapshots.latest().catch(() => null);
   const synced = await syncOffline();
   const r = await Snapshots.take("reconnect", { force: true });
+  if (H.uid !== uid) return; // signed out or switched user meanwhile
   const diff = before && r?.snapshot ? diffSnapshots(before, r.snapshot) : null;
   const drafts = await Drafts.list();
   if (synced.length) window.dispatchEvent(new CustomEvent("dora:synced", { detail: { synced } }));
@@ -740,15 +981,18 @@ function askNotifyPermission() {
   try { if ("Notification" in window && Notification.permission === "default") Notification.requestPermission(); } catch {}
 }
 
+let visibilityHooked = false;
 export async function start(user) {
-  if (H.uid === (user && user.id) && H.started) return;
-  H.uid = user && user.id; H.started = true;
+  const uid = (user && user.id) || null;
+  if (H.uid === uid && H.started) return;
+  // A different user (or the first start): never carry the previous user's snapshot state over.
+  H.uid = uid; H.started = true; H.snap = SNAP_DEFAULT(); H.lastSnapTry = 0;
   Object.assign(H.snap, (await kvGet(key("snapmeta")).catch(() => null)) || {});
   H.snap.available_offline = !!(await kvGet(key("snap:current")).catch(() => null));
   emit();
   refreshDevice();
   tick();
-  document.addEventListener("visibilitychange", () => { if (!document.hidden) tick(); });
+  if (!visibilityHooked) { visibilityHooked = true; document.addEventListener("visibilitychange", () => { if (!document.hidden && H.started) tick(); }); }
   if (isOnline()) {
     Snapshots.restore();
     if ((await Drafts.list()).length || (await OfflineTurns.keys()).length) onReconnect("boot");
@@ -756,8 +1000,12 @@ export async function start(user) {
 }
 export async function signOut() {
   await Snapshots.clear();
+  for (const k of [...await OfflineTurns.keys()]) await OfflineTurns.clear(k === "new" ? null : k);
   for (const k of ["drafts", "chats", "chatbodies", "aes"]) await kvDel(key(k));
-  for (const k of await OfflineTurns.keys()) await OfflineTurns.clear(k === "new" ? null : k);
+  keyCache.delete(key("aes")); // the in-memory key must go with the stored one
+  clearTimeout(H.timer); H.timer = null;
+  H.started = false; H.uid = null; H.snap = SNAP_DEFAULT(); H.lastSnapTry = 0;
+  emit();
 }
 
 window.addEventListener("online", () => { if (H.net === "offline") setNet("reconnecting"); tick(); });
@@ -767,5 +1015,6 @@ H.ready.catch(() => {});
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js", { scope: "/" }).catch((e) => console.warn("sw", e));
 
 window.DoraHybrid = { turn, start, onStatus, isOnline, enableOfflineAI, Snapshots, Drafts, OfflineTurns, ChatCache, diffSnapshots,
-                      signOut, saveDraft, event, classify, diagnostics, selfTest, pendingReconnect, DoraError };
+                      signOut, saveDraft, event, classify, classifyDevice, diagnostics, latency, metric, appCheckState, selfTest,
+                      pendingReconnect, deviceLanguages, nanoLang, nanoOptions, NANO_LANGS, isBuildRequest, DoraError };
 window.dispatchEvent(new Event("dora:hybrid-ready"));

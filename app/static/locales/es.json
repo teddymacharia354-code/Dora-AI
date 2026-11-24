@@ -110,5 +110,10 @@
  "nav.see_all": "Ver todo...",
  "chat.you": "Tú",
  "chat.no_account": "Ninguna cuenta conectada",
- "chat.meta": "Activo • Creado {when}"
+ "chat.meta": "Activo • Creado {when}",
+ "offline.lang_unsupported": "La asistencia sin conexión no está disponible en {language} en este dispositivo: Gemini Nano admite inglés, español, japonés, alemán y francés. Guardé tu solicitud como borrador. Cuando vuelvas a estar en línea, Dora te ofrecerá enviarla a Gemini en la nube.",
+ "error.cancelled": "Detenido. No se cambió nada más.",
+ "error.device_model_unavailable": "El modelo del dispositivo no está disponible en este momento.",
+ "error.device_language_unsupported": "El modelo del dispositivo no admite este idioma. Gemini en la nube podrá responder cuando estés en línea.",
+ "error.device_error": "El modelo del dispositivo no pudo generar una respuesta."
 }

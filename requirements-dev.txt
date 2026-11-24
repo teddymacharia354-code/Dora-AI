@@ -1,0 +1,4 @@
+# Test-only dependencies (not needed to run Dora).
+pytest>=8
+httpx
+playwright>=1.50   # browser tests: pip install -r requirements-dev.txt && python -m playwright install chromium

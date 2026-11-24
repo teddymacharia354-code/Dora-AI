@@ -73,7 +73,9 @@ export function guess(text) {
 
 let detectorUnavailable = false; // checked once per page load
 let detector = null;
-async function chromeDetect(text) {
+// Raw language of the text (any BCP 47 base code, not limited to Dora's UI languages). Used to decide whether
+// Gemini Nano can answer offline; a language Dora's UI does not translate is still reported as itself.
+async function rawDetect(text) {
   try {
     if (typeof LanguageDetector === "undefined") return null;
     if (!detector) {
@@ -82,9 +84,19 @@ async function chromeDetect(text) {
       detector = await LanguageDetector.create();
     }
     const [top] = await detector.detect(text);
-    return top && top.confidence > 0.7 ? pick(top.detectedLanguage) : null;
+    return top && top.confidence > 0.7 ? base(top.detectedLanguage) : null;
   } catch { return null; }
 }
+const SCRIPTS = [[/[\u3040-\u30ff]/, "ja"], [/[\uac00-\ud7af]/, "ko"], [/[\u4e00-\u9fff]/, "zh"], [/[\u0400-\u04ff]/, "ru"],
+                 [/[\u0600-\u06ff]/, "ar"], [/[\u0900-\u097f]/, "hi"], [/[\u0e00-\u0e7f]/, "th"], [/[\u0370-\u03ff]/, "el"]];
+export async function detect(text) {
+  const t = String(text || "");
+  const chrome = await rawDetect(t);
+  if (chrome) return chrome;
+  for (const [re, l] of SCRIPTS) if (re.test(t)) return l; // kana before Han: Japanese text usually mixes both
+  return guess(t) || lang();
+}
+async function chromeDetect(text) { return pick(await rawDetect(text)); }
 
 // Call with each message the user sends. Returns the language to use for Dora's own notices about that message.
 export async function observe(text) {
@@ -108,7 +120,7 @@ export function ago(iso, l = lang()) {
 export function names() { return SUPPORTED.map((l) => ({ code: l, name: (dicts[l] && dicts[l]._name) || l })); }
 export async function loadAll() { await Promise.all(SUPPORTED.map(load)); }
 
-const I18n = { SUPPORTED, t, lang, chosen, setLang, ready, observe, guess, ago, onChange, names, loadAll };
+const I18n = { SUPPORTED, t, lang, chosen, setLang, ready, observe, detect, guess, ago, onChange, names, loadAll };
 window.DoraI18n = I18n;
 window.dispatchEvent(new Event("dora:i18n-ready"));
 export default I18n;

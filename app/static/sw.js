@@ -1,6 +1,6 @@
 // Dora service worker: lets the app open with no connection (offline mode).
 // API calls are never cached; the app shell and the Firebase SDK modules are.
-const CACHE = "dora-shell-v2";
+const CACHE = "dora-shell-v3";
 const FB = "https://www.gstatic.com/firebasejs/13.4.0/";
 const LOCALES = ["en", "fr", "it", "sw", "es", "de", "pt"].map((l) => `/static/locales/${l}.json`);
 const SHELL = ["/", "/static/hybrid.js", "/static/i18n.js", "/static/dora-icon.png", "/static/dora-wolf.js", "/manifest.webmanifest", ...LOCALES,

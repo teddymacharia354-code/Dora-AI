@@ -1,7 +1,8 @@
 # What you must create (production)
 
 Everything below is created by you; Dora only needs the connection details. For local development none of it is
-needed: `docker compose up --build -d` starts Postgres and MinIO (a local S3) for you.
+needed: `docker compose up --build -d` starts Postgres for you. S3 is off by default (file uploads report that storage is not
+configured and snapshots are stored in Postgres); set the `S3_*` variables to use a bucket.
 
 ## 1. RDS Postgres (chats, memories, plans, state, audit)
 - Engine PostgreSQL 16, instance `db.t4g.medium` or larger, **Multi-AZ**, storage encrypted (KMS), gp3, autoscaling on.

@@ -15,7 +15,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import delete, update
 from sqlalchemy.orm import Session
 from . import agent, bindings, memory, models, secretscan, snapshots
-from .config import settings
+from .config import SUPPORTED_CLOUD_MODELS, settings
 from .db import get_db
 from .memwindow import title_from
 from .security import current_user
@@ -30,8 +30,11 @@ MAX_TOOL_CALLS_PER_TURN = 24
 @router.get("/config")
 def config():
     s = settings
-    # Debug tokens are supplied by localhost browsers only; never expose server-side token material.
-    appcheck = {"enterprise_key": s.appcheck_recaptcha_enterprise_key, "v3_key": s.appcheck_recaptcha_v3_key}
+    # Site keys are public identifiers. Debug tokens are supplied by localhost browsers only; the server never
+    # returns any token. "enforcement" is the declared console state, so the client can tell an intentionally
+    # disabled App Check apart from a broken one.
+    appcheck = {"enterprise_key": s.appcheck_recaptcha_enterprise_key, "v3_key": s.appcheck_recaptcha_v3_key,
+                "enforcement": s.appcheck_enforcement}
     return {
         "firebase": {"apiKey": s.firebase_api_key, "authDomain": s.firebase_auth_domain,
                      "projectId": s.firebase_project_id, "storageBucket": s.firebase_storage_bucket,
@@ -40,6 +43,7 @@ def config():
         "appcheck": appcheck,
         "cloud_model": s.cloud_model,
         "cloud_model_deep": s.cloud_model_deep,
+        "models_allowed": list(SUPPORTED_CLOUD_MODELS),
         "snapshot_minutes": s.snapshot_minutes,
         "tools": gemini_tools(),
     }
@@ -126,6 +130,7 @@ class StartIn(BaseModel):
     conversation_id: int | None = None
     attachment_ids: list[int] = []
     locale: str = Field(default="", max_length=20, pattern=r"^[A-Za-z-]*$")
+    content_lang: str = Field(default="", max_length=20, pattern=r"^[A-Za-z-]*$")
 
 
 @router.post("/turn/start")
@@ -145,9 +150,10 @@ def turn_start(b: StartIn, u: models.User = Depends(current_user), db: Session =
             atts.append(att)
     db.commit()
     system, history, turn = agent.prepare_turn(db, u, conv, text, atts)
-    if b.locale:
-        system += (f"\n\nThe customer's app language is '{b.locale}'. Reply in the language of their latest message; "
-                   "if it is unclear, use the app language.")
+    if b.locale or b.content_lang:
+        wrote = f" Their latest message appears to be in '{b.content_lang}'." if b.content_lang else ""
+        system += (f"\n\nThe customer's app language is '{b.locale or b.content_lang}'.{wrote} Always reply in the language "
+                   "of their latest message; if it is unclear, use the app language.")
     db.execute(delete(models.HybridTurnUsage).where(models.HybridTurnUsage.created < datetime.now(timezone.utc) - timedelta(days=1)))
     turn_id = str(uuid.uuid4())
     db.add(models.HybridTurnUsage(id=turn_id, user_id=u.id, conversation_id=conv.id, calls=0))

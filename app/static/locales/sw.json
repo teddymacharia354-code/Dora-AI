@@ -110,5 +110,10 @@
  "nav.see_all": "Ona yote...",
  "chat.you": "Wewe",
  "chat.no_account": "Hakuna akaunti iliyounganishwa",
- "chat.meta": "Hai • Imeundwa {when}"
+ "chat.meta": "Hai • Imeundwa {when}",
+ "offline.lang_unsupported": "Usaidizi bila mtandao haupatikani kwa {language} kwenye kifaa hiki: Gemini Nano inaauni Kiingereza, Kihispania, Kijapani, Kijerumani na Kifaransa. Nimehifadhi ombi lako kama rasimu. Ukirudi mtandaoni, Dora itakupa nafasi ya kulituma kwa Gemini ya wingu.",
+ "error.cancelled": "Imesimamishwa. Hakuna kingine kilichobadilishwa.",
+ "error.device_model_unavailable": "Modeli ya kwenye kifaa haipatikani kwa sasa.",
+ "error.device_language_unsupported": "Modeli ya kwenye kifaa haiauni lugha hii. Gemini ya wingu itajibu ukiwa mtandaoni.",
+ "error.device_error": "Modeli ya kwenye kifaa imeshindwa kutoa jibu."
 }

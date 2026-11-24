@@ -1,3 +1,25 @@
+# Dora v5: PR #5 review fixes
+
+## Languages
+- Gemini Nano uses only the Prompt API's supported languages (en, es, ja, de, fr). `NANO_LANGS`, `nanoLang()`, `expectedInputs` and `expectedOutputs` now agree; the same options go to `availability()` and `create()`. Unsupported languages are never mapped to English: Dora explains that on-device AI does not support the language, saves a draft and offers cloud Gemini on reconnect. Availability is checked per language.
+- Cloud replies follow the language of the latest message (`content_lang`). Language detection uses Chrome's LanguageDetector, then script detection, then a heuristic.
+
+## App Check
+- New `APPCHECK_ENFORCEMENT` declaration and diagnostics states (disabled, not_configured, active, enforced, misconfigured, unverified). Missing reCAPTCHA keys with enforcement declared off is reported as intentionally disabled, not as an error. One token probe records only ok or the error code; tokens are never stored or shown.
+
+## Models
+- Model IDs are validated against `SUPPORTED_CLOUD_MODELS` (checked against the Firebase AI Logic model list on 24 Nov 2026) on the server and for Remote Config values in the browser. Fallback only goes to a distinct valid model. `model_not_found` is classified before overload and shown as a clear localized error.
+
+## Latency
+- Real measurements for cloud (start, first chunk, first text, model, total), Nano (availability, first chunk, total), UI (first visible, done), initialisation steps and Nano download, with last/median/p95. Timeouts are reported separately as limits.
+
+## Reliability and security
+- Per-key locks for drafts, offline turns and the chat cache; single-flight reconnect; sync drops only the synced turn ids; uid re-checked after awaits in snapshot take/restore; sign-out clears key cache and timers. Stop produces a "cancelled" result with the partial text and a retry. Diagnostics event names can no longer be overwritten by event data.
+- S3 snapshot objects are Fernet-encrypted before upload (legacy plaintext still restores). docker-compose no longer defaults to a bucket name or fake credentials.
+
+## Tests and docs
+- 9 new backend tests (botocore Stubber S3 tests, App Check declaration, model allowlist, content language). New opt-in Playwright suite `tests/browser` (27 tests, simulated Nano and Gemini). TESTING.md rewritten without MinIO; device-only tests listed separately.
+
 # Dora v4: genuine hybrid AI
 
 ## AI routing
@@ -34,7 +56,7 @@ digest required) all behave as before. GitHub repo integration is still NOT buil
 | File | Change |
 |---|---|
 | `Dockerfile` | OpenTofu binary instead of Terraform 1.9.8 (BSL). `TERRAFORM_BIN=tofu`. |
-| `docker-compose.yml` | + MinIO (dev S3) and its bucket init; S3/tofu env. `docker compose up --build -d` unchanged. |
+| `docker-compose.yml` | S3/tofu env (MinIO was removed in v5; S3 is off by default locally). `docker compose up --build -d` unchanged. |
 | `.env.example` | + S3, agent, OAuth settings. |
 | `config.py` | + S3, memory, OAuth, agent settings. |
 | `models.py` | + columns (user name/defaults, account owner/shared, chat title/pin/binding/summary, plan provider/region/hash_v, artifact assets/S3 keys, workspace region); + tables attachments, memories, resources, templates. |

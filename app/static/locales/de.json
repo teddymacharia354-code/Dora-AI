@@ -110,5 +110,10 @@
  "nav.see_all": "Alle anzeigen...",
  "chat.you": "Du",
  "chat.no_account": "Kein Konto verbunden",
- "chat.meta": "Aktiv • Erstellt {when}"
+ "chat.meta": "Aktiv • Erstellt {when}",
+ "offline.lang_unsupported": "Offline-Hilfe ist auf diesem Gerät für {language} nicht verfügbar: Gemini Nano unterstützt Englisch, Spanisch, Japanisch, Deutsch und Französisch. Ich habe deine Anfrage als Entwurf gespeichert. Sobald du wieder online bist, bietet Dora an, sie an Cloud-Gemini zu senden.",
+ "error.cancelled": "Gestoppt. Sonst wurde nichts geändert.",
+ "error.device_model_unavailable": "Das Modell auf dem Gerät ist gerade nicht verfügbar.",
+ "error.device_language_unsupported": "Das Modell auf dem Gerät unterstützt diese Sprache nicht. Cloud-Gemini kann antworten, sobald du online bist.",
+ "error.device_error": "Das Modell auf dem Gerät konnte keine Antwort erzeugen."
 }

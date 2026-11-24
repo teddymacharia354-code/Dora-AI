@@ -14,7 +14,7 @@ import json
 from datetime import datetime, timezone
 from sqlalchemy import inspect as sa_inspect
 from . import aws, azure_cloud, bindings, gcp_cloud, models, secretscan, storage
-from .security import decrypt_json, encrypt_json
+from .security import decrypt_bytes, decrypt_json, encrypt_bytes, encrypt_json
 
 VERSION = 2
 SNAPSHOT_TARGETS = {
@@ -204,7 +204,10 @@ def store(db, u, snap: dict, reason: str) -> dict:
     location, key, enc = "db", None, None
     if storage.enabled():
         try:
-            key = storage.put(stable_key(u), data, "application/json")  # atomic replace of the same key
+            # Encrypted with the server's Fernet key before upload (defence in depth on top of bucket SSE), and a
+            # single PUT to the same key: S3 replaces the object atomically, so a failed upload leaves the
+            # previous snapshot in place.
+            key = storage.put(stable_key(u), encrypt_bytes(data).encode(), "application/octet-stream")
             location = "s3"
         except storage.StorageError as e:
             raise SnapshotStoreError("snapshot_upload_failed", str(e))
@@ -224,10 +227,18 @@ def store(db, u, snap: dict, reason: str) -> dict:
     return {"changed": True, "stored_at": iso(stored_at), "location": location}
 
 
+def _decode(raw: bytes) -> dict:
+    """S3 objects are Fernet tokens; objects written before encryption was added are plain JSON."""
+    raw = raw.strip()
+    if raw[:1] == b"{":
+        return json.loads(raw.decode())
+    return json.loads(decrypt_bytes(raw.decode()))
+
+
 def load(db, u) -> dict | None:
     row = current(db, u)
     if not row:
         return None
     if row.location == "s3" and row.s3_key:
-        return json.loads(storage.get(row.s3_key).decode())
+        return _decode(storage.get(row.s3_key))
     return decrypt_json(row.data_enc) if row.data_enc else None

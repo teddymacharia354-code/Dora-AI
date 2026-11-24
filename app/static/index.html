@@ -906,20 +906,22 @@ async function send(retry){const ta=$("#in");const t=retry?retry.text:ta.value.t
  const m=$("#msgs");$(".empty")&&$(".empty").remove();
  if(!retry)m.append(youEl(text,null,files)); // the user's message appears immediately
  const w=retry?retry.el:doraEl("",null,true);if(retry){w.querySelector(".t").innerHTML=`<span class="spin"></span>${esc(tr("status.thinking"))}`;w.querySelector(".ecard")?.remove()}else m.append(w);
- m.scrollTop=m.scrollHeight;const H=await hyb();const lang=await window.DoraI18n.observe(text);
- const ctl=new AbortController();SENDING=ctl;setSendBtn(true);const conv=CONV;let streamed=false,stick=true;
+ m.scrollTop=m.scrollHeight;const t0=performance.now();const H=await hyb();const lang=await window.DoraI18n.observe(text);const contentLang=await window.DoraI18n.detect(text);
+ const ctl=new AbortController();SENDING=ctl;setSendBtn(true);const conv=CONV;let streamed=false,stick=true,firstVis=null;
  m.onscroll=()=>{stick=m.scrollHeight-m.scrollTop-m.clientHeight<80};
  try{
-  const d=await H.turn({text,conversationId:conv&&conv.id,attachmentIds:ids,signal:ctl.signal,lang,
+  const d=await H.turn({text,conversationId:conv&&conv.id,attachmentIds:ids,signal:ctl.signal,lang,contentLang,
    onStep:n=>{if(streamed)return;const x=w.querySelector(".t");if(x)x.innerHTML='<span class="spin"></span>'+esc(lang==="en"?tr("status.step",{tool:STEP[n]||n}):tr("status.working"))},
-   onDelta:txt=>{streamed=true;w.querySelector(".t").innerHTML=fmt(txt)+'<span class="caret"></span>';if(stick)m.scrollTop=m.scrollHeight}});
+   onDelta:txt=>{if(firstVis===null)firstVis=Math.round(performance.now()-t0);streamed=true;w.querySelector(".t").innerHTML=fmt(txt)+'<span class="caret"></span>';if(stick)m.scrollTop=m.scrollHeight}});
+  // measured from the click/Enter to the first visible streamed text and to the finished reply
+  H.metric("ui",{first_visible_ms:firstVis,done_ms:Math.round(performance.now()-t0),offline:!!d.offline});
   if(CONV!==conv)return; // the user switched chats; the reply is saved in its own chat
   w.querySelector(".t").innerHTML=fmt(d.reply);
   if(d.offline){w.querySelector(".h").insertAdjacentHTML("beforeend",`<span class="src no">${esc(tr("offline.badge"))}</span>`);if(d.draft)w.insertAdjacentHTML("beforeend",draftCard(d.draft))}
   else{if(!CONV.id)CONV.id=d.conversation_id;CONV.title=d.title;CONV.context=d.context;$("#ct").textContent=d.title||tr("chat.new");$("#ctxb").innerHTML=ctxLabel();
    d.plan_ids.forEach(id=>m.append(planEl(id)));if(location.hash!=="#/chat/"+CONV.id)history.replaceState(null,"","#/chat/"+CONV.id);refreshLists();refreshCtx()}
   if(stick)m.scrollTop=m.scrollHeight}
- catch(e){const code=e.code||H.classify(e);if(e.conversationId&&CONV===conv&&!CONV.id){CONV.id=e.conversationId;refreshLists()}
+ catch(e){const code=e.code||H.classify(e);H.metric("ui",{first_visible_ms:firstVis,done_ms:Math.round(performance.now()-t0),error:code});if(e.conversationId&&CONV===conv&&!CONV.id){CONV.id=e.conversationId;refreshLists()}
   w.querySelector(".t").innerHTML=e.partial?fmt(e.partial):"";w.append(errorCard(code,e,{text,ids,el:w,lang}))}
  finally{SENDING=null;setSendBtn(false)}}
 function setSendBtn(busy){const b=$("#send");if(!b)return;b.classList.toggle("stop",busy);b.setAttribute("aria-label",busy?tr("action.stop"):"Send");
@@ -927,9 +929,9 @@ function setSendBtn(busy){const b=$("#send");if(!b)return;b.classList.toggle("st
  b.onclick=busy?()=>SENDING&&SENDING.abort():()=>send()}
 // Errors are explained in the user's language with what they can do next. Dora never invents an answer.
 function errorCard(code,e,ctx){const L=ctx.lang;const c=document.createElement("div");c.className="ecard";
- const canRetry=!["app_check","api_not_enabled","model_not_found","safety_blocked","auth_expired"].includes(code)&&!e.cancelled;
- const canDraft=["offline","network","timeout","quota_exhausted","rate_limited","overloaded","server_error","ai_unavailable","unknown"].includes(code);
- const msg=e.cancelled?"":DoraI18n.t("error."+code,{},L);
+ const canRetry=!["app_check","api_not_enabled","model_not_found","safety_blocked","auth_expired","device_language_unsupported"].includes(code);
+ const canDraft=["offline","network","timeout","quota_exhausted","rate_limited","overloaded","server_error","ai_unavailable","model_not_found","device_model_unavailable","device_error","unknown"].includes(code);
+ const msg=DoraI18n.t("error."+code,{},L);
  c.innerHTML=`${msg?`<div class="emsg">${esc(msg)}</div>`:""}<div class="row" style="margin-top:8px;gap:8px;flex-wrap:wrap">
   ${canRetry?`<button class="sm-btn p" data-a="retry">${esc(DoraI18n.t("action.retry",{},L))}</button>`:""}
   ${code==="offline"?`<button class="sm-btn" data-a="offline">${esc(DoraI18n.t("action.continue_offline",{},L))}</button>`:""}
@@ -1100,24 +1102,40 @@ async function pAudit(el){const a=await api("/audit");el.innerHTML=`<h1>Activity
 
 // Developer and judge view: where inference actually ran, App Check, model names, snapshot states and latency.
 async function pDiag(el){const H=await hyb();let cfg={};try{cfg=await api("/hybrid/config")}catch{}
- const draw=()=>{const d=H.diagnostics();const row=(k,v)=>`<tr><td>${esc(k)}</td><td><code>${esc(v==null?"-":typeof v==="object"?JSON.stringify(v):String(v))}</code></td></tr>`;
+ const latRows=L=>{const f=st=>st?`${st.last??"-"} / ${st.median} / ${st.p95} (n=${st.n})`:"no samples";const out=[];
+  const add=(label,st)=>out.push(`<tr><td>${esc(label)}</td><td><code>${esc(f(st))}</code></td></tr>`);
+  add("UI: send to first visible text",L.ui.first_visible_ms);add("UI: send to finished reply",L.ui.done_ms);
+  add("Cloud: turn/start API",L.cloud.start_api_ms);add("Cloud: time to first chunk",L.cloud.first_chunk_ms);add("Cloud: time to first text",L.cloud.first_text_ms);
+  add("Cloud: Gemini streaming time (all steps)",L.cloud.model_ms);add("Cloud: tool execution time",L.cloud.tool_ms);add("Cloud: turn/finish API",L.cloud.finish_api_ms);add("Cloud: total turn",L.cloud.total_ms);
+  add("Nano: availability check",L.nano.availability_ms);add("Nano: time to first chunk",L.nano.first_chunk_ms);add("Nano: total answer",L.nano.total_ms);
+  add("Summary on device",L.summary.on_device_ms);add("Summary in cloud",L.summary.in_cloud_ms);return out.join("")};
+ const draw=()=>{const d=H.diagnostics();const ac=d.appCheck;const row=(k,v)=>`<tr><td>${esc(k)}</td><td><code>${esc(v==null?"-":typeof v==="object"?JSON.stringify(v):String(v))}</code></td></tr>`;
   el.innerHTML=`<h1>Diagnostics</h1><p class="mut">Technical details for developers and judges. Nothing here is shown in normal chat.</p>
   <div class="card"><h3 style="margin-top:0">Inference routing</h3><table class="kv sm">
   ${row("Online chat","Firebase AI Logic, InferenceMode.ONLY_IN_CLOUD, streamed, function calling")}
   ${row("Fast cloud model",d.models&&d.models.fast)}${row("Capable cloud model (build requests, attachments)",d.models&&d.models.deep)}
   ${row("Offline answers","Firebase AI Logic, InferenceMode.ONLY_ON_DEVICE (Gemini Nano), single turn, JSON schema")}
   ${row("Chat summaries","Firebase AI Logic, InferenceMode.PREFER_ON_DEVICE (on-device when installed, else cloud)")}
-  ${row("Firebase JS SDK",d.sdk)}${row("Firebase AI ready",d.aiReady)}${row("Firebase AI error",d.aiError)}${row("App Check",d.appCheck)}
+  ${row("Firebase JS SDK",d.sdk)}${row("Firebase AI ready",d.aiReady)}${row("Firebase AI error",d.aiError)}${row("Allowed cloud model IDs",(d.models&&d.models.allowed||[]).join(", "))}
   ${row("Firebase project",cfg.firebase&&cfg.firebase.projectId)}</table>
   <div class="row" style="margin-top:10px;gap:8px;flex-wrap:wrap"><button class="sm-btn p" data-t="cloud">Test cloud model</button><button class="sm-btn p" data-t="device">Test on-device model</button><button class="sm-btn p" data-t="hybrid">Test hybrid routing</button></div><pre id="dgo" class="sm" style="white-space:pre-wrap;margin:10px 0 0"></pre></div>
-  <div class="card"><h3 style="margin-top:0">On-device model</h3><table class="kv sm">${row("Chrome version",d.chrome)}${row("Prompt API present",d.promptApi)}${row("Availability",d.device.state)}${row("Download progress",d.device.progress)}</table>
-  <p class="mut sm">Gemini Nano through Firebase AI Logic needs desktop Chrome 139+ (Windows, macOS, Linux or ChromeOS Plus) with the Prompt API flag on (chrome://flags/#prompt-api-for-gemini-nano-multimodal-input) and about 22 GB of free disk space. Android Chrome does not run it.</p>
+  <div class="card"><h3 style="margin-top:0">App Check</h3><table class="kv sm">${row("State",ac.state)}${row("Why",ac.reason)}${row("Provider",ac.provider)}${row("Debug token set (localhost only)",ac.debug_token_set?"yes":"no")}${row("Declared enforcement (server setting APPCHECK_ENFORCEMENT)",ac.declared_enforcement)}${row("Token check",ac.token+(ac.token_error?" ("+ac.token_error+")":""))}${row("Observed on a real AI request",ac.observed)}</table>
+  <p class="mut sm">"disabled" means enforcement is intentionally off and is not an error. Enforcement itself is switched on in the Firebase console (Security, App Check, APIs). Tokens are never shown here.</p></div>
+  <div class="card"><h3 style="margin-top:0">On-device model</h3><table class="kv sm">${row("Chrome version",d.chrome)}${row("Prompt API present",d.promptApi)}${row("Availability (English)",d.device.state)}${row("Download progress",d.device.progress)}${row("Last availability check",d.device.lastCheckMs!=null?d.device.lastCheckMs+" ms":null)}</table>
+  <table class="kv sm" style="margin-top:6px"><tr><td><b>Language</b></td><td><b>Nano availability</b></td></tr>${d.nanoLanguages.map(l=>`<tr><td>${esc(l)}</td><td><code>${esc(d.device.langs[l]||"not checked")}</code></td></tr>`).join("")}</table>
+  <div class="row" style="margin-top:6px;gap:8px"><button class="sm-btn" id="dglang">Check all Nano languages</button></div>
+  <p class="mut sm">Gemini Nano supports English, Spanish, Japanese, German and French (Chrome Prompt API). Other languages are answered by cloud Gemini only; offline, Dora says so and saves the request. Through Firebase AI Logic it needs desktop Chrome (139+; on by default from Chrome 148, earlier versions need chrome://flags/#prompt-api-for-gemini-nano-multimodal-input) on Windows 10/11, macOS 13+, Linux or ChromeOS Plus, with about 22 GB of free disk space. Android Chrome does not run it.</p>
   ${d.device.state==="downloadable"?'<button class="sm-btn p" id="dgdl">Download Gemini Nano</button>':""}</div>
   <div class="card"><h3 style="margin-top:0">Connectivity and snapshot</h3><table class="kv sm">${row("Network state",d.net)}${row("Snapshot created",d.snapshot.created_at)}${row("Snapshot uploaded",d.snapshot.uploaded_at)}${row("Stored in",d.snapshot.location)}${row("Cached locally",d.snapshot.cached_at)}${row("Available offline",d.snapshot.available_offline)}${row("Last snapshot error",d.snapshot.error)}
   ${row("Language",d.language+" (setting: "+d.languageChoice+")")}</table></div>
+  <div class="card"><h3 style="margin-top:0">Measured latency</h3><p class="mut sm">Measured in this browser for this session (milliseconds; last / median / p95, n samples). Configured time limits are listed separately and are not measurements.</p>
+  <table class="kv sm">${latRows(d.latency)}</table>
+  <h4>Initialisation (this page load)</h4><table class="kv sm">${Object.entries(d.latency.init).map(([k,v])=>row(k,v+" ms")).join("")||row("not measured yet","-")}</table>
+  <h4>Configured limits (not measurements)</h4><table class="kv sm">${Object.entries(d.latency.limits).map(([k,v])=>row(k,v+" ms")).join("")}</table></div>
   <div class="card"><h3 style="margin-top:0">Recent events</h3><table class="kv sm ev">${d.events.slice(0,40).map(e=>{const {at,kind,...rest}=e;return`<tr><td>${esc(new Date(at).toLocaleTimeString())}</td><td><b>${esc(kind)}</b></td><td><code>${esc(JSON.stringify(rest))}</code></td></tr>`}).join("")||'<tr><td class="mut">No events yet.</td></tr>'}</table></div>`;
-  el.querySelectorAll("[data-t]").forEach(b=>b.onclick=async()=>{b.disabled=true;$("#dgo").textContent="Running "+b.dataset.t+" test...";const r=await H.selfTest(b.dataset.t);$("#dgo").textContent=JSON.stringify(r,null,2);b.disabled=false});
-  const dl=$("#dgdl");if(dl)dl.onclick=async()=>{dl.disabled=true;await H.enableOfflineAI().catch(()=>{});draw()}};
+  el.querySelectorAll("[data-t]").forEach(b=>b.onclick=async()=>{b.disabled=true;$("#dgo").textContent="Running "+b.dataset.t+" test...";const r=await H.selfTest(b.dataset.t,{lang:DoraI18n.lang()});draw();$("#dgo").textContent=JSON.stringify(r,null,2)});
+  const dl=$("#dgdl");if(dl)dl.onclick=async()=>{dl.disabled=true;await H.enableOfflineAI().catch(()=>{});draw()};
+  const lg=$("#dglang");if(lg)lg.onclick=async()=>{lg.disabled=true;await H.deviceLanguages().catch(()=>{});draw()}};
  draw()}
 
 /* ---------- start ---------- */

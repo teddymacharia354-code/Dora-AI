@@ -1,5 +1,35 @@
+import logging
 import os
 from cryptography.fernet import Fernet
+
+
+# Current, stable, general-use Gemini text models supported by Firebase AI Logic (Gemini Developer API), from
+# https://firebase.google.com/docs/ai-logic/models. Preview, image/audio/Live and auto-routed or soon-to-shut-down
+# models are deliberately excluded. gemini-4-neon, -carbon and -argon need the Blaze plan.
+SUPPORTED_CLOUD_MODELS = (
+    "gemini-3.5-flash-lite", "gemini-3.8-flash",
+    "gemini-4-hydrogen", "gemini-4-neon", "gemini-4-carbon", "gemini-4-argon",
+)
+DEFAULT_CLOUD_MODEL = "gemini-3.5-flash-lite"
+DEFAULT_CLOUD_MODEL_DEEP = "gemini-3.8-flash"
+
+
+def _model(env: str, default: str) -> str:
+    v = (os.getenv(env) or "").strip()
+    if not v:
+        return default
+    if v not in SUPPORTED_CLOUD_MODELS:
+        log.warning("%s=%r is not a supported Firebase AI Logic model; using %s", env, v, default)
+        return default
+    return v
+
+
+def _enforcement(v: str) -> str:
+    v = (v or "").strip().lower()
+    return v if v in ("enforced", "unenforced") else "unknown"
+
+
+log = logging.getLogger("dora.config")
 
 
 class Settings:
@@ -21,12 +51,12 @@ class Settings:
     whatsapp_app_secret = os.getenv("WHATSAPP_APP_SECRET", "")
     whatsapp_verify_token = os.getenv("WHATSAPP_VERIFY_TOKEN", "")
 
-    # ---- v3: object storage (S3 + KMS). Works with MinIO locally via S3_ENDPOINT_URL. ----
+    # ---- v3: object storage (S3 + KMS). S3_ENDPOINT_URL overrides the endpoint (any S3-compatible service). ----
     s3_bucket = os.getenv("S3_BUCKET", "")
     s3_region = os.getenv("S3_REGION", "us-east-1")
     s3_kms_key_id = os.getenv("S3_KMS_KEY_ID", "")
     s3_endpoint_url = os.getenv("S3_ENDPOINT_URL", "")
-    s3_sse = os.getenv("S3_SSE", "")  # "" = auto (kms if S3_KMS_KEY_ID else s3), or kms | s3 | none (MinIO)
+    s3_sse = os.getenv("S3_SSE", "")  # "" = auto (kms if S3_KMS_KEY_ID else s3), or kms | s3 | none (S3-compatible endpoints without SSE)
     s3_access_key_id = os.getenv("S3_ACCESS_KEY_ID", "")
     s3_secret_access_key = os.getenv("S3_SECRET_ACCESS_KEY", "")
     max_upload_bytes = int(os.getenv("MAX_UPLOAD_BYTES", str(5 * 1024 * 1024)))
@@ -53,8 +83,16 @@ class Settings:
     appcheck_recaptcha_v3_key = os.getenv("APPCHECK_RECAPTCHA_V3_KEY", "")
     # All of Dora's AI inference runs through Firebase AI Logic in the browser (cloud Gemini or on-device Gemini Nano).
     # Fast model for ordinary conversation; a more capable one only for build/deploy turns. Remote Config overrides both.
-    cloud_model = (os.getenv("FIREBASE_CLOUD_MODEL") or "gemini-3.5-flash-lite")
-    cloud_model_deep = (os.getenv("FIREBASE_CLOUD_MODEL_DEEP") or "gemini-3.8-flash")
+    # Only IDs listed as current, stable, general-use text models at https://firebase.google.com/docs/ai-logic/models
+    # (checked 24 Nov 2026) are accepted; anything else falls back to the default with a warning at startup.
+    cloud_model = _model("FIREBASE_CLOUD_MODEL", DEFAULT_CLOUD_MODEL)
+    cloud_model_deep = _model("FIREBASE_CLOUD_MODEL_DEEP", DEFAULT_CLOUD_MODEL_DEEP)
+    # Whether App Check enforcement is switched on for the Firebase AI Logic API in the Firebase console. The server
+    # cannot read that console setting, so it is declared here and shown on the diagnostics page:
+    #   enforced   - enforcement on; a missing provider is a configuration error
+    #   unenforced - enforcement intentionally off (development / judging); not an error
+    #   unknown    - not declared (default)
+    appcheck_enforcement = _enforcement(os.getenv("APPCHECK_ENFORCEMENT", ""))
     snapshot_minutes = int(os.getenv("SNAPSHOT_MINUTES") or "5")
 
     def validate(self):

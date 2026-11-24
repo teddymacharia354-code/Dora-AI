@@ -262,3 +262,111 @@ def test_server_side_chat_endpoint_is_retired(client):
 def test_config_exposes_fast_and_deep_models(client):
     d = client[0].get("/api/hybrid/config").json()
     assert d["cloud_model"] == "gemini-3.5-flash-lite" and d["cloud_model_deep"]
+
+
+# ---------- v5: App Check declaration, model allowlist, encrypted S3 snapshots, reply language ----------
+def test_config_declares_appcheck_enforcement_without_tokens(client, monkeypatch):
+    c, _, _ = client
+    from app.config import settings
+    for v in ("unknown", "unenforced", "enforced"):
+        monkeypatch.setattr(settings, "appcheck_enforcement", v)
+        d = c.get("/api/hybrid/config").json()
+        assert d["appcheck"]["enforcement"] == v
+        assert set(d["appcheck"]) == {"enterprise_key", "v3_key", "enforcement"}  # never a token
+        assert "token" not in str(d["appcheck"]).lower()
+
+
+def test_enforcement_values_are_normalised():
+    from app.config import _enforcement
+    assert _enforcement("Enforced") == "enforced" and _enforcement(" unenforced ") == "unenforced"
+    assert _enforcement("") == "unknown" and _enforcement("off") == "unknown"
+
+
+def test_model_ids_are_validated_against_allowlist(monkeypatch, caplog):
+    from app.config import DEFAULT_CLOUD_MODEL, SUPPORTED_CLOUD_MODELS, _model
+    monkeypatch.setenv("FIREBASE_CLOUD_MODEL", "gemini-1.0-pro")  # retired, not on the list
+    assert _model("FIREBASE_CLOUD_MODEL", DEFAULT_CLOUD_MODEL) == DEFAULT_CLOUD_MODEL
+    assert "not a supported" in caplog.text
+    monkeypatch.setenv("FIREBASE_CLOUD_MODEL", "gemini-4-hydrogen")
+    assert _model("FIREBASE_CLOUD_MODEL", DEFAULT_CLOUD_MODEL) == "gemini-4-hydrogen"
+    # previews, routed and image/audio models are deliberately excluded
+    for bad in ("gemini-3.1-pro-preview", "gemini-3.7-flash", "gemini-3.5-flash", "gemini-2.5-flash", "gemini-3.1-flash-image"):
+        assert bad not in SUPPORTED_CLOUD_MODELS
+
+
+def test_config_models_are_distinct_and_allowed(client):
+    c, _, _ = client
+    d = c.get("/api/hybrid/config").json()
+    assert d["cloud_model"] in d["models_allowed"] and d["cloud_model_deep"] in d["models_allowed"]
+    assert d["cloud_model"] != d["cloud_model_deep"]  # fallback is only meaningful between two different models
+
+
+def test_reply_language_rule_uses_content_language(client):
+    c, h, _ = client
+    st = c.post("/api/hybrid/turn/start", json={"message": "サーバーは動いていますか", "locale": "en", "content_lang": "ja"}, headers=h).json()
+    assert "'ja'" in st["system"] and "Always reply in the language of their latest message" in st["system"]
+    bad = c.post("/api/hybrid/turn/start", json={"message": "x", "content_lang": "ja'; drop"}, headers=h)
+    assert bad.status_code == 422
+
+
+def test_s3_snapshot_is_encrypted_and_legacy_plaintext_still_loads(client, monkeypatch):
+    c, h, _ = client
+    _fake_inspect(monkeypatch)
+    blobs = {}
+    monkeypatch.setattr(storage, "enabled", lambda: True)
+    monkeypatch.setattr(storage, "put", lambda k, d, ct="": blobs.__setitem__(k, d) or k)
+    monkeypatch.setattr(storage, "get", lambda k: blobs[k])
+    c.post("/api/hybrid/snapshot", json={}, headers=h)
+    (k, raw), = blobs.items()
+    assert b"web" not in raw and b"accounts" not in raw  # ciphertext, not JSON
+    assert c.get("/api/hybrid/snapshot/latest", headers=h).json()["snapshot"]["accounts"][0]["resources"][0]["name"] == "web"
+    blobs[k] = b'{"taken_at": "2026-01-01T00:00:00+00:00", "accounts": [], "legacy": true}'
+    assert snapshots._decode(blobs[k])["legacy"] is True
+
+
+def _stubbed_s3(monkeypatch):
+    """A real boto3 S3 client wired to botocore's Stubber: exercises storage.put/get exactly as in production
+    (bucket, key, SSE headers) without any network call, real bucket or real data."""
+    import boto3
+    from botocore.stub import Stubber
+    from app.config import settings
+    cl = boto3.client("s3", region_name="us-east-1", aws_access_key_id="testing", aws_secret_access_key="testing")
+    st = Stubber(cl)
+    monkeypatch.setattr(storage, "_client", cl)
+    monkeypatch.setattr(settings, "s3_bucket", "dora-unit-test-bucket")
+    monkeypatch.setattr(settings, "s3_sse", "s3")
+    return st
+
+
+def test_s3_put_uses_stable_key_and_sse_with_stubbed_boto3(client, monkeypatch):
+    from botocore.stub import ANY
+    c, h, _ = client
+    _fake_inspect(monkeypatch)
+    st = _stubbed_s3(monkeypatch)
+    st.add_response("put_object", {}, {"Bucket": "dora-unit-test-bucket", "Key": "org/1/snapshots/user-1.json", "Body": ANY,
+                                       "ContentType": "application/octet-stream", "ServerSideEncryption": "AES256"})
+    with st:
+        r = c.post("/api/hybrid/snapshot", json={}, headers=h).json()
+    assert r["location"] == "s3" and r["store_error"] is None
+    st.assert_no_pending_responses()
+
+
+def test_s3_access_denied_keeps_previous_snapshot_with_stubbed_boto3(client, monkeypatch):
+    c, h, _ = client
+    _fake_inspect(monkeypatch)
+    first = c.post("/api/hybrid/snapshot", json={}, headers=h).json()  # stored in the DB location
+    st = _stubbed_s3(monkeypatch)
+    st.add_client_error("put_object", service_error_code="AccessDenied", http_status_code=403)
+    _fake_inspect(monkeypatch, "stopped")
+    with st:
+        r = c.post("/api/hybrid/snapshot", json={}, headers=h).json()
+    assert r["store_error"] == "snapshot_upload_failed" and r["snapshot"]
+    monkeypatch.setattr(storage, "enabled", lambda: False)
+    latest = c.get("/api/hybrid/snapshot/latest", headers=h).json()
+    assert latest["stored_at"] == first["stored_at"]
+
+
+def test_snapshot_code_never_deletes_objects():
+    import inspect
+    src = inspect.getsource(snapshots)
+    assert "storage.delete" not in src and "delete_object" not in src
