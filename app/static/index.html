@@ -848,6 +848,7 @@ async function openMemories(){let d=$("#memdrawer");
 $("#av").onclick=e=>userMenu(e.currentTarget);$("#who").onclick=e=>userMenu(e.currentTarget);$("#profileMenu").onclick=e=>userMenu(e.currentTarget);
 $("#newb").onclick=()=>newChat();
 $("#drawerScrim").onclick=()=>document.body.classList.remove("drawer-open");
+document.addEventListener("keydown",e=>{if(e.key==="Escape")document.body.classList.remove("drawer-open")});
 
  $("#workspaceMenu").onclick=()=>{
   document.body.classList.toggle("drawer-open");
