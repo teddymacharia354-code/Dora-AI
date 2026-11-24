@@ -542,6 +542,7 @@ table.kv{border-collapse:collapse;width:100%}table.kv td{padding:4px 8px 4px 0;v
  </aside>
  <section id="main"><header id="appbar"><button id="workspaceMenu" type="button" aria-label="Open navigation">☰</button><button id="newb" type="button" aria-label="New chat">＋</button><span class="appbar-spacer"></span><button id="profileMenu" type="button" aria-label="Settings">⋯</button></header><div id="view" style="flex:1;min-height:0;display:flex;flex-direction:column"></div></section>
 </div>
+<button id="drawerScrim" type="button" aria-label="Close navigation"></button>
 <div id="toast" class="hide"></div>
 <script>
 const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
@@ -800,7 +801,7 @@ async function openLatestChat(){if(CONV&&CONV.id){if(!$("#msgs"))await openChat(
 window.addEventListener("popstate",()=>{if(ME)route()});
 function renderNav(){const a=CTX&&CTX.active;const cur=(ROUTE.match(/^#\/(\w+)/)||[])[1]||"chat";const memOpen=!!$("#memdrawer.open");
  $("#items").innerHTML=NAV.map(([k,lab,ic])=>`<button class="it ${(k==="memories"?memOpen:cur===k&&!memOpen)?"on":""}" data-k="${k}" ${(k==="memories"?memOpen:cur===k)?'aria-current="page"':""}><span class="ic"><svg viewBox="0 0 24 24">${I[ic]}</svg></span><span><b>${esc(tr(lab))}</b>${k==="accounts"?`<span>${a&&a.name?esc((LBL[a.provider]||"")+" \u2022 "+(a.region||"")):""}</span>`:""}</span></button>`).join("");
- $$("#items .it").forEach(b=>b.onclick=()=>{const k=b.dataset.k;k==="memories"?(memOpen?closeMemories():go("#/memories")):k==="chat"?go(CONV&&CONV.id?"#/chat/"+CONV.id:"#/chat"):go("#/"+k)})}
+ $("#items .it").forEach(b=>b.onclick=()=>{document.body.classList.remove("drawer-open");const k=b.dataset.k;k==="memories"?go("#/memories"):k==="chat"?go(CONV&&CONV.id?"#/chat/"+CONV.id:"#/chat"):go("#/"+k)})}
 async function refreshCtx(){try{CTX=await api("/context"+(CONV&&CONV.id?"?conversation_id="+CONV.id:""))}catch{}
  const a=CTX&&CTX.active;$("#who").innerHTML=`<b>${esc(ME.name||ME.email)}</b><span>Settings & account</span>`;renderNav()}
 async function refreshLists(){let d={pinned:[],chats:[],total:0};try{d=await api("/chats?limit="+(window.ALL?100:6));hyb().then(H=>H.ChatCache.putList(d)).catch(()=>{})}catch{}
@@ -898,7 +899,7 @@ function renderChat(d,empty){const v=$("#view");v.innerHTML=`<div class="chat"><
  if(!d.messages.length){m.innerHTML=`<div class="empty"><h2>What do you want to build?</h2><div class="mut">Tell me in plain words. I'll show you exactly what I'll create and wait for your approval.</div><div class="sug">${TPL.slice(0,4).map(t=>`<button data-p="${esc(t.prompt)}">${esc(t.title)}</button>`).join("")}</div></div>`;
   $$(".sug button").forEach(b=>b.onclick=()=>{$("#in").value=b.dataset.p;send()})}
  if(d.has_more)m.insertAdjacentHTML("afterbegin",'<div class="mut sm" style="text-align:center">Showing the latest messages</div>');
- d.messages.forEach(x=>{x.role==="user"?m.append(youEl(x.content,x.created,(x.attachment_ids||[]).map(i=>d.attachments[i]).filter(Boolean))):m.append(doraEl(x.content,x.created,false,x.offline));
+ let lastUser=null;d.messages.forEach(x=>{if(x.role==="user"){lastUser=x;m.append(youEl(x.content,x.created,(x.attachment_ids||[]).map(i=>d.attachments[i]).filter(Boolean)))}else{const answer=doraEl(x.content,x.created,false,x.offline);m.append(answer);if(x.turn_status==="failed"&&x.hybrid_turn_id){answer.append(errorCard("unknown",{message:"This response was interrupted. Your message has been saved."},{text:lastUser?.content||"",ids:lastUser?.attachment_ids||[],el:answer,lang:DoraI18n.lang(),retryTurnId:x.hybrid_turn_id}))}}
   (x.plan_ids||[]).forEach(id=>d.plans[id]&&m.append(planEl(id)))});
  m.scrollTop=m.scrollHeight;drawStaged();applyI18n($("#view"));
  const ta=$("#in");ta.oninput=()=>{ta.style.height="auto";ta.style.height=Math.min(ta.scrollHeight,160)+"px"};ta.onkeydown=e=>{if(e.key==="Enter"&&!e.shiftKey&&!e.isComposing){e.preventDefault();send()}};setSendBtn(!!SENDING)}
@@ -917,7 +918,7 @@ async function send(retry){const ta=$("#in");const t=retry?retry.text:ta.value.t
  const ctl=new AbortController();SENDING=ctl;setSendBtn(true);const conv=CONV;let streamed=false,stick=true,firstVis=null;
  m.onscroll=()=>{stick=m.scrollHeight-m.scrollTop-m.clientHeight<80};
  try{
-  const d=await H.turn({text,conversationId:conv&&conv.id,attachmentIds:ids,signal:ctl.signal,lang,contentLang,
+  const d=await H.turn({text,conversationId:conv&&conv.id,attachmentIds:ids,signal:ctl.signal,lang,contentLang,retryTurnId:retry&&retry.retryTurnId,
    onStep:n=>{if(streamed)return;const x=w.querySelector(".t");if(x)x.innerHTML='<span class="spin"></span>'+esc(lang==="en"?tr("status.step",{tool:STEP[n]||n}):tr("status.working"))},
    onDelta:txt=>{if(firstVis===null)firstVis=Math.round(performance.now()-t0);streamed=true;w.querySelector(".t").innerHTML=fmt(txt)+'<span class="caret"></span>';if(stick)m.scrollTop=m.scrollHeight}});
   // measured from the click/Enter to the first visible streamed text and to the finished reply
@@ -929,7 +930,7 @@ async function send(retry){const ta=$("#in");const t=retry?retry.text:ta.value.t
    d.plan_ids.forEach(id=>m.append(planEl(id)));if(location.hash!=="#/chat/"+CONV.id)history.replaceState(null,"","#/chat/"+CONV.id);refreshLists();refreshCtx()}
   if(stick)m.scrollTop=m.scrollHeight}
  catch(e){const code=e.code||H.classify(e);H.metric("ui",{first_visible_ms:firstVis,done_ms:Math.round(performance.now()-t0),error:code});if(e.conversationId&&CONV===conv&&!CONV.id){CONV.id=e.conversationId;refreshLists()}
-  w.querySelector(".t").innerHTML=e.partial?fmt(e.partial):"";w.append(errorCard(code,e,{text,ids,el:w,lang}))}
+  w.querySelector(".t").innerHTML=e.partial?fmt(e.partial):"";w.append(errorCard(code,e,{text,ids,el:w,lang,retryTurnId:e.retryTurnId}))}
  finally{SENDING=null;setSendBtn(false)}}
 function setSendBtn(busy){const b=$("#send");if(!b)return;b.classList.toggle("stop",busy);b.setAttribute("aria-label",busy?tr("action.stop"):"Send");
  b.innerHTML=busy?'<svg viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="2"/></svg>':'<svg viewBox="0 0 24 24"><path d="M12 19V5M5 12l7-7 7 7"/></svg>';
