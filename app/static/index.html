@@ -833,6 +833,7 @@ async function hybridPanel(){const H=await hyb();const drafts=await H.Drafts.lis
  const mk=document.createElement("div");mk.className="mask";
  const n=snap?snap.accounts.reduce((a,x)=>a+x.resources.length,0):0;
  mk.innerHTML=`<div class="modal"><h3 style="margin-top:0">Hybrid AI and offline mode</h3>
+ <p class="sm"><b>App Check:</b> ${{enterprise:"on (reCAPTCHA Enterprise)","recaptcha-v3":"on (reCAPTCHA v3)",debug:"on (debug provider, development)",off:"not configured (enforcement off for the demo)"}[HST.appCheck]||"loading"}</p>
  <p class="sm"><b>Connection:</b> ${HST.online?"online (cloud Gemini through Firebase AI Logic)":"offline (Gemini Nano on this device)"}</p>
  <p class="sm"><b>On-device AI:</b> ${esc({available:"Gemini Nano is ready on this device",downloadable:"available to download",downloading:"downloading...",unsupported:"not supported in this browser (needs desktop Chrome 139+ with the Prompt API enabled)"}[HST.device.state]||HST.device.state)}
  ${HST.device.state==="downloadable"?'<button class="sm-btn p" id="hdl">Enable offline AI</button>':""}</p>

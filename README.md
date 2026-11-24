@@ -35,7 +35,7 @@ If the device has no Gemini Nano (unsupported browser), Dora still answers offli
 ## Firebase services used
 
 - **Firebase AI Logic hybrid SDK** (`firebase/ai`, `getGenerativeModel` with `mode`), Gemini Developer API backend
-- **App Check** (optional in code: reCAPTCHA Enterprise, v3 or the debug provider). Currently **not enforced** for the demo, because reCAPTCHA Enterprise / Fraud Defense needs billing; turning it on is a config change only
+- **App Check** is integrated in code (`initializeAppCheck` in `app/static/hybrid.js`) with the reCAPTCHA Enterprise provider for production and the **debug provider** for development and judging. See [App Check](#app-check)
 - **Remote Config** for `cloud_model` and `snapshot_minutes`
 - **Google Analytics for Firebase** events: `cloud_turn`, `offline_turn`, `offline_ai_enabled`
 - PWA: service worker caches the app shell and Firebase modules so Dora opens with no network
@@ -45,19 +45,33 @@ The FastAPI backend never sees a Gemini key. It runs the tools (inspection, plan
 ## Hybrid AI setup
 
 1. Firebase console > your project > **AI Logic** > Get started > Gemini Developer API.
-2. **App Check (optional).** With no key set, Dora sends no App Check token, so in Firebase console > App Check > APIs, Firebase AI Logic must be **Unenforced**. To use it: put a reCAPTCHA Enterprise site key in `APPCHECK_RECAPTCHA_ENTERPRISE_KEY` (needs billing), or for development add a token under App Check > Apps > Manage debug tokens and set `APPCHECK_DEBUG_TOKEN` (never on a public host). Then enforce.
-3. Any of these can be added later without code changes.
+2. **App Check:** see [App Check](#app-check) below. Quick start for the demo: in App Check > APIs, leave Firebase AI Logic **Unenforced**.
+3. No Gemini API key goes in `.env`: the browser talks to Firebase AI Logic directly.
 4. Offline AI: desktop Chrome 139+ with the Prompt API. Open the status pill in the chat header and click **Enable offline AI** to download Gemini Nano.
 5. Using your own Firebase project? Set the `FIREBASE_*` values in `.env` (web config values are public identifiers, not secrets).
 
 Try it: chat online, open DevTools > Network > Offline, ask "what's running in my AWS?" and "create a portfolio website", then go back online.
+
+## App Check
+
+Firebase AI Logic requires App Check. The hackathon rules accept debug tokens, and Dora supports both modes without code changes:
+
+| Mode | How to enable | When |
+|---|---|---|
+| **Debug provider** | Firebase console > App Check > Apps > Dora web app > menu > **Manage debug tokens** > Add debug token. Put the token in `APPCHECK_DEBUG_TOKEN` and restart. Dora sets `self.FIREBASE_APPCHECK_DEBUG_TOKEN` before `initializeAppCheck`, so every AI Logic request carries a valid App Check token | Local development, judging, the demo video |
+| **reCAPTCHA Enterprise** | Create a site key for your domain, set `APPCHECK_RECAPTCHA_ENTERPRISE_KEY` | Production (needs a billing-enabled Google Cloud project) |
+| Not configured | Leave all `APPCHECK_*` empty; Dora skips `initializeAppCheck` | Only while AI Logic is **Unenforced** |
+
+**Current demo setup:** App Check code ships in the app, the debug token is accepted, and **enforcement is off for the demo only**, because reCAPTCHA Classic was deprecated and Enterprise / Fraud Defense needs billing. To turn it on: register a debug token (or Enterprise key) as above, then App Check > APIs > Firebase AI Logic > **Enforce**. The chat header status panel shows which App Check mode is active.
+
+Keep the debug token private: never commit it, and remove it from any public host once judging ends (anyone holding it can get valid App Check tokens for the project).
 
 ## What was built during the hackathon
 
 - Moved Dora's web AI from a server-side Groq loop to Firebase AI Logic (cloud Gemini with function calling, on-device Gemini Nano offline)
 - `/api/hybrid/*` endpoints: turn start/finish, tool execution, snapshot
 - Encrypted snapshot rotation, offline drafts, reconnect diff and resume flow, source badges, PWA
-- App Check, Remote Config and Analytics integration
+- App Check (debug provider + reCAPTCHA Enterprise), Remote Config and Analytics integration
 - Tests in `tests/test_hybrid.py`; fixed a UI crash (`refreshCtx` missing) and a failing core test
 - Telegram, Slack and WhatsApp channels still use the optional server-side Groq loop (`GROQ_API_KEY`)
 

@@ -29,7 +29,7 @@ const OFFLINE_SCHEMA = {
 const emit = () => H.listeners.forEach((f) => { try { f(status()); } catch (e) { console.warn(e); } });
 const fmtTime = (iso) => iso ? new Date(iso).toLocaleString([], { hour: "2-digit", minute: "2-digit", day: "numeric", month: "short" }) : "never";
 function status() {
-  return { online: H.online, device: { ...H.device }, snapshotAt: H.lastSnapIso || null, ready: !!H.ai };
+  return { online: H.online, device: { ...H.device }, snapshotAt: H.lastSnapIso || null, ready: !!H.ai, appCheck: H.appCheck || "off" };
 }
 async function authed(path, opts = {}) {
   // Same contract as index.html's api(): JSON in/out with the Dora bearer token.
@@ -246,7 +246,7 @@ async function cloudTurn(start, onStep) {
       if (json.length > 12000) result = { truncated: json.slice(0, 12000) };
       parts.push({ functionResponse: { name: fc.name, response: { result } } });
     }
-    contents.push({ role: "function", parts });
+    contents.push({ role: "user", parts });
   }
   if (stopped) reply = (reply ? reply + "\n\n" : "") + "(I stopped after 12 steps. Ask me to continue.)";
   return { reply: reply || "(no response)", planIds, source };
