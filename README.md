@@ -54,17 +54,17 @@ Try it: chat online, open DevTools > Network > Offline, ask "what's running in m
 
 ## App Check
 
-Firebase AI Logic requires App Check. The hackathon rules accept debug tokens, and Dora supports both modes without code changes:
+Firebase AI Logic requires App Check. Dora supports a localhost-only debug-token path and a production reCAPTCHA Enterprise path:
 
 | Mode | How to enable | When |
 |---|---|---|
-| **Debug provider** | Firebase console > App Check > Apps > Dora web app > menu > **Manage debug tokens** > Add debug token. Put the token in `APPCHECK_DEBUG_TOKEN` and restart. Dora sets `self.FIREBASE_APPCHECK_DEBUG_TOKEN` before `initializeAppCheck`, so every AI Logic request carries a valid App Check token | Local development, judging, the demo video |
+| **Debug provider** | Firebase console > App Check > Apps > Dora web app > menu > **Manage debug tokens** > Add debug token. For localhost development only, set `localStorage.setItem('dora_appcheck_debug_token', '<registered-token>')` in the browser console before reloading. Dora reads this value only on `localhost` or `127.0.0.1`; it is never sent by the server or enabled on the public demo | Local development, judging, the demo video |
 | **reCAPTCHA Enterprise** | Create a site key for your domain, set `APPCHECK_RECAPTCHA_ENTERPRISE_KEY` | Production (needs a billing-enabled Google Cloud project) |
 | Not configured | Leave all `APPCHECK_*` empty; Dora skips `initializeAppCheck` | Only while AI Logic is **Unenforced** |
 
-**Current demo setup:** App Check code ships in the app, the debug token is accepted, and **enforcement is off for the demo only**, because reCAPTCHA Classic was deprecated and Enterprise / Fraud Defense needs billing. To turn it on: register a debug token (or Enterprise key) as above, then App Check > APIs > Firebase AI Logic > **Enforce**. The chat header status panel shows which App Check mode is active.
+**Current demo setup:** App Check code ships in the app and **enforcement is off for the demo only**. No debug token is exposed by the public configuration endpoint. With enforcement off, the public demo can use Firebase AI Logic without configuring a paid App Check provider. To turn it on: register a debug token (or Enterprise key) as above, then App Check > APIs > Firebase AI Logic > **Enforce**. The chat header status panel shows which App Check mode is active.
 
-Keep the debug token private: never commit it, and remove it from any public host once judging ends (anyone holding it can get valid App Check tokens for the project).
+Keep debug tokens private. Never commit them, put them in server-side `.env` files, or expose them through public endpoints. The localhost-only browser storage setting is ignored on hosted domains.
 
 ## What was built during the hackathon
 

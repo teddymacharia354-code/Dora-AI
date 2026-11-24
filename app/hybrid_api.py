@@ -7,9 +7,11 @@ The model loop runs in the browser through Firebase AI Logic:
 The server keeps every guarantee it had before: tools run here with the same per-user/per-org checks, the model
 never executes anything (deploy only proposes a plan) and a human still approves every plan.
 """
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+import uuid
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
+from sqlalchemy import delete, update
 from sqlalchemy.orm import Session
 from . import agent, aws, azure_cloud, bindings, gcp_cloud, memory, models, secretscan
 from .config import settings
@@ -32,10 +34,8 @@ MAX_TOOL_CALLS_PER_TURN = 24
 @router.get("/config")
 def config():
     s = settings
+    # Debug tokens are supplied by localhost browsers only; never expose server-side token material.
     appcheck = {"enterprise_key": s.appcheck_recaptcha_enterprise_key, "v3_key": s.appcheck_recaptcha_v3_key}
-    if s.appcheck_debug_token:
-        # Only for local development / judging on localhost. Never configure a debug token on a public host.
-        appcheck["debug_token"] = s.appcheck_debug_token
     return {
         "firebase": {"apiKey": s.firebase_api_key, "authDomain": s.firebase_auth_domain,
                      "projectId": s.firebase_project_id, "storageBucket": s.firebase_storage_bucket,
@@ -142,14 +142,19 @@ def turn_start(b: StartIn, u: models.User = Depends(current_user), db: Session =
             atts.append(att)
     db.commit()
     system, history, turn = agent.prepare_turn(db, u, conv, text, atts)
+    db.execute(delete(models.HybridTurnUsage).where(models.HybridTurnUsage.created < datetime.now(timezone.utc) - timedelta(days=1)))
+    turn_id = str(uuid.uuid4())
+    db.add(models.HybridTurnUsage(id=turn_id, user_id=u.id, conversation_id=conv.id, calls=0))
+    db.commit()
     notice = ("Heads up: your message contained " + secretscan.describe(found) +
               ". I removed it before saving or using it, and I won't deploy secrets. Rotate it if it was real.") if found else ""
     return {"conversation_id": conv.id, "system": system, "history": history, "turn": turn, "user_text": text,
-            "notice": notice, "max_tool_calls": MAX_TOOL_CALLS_PER_TURN}
+            "notice": notice, "max_tool_calls": MAX_TOOL_CALLS_PER_TURN, "turn_id": turn_id}
 
 
 class ToolIn(BaseModel):
     conversation_id: int
+    turn_id: str = Field(min_length=36, max_length=36)
     name: str = Field(min_length=1, max_length=64)
     args: dict = {}
 
@@ -159,6 +164,20 @@ def tool(b: ToolIn, u: models.User = Depends(current_user), db: Session = Depend
     conv = _conv(db, u, b.conversation_id)
     if b.name not in {t["name"] for t in agent.TOOLS}:
         return {"result": {"error": f"unknown tool {b.name}"}, "plan_ids": []}
+    # A conditional UPDATE is atomic across workers: exactly 24 requests can claim a slot.
+    claimed = db.execute(
+        update(models.HybridTurnUsage)
+        .where(models.HybridTurnUsage.id == b.turn_id,
+               models.HybridTurnUsage.user_id == u.id,
+               models.HybridTurnUsage.conversation_id == conv.id,
+               models.HybridTurnUsage.calls < MAX_TOOL_CALLS_PER_TURN)
+        .values(calls=models.HybridTurnUsage.calls + 1)
+        .returning(models.HybridTurnUsage.calls)
+    ).scalar_one_or_none()
+    if claimed is None:
+        db.rollback()
+        raise HTTPException(429, "Maximum of 24 tool calls reached for this turn. Start a new message to continue.")
+    db.commit()
     plan_ids: list[int] = []
     result = agent.run_tool(db, u, conv, b.name, normalize_args(b.name, b.args), plan_ids)
     return {"result": result, "plan_ids": plan_ids}
@@ -166,6 +185,7 @@ def tool(b: ToolIn, u: models.User = Depends(current_user), db: Session = Depend
 
 class FinishIn(BaseModel):
     conversation_id: int
+    turn_id: str = Field(min_length=36, max_length=36)
     user_text: str = Field(min_length=1, max_length=20000)
     reply: str = Field(default="", max_length=60000)
     plan_ids: list[int] = []
@@ -187,6 +207,10 @@ def turn_finish(b: FinishIn, u: models.User = Depends(current_user), db: Session
     memory.save_turn(db, u, conv, text, reply, plan_ids, b.attachment_ids[:10])
     models.audit(db, u.org_id, u.id, "ai.turn", conversation_id=conv.id, inference_source=b.inference_source,
                  plans=plan_ids)
+    db.execute(delete(models.HybridTurnUsage).where(
+        models.HybridTurnUsage.id == b.turn_id,
+        models.HybridTurnUsage.user_id == u.id,
+        models.HybridTurnUsage.conversation_id == conv.id))
     db.commit()
     return {"conversation_id": conv.id, "reply": reply, "plan_ids": plan_ids, "title": conv.title,
             "context": bindings.describe(bindings.resolve(db, u, conv))}

@@ -54,7 +54,6 @@ class Settings:
     # Local development: a debug token registered in the Firebase console. NEVER set the debug token on a public host.
     appcheck_recaptcha_enterprise_key = os.getenv("APPCHECK_RECAPTCHA_ENTERPRISE_KEY", "")
     appcheck_recaptcha_v3_key = os.getenv("APPCHECK_RECAPTCHA_V3_KEY", "")
-    appcheck_debug_token = os.getenv("APPCHECK_DEBUG_TOKEN", "")
     cloud_model = (os.getenv("FIREBASE_CLOUD_MODEL") or "gemini-3.5-flash")
     snapshot_minutes = int(os.getenv("SNAPSHOT_MINUTES") or "5")
 
