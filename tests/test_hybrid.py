@@ -109,11 +109,20 @@ def test_turn_flow_and_isolation(client):
     assert c.post("/api/hybrid/tool", json={"conversation_id": cid, "turn_id": st["turn_id"], "name": "rm_rf", "args": {}}, headers=h).json()["result"]["error"]
     # another org's user can't touch this chat
     assert c.post("/api/hybrid/tool", json={"conversation_id": cid, "turn_id": st["turn_id"], "name": "list_cloud_accounts"}, headers=other).status_code == 404
-    f = c.post("/api/hybrid/turn/finish", json={"conversation_id": cid, "turn_id": st["turn_id"], "user_text": st["user_text"], "reply": "You have 1 account.",
-                                                "plan_ids": [999], "inference_source": "in_cloud", "notice": st["notice"]}, headers=h).json()
+    finish_body = {"conversation_id": cid, "turn_id": st["turn_id"], "user_text": st["user_text"], "reply": "You have 1 account.",
+                    "plan_ids": [999], "inference_source": "in_cloud", "notice": st["notice"]}
+    f = c.post("/api/hybrid/turn/finish", json=finish_body, headers=h).json()
     assert f["plan_ids"] == [] and f["reply"].startswith("Heads up")
+    # A lost HTTP response followed by a client retry must return the committed turn, not duplicate it.
+    repeated = c.post("/api/hybrid/turn/finish", json=finish_body, headers=h)
+    assert repeated.status_code == 200 and repeated.json()["reply"] == f["reply"]
+    failed_after_commit = c.post("/api/hybrid/turn/fail", json={
+        "conversation_id": cid, "turn_id": st["turn_id"], "user_text": st["user_text"], "partial": "stale"
+    }, headers=h).json()
+    assert failed_after_commit["already_completed"] is True and failed_after_commit["reply"] == f["reply"]
     msgs = c.get(f"/api/chats/{cid}", headers=h).json()["messages"]
     assert [m["role"] for m in msgs] == ["user", "assistant"]
+    assert msgs[1]["turn_status"] == "complete"
 
 
 def test_explicit_new_chat_action_always_creates_a_fresh_conversation(client):
@@ -148,6 +157,8 @@ def test_failed_turn_is_persisted_and_retry_updates_same_exchange(client):
     retry = c.post("/api/hybrid/turn/start", json={
         "message": "Explain a VPC", "conversation_id": cid, "retry_turn_id": retry_id
     }, headers=h).json()
+    assert all(m["content"] != "Explain a VPC" and m["content"] != "A VPC is a logically isolated network."
+               for m in retry["history"])
     done = c.post("/api/hybrid/turn/finish", json={
         "conversation_id": cid, "turn_id": retry["turn_id"], "user_text": retry["user_text"],
         "reply": "A VPC is a logically isolated virtual network.", "retry_turn_id": retry_id
