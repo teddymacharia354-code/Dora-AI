@@ -10,3 +10,7 @@ tofu.tfstate
 *.tfstate*
 *.bak*
 *.old*
+
+# local SQLite databases (tests, dev)
+*.db
+*.sqlite3
