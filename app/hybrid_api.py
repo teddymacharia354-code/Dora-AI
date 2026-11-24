@@ -160,6 +160,14 @@ def turn_start(b: StartIn, u: models.User = Depends(current_user), db: Session =
             raise err(409, "retry_turn_mismatch", "Retry must use the original saved message.")
     system, history, turn = agent.prepare_turn(db, u, conv, text, atts)
     if b.retry_turn_id:
+        # The failed user/assistant pair is already persisted. Remove it from model history because
+        # cloudTurn appends the retried user message as the new final turn.
+        for i in range(len(history) - 2, -1, -1):
+            if (history[i].get("role") == "user" and history[i].get("content") == prior_user.content
+                    and history[i + 1].get("role") == "assistant"
+                    and history[i + 1].get("content") == prior_assistant.content):
+                del history[i:i + 2]
+                break
         system += "\n\nThe latest user message is being retried because the previous assistant response was interrupted. Treat that previous assistant response as incomplete; answer the user's request from the beginning."
     if b.locale or b.content_lang:
         wrote = f" Their latest message appears to be in '{b.content_lang}'." if b.content_lang else ""
