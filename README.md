@@ -8,6 +8,28 @@ Dora is an AI cloud engineer. You chat, Dora plans, you approve, Dora deploys on
 
 **Built for #BuildHybridAI 2026 with the Firebase AI Logic hybrid SDK.**
 
+## Operator v1: the safe AI cloud operator (this branch)
+
+Dora now also works as a cautious operator for an existing estate, not only a builder. Operations (shield icon in
+the sidebar) adds: a normalized inventory with freshness and confidence, posture findings with evidence, imported
+cost data with facts and estimates labelled apart, alert intake that groups alerts into incidents with suggested
+causes, environment-aware approval policy (two different people for production, never the requester), a
+tamper-evident audit log you can export and verify, and scoped API tokens for webhooks and automation.
+
+What it does not do: it never runs a change that people have not approved under the environment policy, never
+resolves or fixes incidents on its own and never invents savings. It has not been validated against real
+AWS/Azure/GCP accounts yet. Read [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMITATIONS.md) first.
+
+Docs: [product design](docs/PRODUCT_DESIGN.md) · [architecture](docs/ARCHITECTURE.md) ·
+[data model](docs/DATA_MODEL.md) · [agent and tools](docs/AGENT_AND_TOOLS.md) · [security](docs/SECURITY.md) ·
+[approval and rollback](docs/APPROVAL_AND_ROLLBACK.md) · [IAM](docs/IAM_LEAST_PRIVILEGE.md) ·
+[testing](docs/TESTING_AND_EVALUATION.md) · [compliance mapping](docs/COMPLIANCE_MAPPING.md) ·
+[roadmap](docs/ROADMAP.md) · [readiness](docs/PRODUCTION_READINESS.md) · [rollout](docs/ROLLOUT_PLAN.md) ·
+[research](docs/research/01-market-and-technical-research.md) · [audit of main](docs/AUDIT.md)
+
+Try it on fixture data: start with `DORA_DEMO_DATA=true`, sign in as an admin, open Operations and choose "Load
+demo data". The demo account has no credentials and can never be executed against.
+
 ## Why hybrid
 
 Cloud engineers lose connectivity all the time: on a matatu, during a power cut, on a flight, on an expensive mobile data plan. Dora splits the work between a cloud model and a local model so the project keeps moving:
@@ -265,9 +287,10 @@ after enabling chat approvals.
 ## Layout
 `app/agent.py` agent tools + prompts · `app/hybrid_api.py` hybrid endpoints · `app/static/hybrid.js` Firebase AI Logic client · `app/actions.py` allowlisted actions + verify · `app/executor.py` gated runner
 `app/channels.py` + `channels_api.py` chat channels · `app/approvals.py` shared approval path · `app/terraform.py` runner · `app/tfpolicy.py` HCL policy · `app/tfservice.py` plan creation · `app/worker.py` durable queue worker · `migrations/` Alembic · `app/api.py` REST · `app/aws.py` / `azure_cloud.py` / `gcp_cloud.py` providers · `app/security.py` auth/encryption · `app/static/index.html` UI
+Operator v1: `app/policy.py` · `risk.py` · `inventory.py` · `findings.py` · `costs.py` · `incidents.py` · `auditchain.py` · `tokens.py` · `operator_api.py` · `operator_tools.py` · `obs.py` · `demo.py`
 
 ## Next slices (suggested order)
-MFA/SSO -> cost/monitoring -> GitHub -> scheduled jobs.
+See docs/ROADMAP.md: real-cloud validation -> PostgreSQL CI -> SSO/MFA -> viewer role -> audit anchoring.
 
 ---
 # v3 additions (generic OpenTofu backend, persistent memory, files, new UI)

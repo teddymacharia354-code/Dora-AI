@@ -1,3 +1,22 @@
+# Dora operator v1 (feature/dora-cloud-operator-v1)
+
+Additive upgrade; existing flows behave as before for accounts without an environment. Full report in the PR and
+`docs/`.
+
+- Environments (dev/staging/prod) with approval policy: prod needs 2 distinct approvers, never the requester, typed
+  confirmation, web only; change freeze (423). New `approver` role. Per-digest approval signatures.
+- Plan review: risk score with factors, scope, blast radius (observed relationships or "Unknown"), rollback guidance.
+- Inventory with freshness, confidence, change timeline, drift; read-only discovery (manual, optional schedule).
+- Findings engine (13 rules) with evidence, limits, suppression with reason and expiry, propose-fix (proposed plan
+  only). New allowlisted action `s3_block_public_access` with read-back verification.
+- Costs: CSV import (FOCUS or simple), billed summary (fact), anomaly and forecast (estimate), waste without invented
+  savings.
+- Incidents: generic/Alertmanager/CloudWatch-SNS webhooks with scoped tokens, dedupe, correlation, hypotheses,
+  timeline, postmortem draft; never auto-resolved.
+- Audit hash chain, verify, JSON Lines export, offline verifier; PostgreSQL append-only trigger.
+- Scoped API tokens; `/ready`; JSON logs; Operations UI; 6 read-only/propose agent tools.
+- Migration 0008 (13 tables). Tests: 281 passing (219 before).
+
 # Dora v5.3: sign-in hardening and Firebase Hosting
 
 Same design, layout and features. Details: `docs/AUTHENTICATION.md`, `docs/DEPLOYMENT.md`.
