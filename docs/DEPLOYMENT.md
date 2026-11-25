@@ -164,3 +164,34 @@ the backend, the browser calls `initializeAppCheck` with that provider. To be re
 
 Debug tokens are only for `localhost` development, read from the developer's own browser storage, never returned by
 the server, and must never be committed.
+
+## Operator v1 settings and operations
+
+New environment variables (all optional, safe defaults):
+
+| Variable | Default | Effect |
+|---|---|---|
+| `DORA_DEMO_DATA` | `false` | When `true`, admins can load a fixture demo account (no credentials, never executable). Keep off in production |
+| `DISCOVERY_INTERVAL_MINUTES` | `0` (off) | When > 0, the worker runs read-only discovery for connected accounts on this interval |
+| `LOG_FORMAT` | `text` | `json` for one JSON object per log line with request ids |
+| `TOKEN_RATE_PER_MINUTE` | `120` | Per API token request limit (in memory, per process) |
+
+Probes: `/health` is liveness (process up). `/ready` is readiness and returns
+`{"ready": bool, "checks": {"database", "schema", "operator_schema", "config"}}`; point load balancer health checks
+at `/ready` after migrating.
+
+Migration: run `alembic upgrade head` to apply `0008_operator_v1` (additive). Until it runs, `/api/op/*` returns 503
+`operator_store_unavailable` and everything else works. See `docs/ROLLOUT_PLAN.md`.
+
+Backup and restore: take `pg_dump` before migrating and daily after. Restoring an old backup rolls the audit chain
+back too, so keep the exported audit JSON Lines (`GET /api/op/audit/export`) and the latest `head_hash` outside the
+database to show what happened after the backup. Not rehearsed by us.
+
+Retention: nothing is purged automatically in v1 (see `docs/DATA_MODEL.md` for suggested periods).
+
+Secret rotation: `JWT_SECRET` rotation signs everyone out. `FERNET_KEY` rotation requires re-encrypting stored
+credentials and state (not automated; data encrypted with the old key cannot be read afterwards, so plan to re-connect accounts). API tokens: create a new token,
+switch the sender, revoke the old one.
+
+Reverse proxy: set a request body limit (for example 1 MB) on `/api/op/alerts/*`; the app itself does not enforce
+one.

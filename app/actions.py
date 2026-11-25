@@ -29,7 +29,31 @@ CATALOG = {
         "required": {"instance_id"}, "optional": set(), "needs_confirm": True,
         "desc": "PERMANENTLY terminate an EC2 instance (data loss). Only instances tagged ManagedBy=Dora unless server allows otherwise.",
     },
+    # Operator v1 remediation for finding AWS-S3-NO-PUBLIC-ACCESS-BLOCK. Records the prior configuration so the change
+    # can be reverted by a NEW approved plan. Requires real-cloud validation (tested with a fake S3 client only).
+    "s3_block_public_access": {
+        "required": {"bucket"}, "optional": set(), "needs_confirm": False,
+        "desc": "Turn on all four S3 Block Public Access settings for one existing bucket. May break anything that "
+                "relies on public reads of that bucket.",
+    },
 }
+
+# Rollback metadata shown at approval time. reversible = a later approved plan can restore the prior state.
+# safe_auto_rollback is False for every action in v1: Dora never reverts anything without a new human approval.
+ROLLBACK = {
+    "s3_create_bucket": {"reversible": True, "strategy": "Delete the bucket if it is still empty.",
+                         "data_loss_risk": "none while empty"},
+    "ec2_launch_instance": {"reversible": True, "strategy": "Terminate the launched instance (tagged ManagedBy=Dora).",
+                            "data_loss_risk": "instance-local data"},
+    "ec2_stop_instance": {"reversible": True, "strategy": "Start the instance again. Public IP may change; instance "
+                          "store data is lost on stop.", "data_loss_risk": "instance store volumes"},
+    "ec2_terminate_instance": {"reversible": False, "strategy": "None. Restore only from your own backups/AMIs.",
+                               "data_loss_risk": "permanent"},
+    "s3_block_public_access": {"reversible": True, "strategy": "Re-apply the previous Block Public Access settings "
+                               "recorded in the job result, through a new approved plan.", "data_loss_risk": "none"},
+}
+for _k in ROLLBACK:
+    ROLLBACK[_k]["safe_auto_rollback"] = False
 
 
 for _v in CATALOG.values():
@@ -176,8 +200,31 @@ def _ec2_term_verify(sess, region, p, res):
     return True, "instance terminated"
 
 
+def _s3_block_public(sess, region, p, ctx):
+    c = sess.client("s3", region_name=region)
+    try:
+        prior = c.get_public_access_block(Bucket=p["bucket"])["PublicAccessBlockConfiguration"]
+    except ClientError as e:
+        if e.response["Error"]["Code"] != "NoSuchPublicAccessBlockConfiguration":
+            raise
+        prior = None  # nothing configured before
+    c.put_public_access_block(Bucket=p["bucket"], PublicAccessBlockConfiguration={
+        "BlockPublicAcls": True, "IgnorePublicAcls": True, "BlockPublicPolicy": True, "RestrictPublicBuckets": True})
+    return {"bucket": p["bucket"], "region": region, "prior_public_access_block": prior}
+
+
+def _s3_block_public_verify(sess, region, p, res):
+    c = sess.client("s3", region_name=res["region"])
+    cfg = c.get_public_access_block(Bucket=p["bucket"])["PublicAccessBlockConfiguration"]
+    keys = ("BlockPublicAcls", "IgnorePublicAcls", "BlockPublicPolicy", "RestrictPublicBuckets")
+    if not all(cfg.get(k) for k in keys):
+        return False, f"public access block incomplete after change: {cfg}"
+    return True, "all four Block Public Access settings are on (read back from S3)"
+
+
 EXEC = {
     "s3_create_bucket": (_s3_create, _s3_verify),
+    "s3_block_public_access": (_s3_block_public, _s3_block_public_verify),
     "ec2_launch_instance": (_ec2_launch, _ec2_launch_verify),
     "ec2_stop_instance": (_ec2_stop, _ec2_stop_verify),
     "ec2_terminate_instance": (_ec2_term, _ec2_term_verify),

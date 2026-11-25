@@ -264,6 +264,10 @@ def _approval_cmd(db, user, cmd, args, reply):
         if len(prefix) < 8 or not p.plan_hash.startswith(prefix):
             return reply(f"Digest mismatch. Review the plan and reply: approve {pid} {_short(p.plan_hash)}")
         job_id = approvals.approve(db, user, pid, p.plan_hash, "", via="chat")
+        if job_id is None:
+            st = approvals.status(db, p)
+            return reply(f"Your approval of plan #{pid} is recorded. {st['remaining']} more approver(s) needed; "
+                         "nothing runs until then.")
         reply(f"Approved plan #{pid}. Job #{job_id} is queued. I'll message you when it finishes.")
     except approvals.ApprovalError as e:
         reply(f"Cannot do that: {e.msg}")

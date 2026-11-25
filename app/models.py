@@ -280,3 +280,221 @@ class Audit(Base):
 
 def audit(db, org_id, user_id, event, **detail):
     db.add(Audit(org_id=org_id, user_id=user_id, event=event, detail=detail))
+
+
+# =====================================================================================================================
+# Operator v1 (migration 0008). Every table below is NEW; no existing table changes, so a worker or API process that
+# has not been migrated keeps running the legacy flows. Operator endpoints report `operator_store_unavailable`.
+# =====================================================================================================================
+from sqlalchemy import UniqueConstraint  # noqa: E402
+
+
+class Environment(Base):
+    """A named environment with an approval policy. tier drives the defaults (see app/policy.py)."""
+    __tablename__ = "environments"
+    __table_args__ = (UniqueConstraint("org_id", "name", name="uq_environments_org_name"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    org_id: Mapped[int] = mapped_column(Integer, index=True)
+    name: Mapped[str] = mapped_column(String(60))
+    tier: Mapped[str] = mapped_column(String(20), default="dev")  # dev | staging | prod
+    required_approvals: Mapped[int] = mapped_column(Integer, default=1)
+    allow_self_approval: Mapped[bool] = mapped_column(Boolean, default=True)
+    change_freeze: Mapped[bool] = mapped_column(Boolean, default=False)
+    auto_rollback: Mapped[bool] = mapped_column(Boolean, default=False)  # only for actions marked safe_auto_rollback
+    notes: Mapped[str] = mapped_column(Text, default="")
+    created: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class AccountEnvironment(Base):
+    """Maps a cloud account to one environment. Unmapped accounts keep the legacy single-admin approval."""
+    __tablename__ = "account_environments"
+    account_id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    org_id: Mapped[int] = mapped_column(Integer, index=True)
+    environment_id: Mapped[int] = mapped_column(Integer, index=True)
+
+
+class PlanApproval(Base):
+    """One approver's signature on one exact plan digest. Multi-person approval counts distinct rows."""
+    __tablename__ = "plan_approvals"
+    __table_args__ = (UniqueConstraint("plan_id", "user_id", "plan_hash", name="uq_plan_approvals_once"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    org_id: Mapped[int] = mapped_column(Integer, index=True)
+    plan_id: Mapped[int] = mapped_column(Integer, index=True)
+    user_id: Mapped[int] = mapped_column(Integer)
+    plan_hash: Mapped[str] = mapped_column(String(64))
+    via: Mapped[str] = mapped_column(String(20), default="web")
+    ts: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class DiscoveryRun(Base):
+    __tablename__ = "discovery_runs"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    org_id: Mapped[int] = mapped_column(Integer, index=True)
+    account_id: Mapped[int] = mapped_column(Integer, index=True)
+    source: Mapped[str] = mapped_column(String(30))  # provider_api | fixture
+    status: Mapped[str] = mapped_column(String(20), default="running")  # running | completed | partial | failed
+    counts: Mapped[dict] = mapped_column(JSON, default=dict)
+    errors: Mapped[list] = mapped_column(JSON, default=list)
+    started: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    finished: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class InventoryResource(Base):
+    """Normalized, observed resource. Facts come from `source`; `confidence` says how complete they are."""
+    __tablename__ = "inventory_resources"
+    __table_args__ = (UniqueConstraint("org_id", "account_id", "native_id", name="uq_inventory_native"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    org_id: Mapped[int] = mapped_column(Integer, index=True)
+    account_id: Mapped[int] = mapped_column(Integer, index=True)
+    provider: Mapped[str] = mapped_column(String(20))
+    region: Mapped[str] = mapped_column(String(40), default="")
+    rtype: Mapped[str] = mapped_column(String(60))  # normalized, e.g. object_storage, vm, firewall_rule
+    native_type: Mapped[str] = mapped_column(String(100), default="")  # e.g. aws_s3_bucket
+    native_id: Mapped[str] = mapped_column(String(400))
+    name: Mapped[str] = mapped_column(String(200), default="")
+    tags: Mapped[dict] = mapped_column(JSON, default=dict)
+    owner: Mapped[str] = mapped_column(String(120), default="")  # from tags (owner/team), never guessed
+    status: Mapped[str] = mapped_column(String(40), default="")
+    config: Mapped[dict] = mapped_column(JSON, default=dict)
+    relationships: Mapped[list] = mapped_column(JSON, default=list)  # [{type, target, confidence, basis}]
+    managed_by: Mapped[str] = mapped_column(String(20), default="unknown")  # dora | iac | unknown
+    source: Mapped[str] = mapped_column(String(30), default="provider_api")
+    confidence: Mapped[str] = mapped_column(String(10), default="medium")  # high | medium | low
+    config_hash: Mapped[str] = mapped_column(String(64), default="")
+    first_seen: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    last_seen: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class InventoryChange(Base):
+    __tablename__ = "inventory_changes"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    org_id: Mapped[int] = mapped_column(Integer, index=True)
+    account_id: Mapped[int] = mapped_column(Integer, index=True)
+    resource_id: Mapped[int] = mapped_column(Integer, index=True)
+    run_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    kind: Mapped[str] = mapped_column(String(20))  # created | updated | deleted
+    diff: Mapped[dict] = mapped_column(JSON, default=dict)
+    attributed_plan_id: Mapped[int | None] = mapped_column(Integer, nullable=True)  # set only on a recorded match
+    ts: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, index=True)
+
+
+class Finding(Base):
+    """A security or cost finding. Evidence is copied from observed config; estimates live in evidence['estimate']."""
+    __tablename__ = "findings"
+    __table_args__ = (UniqueConstraint("org_id", "fingerprint", name="uq_findings_fingerprint"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    org_id: Mapped[int] = mapped_column(Integer, index=True)
+    account_id: Mapped[int] = mapped_column(Integer, index=True)
+    resource_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    category: Mapped[str] = mapped_column(String(20))  # security | cost
+    rule_id: Mapped[str] = mapped_column(String(60))
+    severity: Mapped[str] = mapped_column(String(10))  # critical | high | medium | low | info
+    title: Mapped[str] = mapped_column(String(300))
+    evidence: Mapped[dict] = mapped_column(JSON, default=dict)
+    remediation: Mapped[str] = mapped_column(Text, default="")
+    remediation_action: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # catalog action, never auto-run
+    fingerprint: Mapped[str] = mapped_column(String(64))
+    status: Mapped[str] = mapped_column(String(20), default="open")  # open | resolved | suppressed
+    suppressed_by: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    suppress_reason: Mapped[str] = mapped_column(Text, default="")
+    suppressed_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    plan_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    first_seen: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    last_seen: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class CostRecord(Base):
+    """One billed line, FOCUS-like (ChargePeriodStart, ServiceName, ResourceId, BilledCost, BillingCurrency, Tags)."""
+    __tablename__ = "cost_records"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    org_id: Mapped[int] = mapped_column(Integer, index=True)
+    account_id: Mapped[int] = mapped_column(Integer, index=True)
+    day: Mapped[str] = mapped_column(String(10), index=True)  # YYYY-MM-DD (charge period start)
+    service: Mapped[str] = mapped_column(String(120), default="")
+    resource_native_id: Mapped[str] = mapped_column(String(400), default="")
+    amount: Mapped[float] = mapped_column(Float, default=0.0)
+    currency: Mapped[str] = mapped_column(String(3), default="USD")
+    tags: Mapped[dict] = mapped_column(JSON, default=dict)
+    source: Mapped[str] = mapped_column(String(30), default="import")  # import | aws_cost_explorer | fixture
+    import_id: Mapped[str] = mapped_column(String(64), default="", index=True)
+    created: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class Alert(Base):
+    __tablename__ = "alerts"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    org_id: Mapped[int] = mapped_column(Integer, index=True)
+    source: Mapped[str] = mapped_column(String(30))  # generic | alertmanager | cloudwatch
+    external_id: Mapped[str] = mapped_column(String(200), default="")
+    fingerprint: Mapped[str] = mapped_column(String(64), index=True)
+    severity: Mapped[str] = mapped_column(String(10), default="medium")
+    status: Mapped[str] = mapped_column(String(20), default="firing")  # firing | resolved
+    title: Mapped[str] = mapped_column(String(300))
+    resource_hint: Mapped[str] = mapped_column(String(400), default="")
+    payload: Mapped[dict] = mapped_column(JSON, default=dict)  # redacted, truncated
+    incident_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    received: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class Incident(Base):
+    __tablename__ = "incidents"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    org_id: Mapped[int] = mapped_column(Integer, index=True)
+    fingerprint: Mapped[str] = mapped_column(String(64), index=True)
+    title: Mapped[str] = mapped_column(String(300))
+    severity: Mapped[str] = mapped_column(String(10), default="medium")
+    status: Mapped[str] = mapped_column(String(20), default="open")  # open | acknowledged | mitigated | resolved
+    owner_user_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    context: Mapped[dict] = mapped_column(JSON, default=dict)  # correlated resources, recent changes, plans
+    hypotheses: Mapped[list] = mapped_column(JSON, default=list)  # [{text, confidence, evidence}]
+    postmortem: Mapped[str] = mapped_column(Text, default="")
+    alert_count: Mapped[int] = mapped_column(Integer, default=0)
+    opened: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    acknowledged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class IncidentEvent(Base):
+    __tablename__ = "incident_events"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    org_id: Mapped[int] = mapped_column(Integer, index=True)
+    incident_id: Mapped[int] = mapped_column(Integer, index=True)
+    kind: Mapped[str] = mapped_column(String(30))  # opened | alert | status | note | owner | hypothesis
+    actor_user_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    detail: Mapped[dict] = mapped_column(JSON, default=dict)
+    ts: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class ApiToken(Base):
+    """Scoped automation token. Only a SHA-256 of the secret is stored; the secret is shown once at creation."""
+    __tablename__ = "api_tokens"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    org_id: Mapped[int] = mapped_column(Integer, index=True)
+    user_id: Mapped[int] = mapped_column(Integer)
+    name: Mapped[str] = mapped_column(String(80))
+    prefix: Mapped[str] = mapped_column(String(16), index=True)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    scopes: Mapped[list] = mapped_column(JSON, default=list)
+    expires: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_used: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    revoked: Mapped[bool] = mapped_column(Boolean, default=False)
+    created: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class AuditSeal(Base):
+    """Hash chain over the audit table, per org. entry_hash = sha256(prev_hash || canonical(audit row)).
+    Sealing is deterministic, so two sealers racing compute identical values (idempotent)."""
+    __tablename__ = "audit_seals"
+    audit_id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    org_id: Mapped[int] = mapped_column(Integer, index=True)
+    seq: Mapped[int] = mapped_column(Integer)
+    prev_hash: Mapped[str] = mapped_column(String(64))
+    entry_hash: Mapped[str] = mapped_column(String(64))
+    sealed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+OPERATOR_TABLES = ("environments", "account_environments", "plan_approvals", "discovery_runs", "inventory_resources",
+                   "inventory_changes", "findings", "cost_records", "alerts", "incidents", "incident_events",
+                   "api_tokens", "audit_seals")

@@ -6,7 +6,7 @@ from .db import SessionLocal
 from .models import Job, Plan, CloudAccount, audit, now
 from .security import decrypt_json
 from .planning import plan_digest
-from .actions import validate_actions, run_action, verify_action
+from .actions import ROLLBACK, validate_actions, run_action, verify_action
 
 
 def _log(db, job, level, msg):
@@ -98,6 +98,18 @@ def run_job(job_id: int, lease_lost: threading.Event | None = None):
         else:
             job.status, plan.status = "failed", ("partial" if done else "failed")
         job.finished, job.locked_until = now(), None
+        if failed or cancelled:
+            # Partial-failure report: what ran, and how each step that ran could be reverted. Dora does NOT revert
+            # automatically (no v1 action is marked safe_auto_rollback); a human decides and approves a new plan.
+            ran = [v for v in verification if v.get("executed")]
+            guidance = [{"index": v["index"], "type": v["type"], "verified": v["verified"],
+                         "rollback": ROLLBACK.get(v["type"], {}).get("strategy", "No documented rollback; review manually.")}
+                        for v in ran]
+            if ran:
+                _log(db, job, "warn", f"{len(ran)} action(s) ran before the stop. Nothing is reverted automatically; "
+                                      "review the rollback guidance and approve a new plan if needed.")
+                audit(db, plan.org_id, plan.approved_by, "job.rollback_required", plan_id=plan.id, job_id=job.id,
+                      actions=guidance)
         audit(db, plan.org_id, plan.approved_by, "job.finished", plan_id=plan.id, job_id=job.id,
               status=job.status, verified=done, total=len(actions), attempts=job.attempts)
         db.commit()

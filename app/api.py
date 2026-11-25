@@ -5,7 +5,7 @@ from sqlalchemy.orm import Session
 import json
 from . import authcore, aws, azure_cloud, bindings, gcp_cloud, models
 from .db import get_db
-from . import approvals, tfservice
+from . import approvals, policy, tfservice
 from .security import (create_token, current_user, encrypt_json, hash_password,
                        require_admin, verify_password)
 
@@ -95,8 +95,8 @@ def members(u: models.User = Depends(current_user), db: Session = Depends(get_db
 
 @router.post("/team/members")
 def add_member(b: MemberIn, u: models.User = Depends(require_admin), db: Session = Depends(get_db)):
-    if b.role not in ("admin", "member"):
-        raise HTTPException(422, "role must be admin or member")
+    if b.role not in policy.ROLES:
+        raise HTTPException(422, "role must be admin, approver or member")
     email = authcore.normalize_email(b.email)
     password = authcore.check_new_password(b.password)
     if db.query(models.User).filter_by(email=email).first():
@@ -234,15 +234,19 @@ class ApproveIn(BaseModel):
 
 
 @router.post("/plans/{pid}/approve")
-def approve(pid: int, b: ApproveIn, u: models.User = Depends(require_admin), db: Session = Depends(get_db)):
+def approve(pid: int, b: ApproveIn, u: models.User = Depends(current_user), db: Session = Depends(get_db)):
+    # Role and environment policy are checked inside approvals.approve (admin or approver; prod needs two people).
     try:
-        return {"job_id": approvals.approve(db, u, pid, b.plan_hash, b.confirm, via="web")}
+        job_id = approvals.approve(db, u, pid, b.plan_hash, b.confirm, via="web")
     except approvals.ApprovalError as e:
         raise HTTPException(e.status, e.msg)
+    if job_id is None:  # recorded, but the environment needs more approvers; nothing is queued
+        return {"job_id": None, "approval": approvals.status(db, db.get(models.Plan, pid))}
+    return {"job_id": job_id}
 
 
 @router.post("/plans/{pid}/reject")
-def reject(pid: int, u: models.User = Depends(require_admin), db: Session = Depends(get_db)):
+def reject(pid: int, u: models.User = Depends(current_user), db: Session = Depends(get_db)):
     try:
         approvals.reject(db, u, pid, via="web")
     except approvals.ApprovalError as e:

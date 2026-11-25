@@ -249,5 +249,14 @@
  "login.password_rule": "Angalau herufi 10.",
  "login.workspace": "Jina la eneo la kazi (si lazima)",
  "login.creating": "Tunafungua akaunti yako…",
- "login.welcome": "Akaunti yako iko tayari. Karibu Dora."
+ "login.welcome": "Akaunti yako iko tayari. Karibu Dora.",
+ "nav.ops": "Uendeshaji",
+ "nav.ops_overview": "Muhtasari",
+ "nav.estate": "Rasilimali",
+ "nav.security": "Usalama",
+ "nav.cost": "Gharama",
+ "nav.incidents": "Matukio",
+ "nav.policy": "Sera ya idhini",
+ "nav.audit_log": "Kumbukumbu za ukaguzi",
+ "nav.tokens": "Tokeni za API"
 }
