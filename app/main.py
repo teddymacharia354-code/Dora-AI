@@ -11,6 +11,8 @@ from .channels_api import router as channels_router
 from .oauth import router as oauth_router
 from .v3_api import router as v3_router
 from .hybrid_api import router as hybrid_router
+from .operator_api import router as operator_router
+from . import obs
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 from . import errors
@@ -28,6 +30,9 @@ async def lifespan(app):
     if not ins.has_table("workspace_snapshots"):
         # Additive migration 0007. Dora still runs; server-side snapshot storage reports snapshot_store_unavailable.
         print("[dora] WARNING: run `alembic upgrade head` to enable server-side snapshot storage (0007)", flush=True)
+    if not ins.has_table("environments"):
+        # Additive migration 0008. Legacy flows keep working; /api/op/* reports operator_store_unavailable.
+        print("[dora] WARNING: run `alembic upgrade head` to enable operator features (0008)", flush=True)
     yield
 
 
@@ -45,6 +50,8 @@ app.include_router(channels_router)
 app.include_router(oauth_router)
 app.include_router(v3_router)
 app.include_router(hybrid_router)
+app.include_router(operator_router)
+obs.install(app)
 _STATIC = os.path.join(os.path.dirname(__file__), "static")
 
 
@@ -53,7 +60,14 @@ app.mount("/static", StaticFiles(directory=_STATIC), name="static")
 
 @app.get("/health")
 def health():
+    """Liveness: the process is up. Does not touch the database."""
     return {"ok": True}
+
+
+@app.get("/ready")
+def ready():
+    """Readiness: database reachable, schema at the expected revision, required settings present."""
+    return obs.readiness()
 
 
 @app.get("/")

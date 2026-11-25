@@ -132,6 +132,15 @@ class Settings:
     #   unknown    - not declared (default)
     appcheck_enforcement = _enforcement(os.getenv("APPCHECK_ENFORCEMENT", ""))
     snapshot_minutes = int(os.getenv("SNAPSHOT_MINUTES") or "5")
+    # ---- operator v1 ----
+    # Synthetic estate for UI review (never enable on a production tenant; rows are labelled source=fixture).
+    demo_data = os.getenv("DORA_DEMO_DATA", "false").lower() == "true"
+    # Read-only discovery of every active account by the worker. 0 = off (default): discovery runs only on request.
+    discovery_interval_minutes = int(os.getenv("DISCOVERY_INTERVAL_MINUTES") or "0")
+    # "json" = one structured JSON line per request (request id, route, status, latency). Default: plain uvicorn logs.
+    log_format = os.getenv("LOG_FORMAT", "text").lower()
+    # Per-token limit for webhook/automation calls, per minute, per API process.
+    token_rate_per_minute = int(os.getenv("TOKEN_RATE_PER_MINUTE") or "120")
 
     def allowed_origins(self) -> list[str]:
         out = list(self.cors_allowed_origins)

@@ -108,11 +108,51 @@ def process(jid):
         hb.join(timeout=5)
 
 
+def operator_tick(db, discover_due: bool) -> dict:
+    """One maintenance pass: seal new audit rows into the hash chain and, when due, run read-only discovery and
+    finding evaluation for every active account. Errors are per account and never stop the worker."""
+    from . import auditchain, findings, inventory, policy
+    from .models import CloudAccount
+    out = {"sealed": 0, "discovered": [], "errors": []}
+    if not policy.store_available(db):
+        return out
+    out["sealed"] = auditchain.seal_all(db)
+    if discover_due:
+        for a in db.query(CloudAccount).filter_by(status="active").all():
+            try:
+                run = inventory.discover(db, a)
+                findings.evaluate(db, a.org_id, a.id)
+                out["discovered"].append({"account_id": a.id, "status": run.status})
+            except Exception as e:
+                db.rollback()
+                out["errors"].append({"account_id": a.id, "error": type(e).__name__})
+    return out
+
+
+def operator_loop(stop: threading.Event):
+    import time
+    interval = settings.discovery_interval_minutes * 60
+    last = 0.0
+    while not stop.is_set():
+        due = interval > 0 and time.monotonic() - last >= interval
+        db = SessionLocal()
+        try:
+            r = operator_tick(db, due)
+            if due:
+                last = time.monotonic()
+                print(f"[worker] discovery pass: {r['discovered']} errors={r['errors']}", flush=True)
+        except Exception as e:
+            print(f"[worker] operator tick error: {type(e).__name__}", flush=True)
+        finally:
+            db.close()
+        stop.wait(30)
+
+
 def main():
     settings.validate()
     for sig in (signal.SIGTERM, signal.SIGINT):
         signal.signal(sig, lambda *_: _stop.set())
-    for fn in (channels.inbox_loop, channels.notify_loop):
+    for fn in (channels.inbox_loop, channels.notify_loop, operator_loop):
         threading.Thread(target=fn, args=(_stop,), daemon=True).start()
     print(f"[worker {WORKER_ID}] started (lease={LEASE_SECONDS}s poll={POLL_SECONDS}s)", flush=True)
     while not _stop.is_set():
