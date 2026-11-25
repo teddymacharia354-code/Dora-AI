@@ -56,6 +56,11 @@ Try it: chat online, open DevTools > Network > Offline, ask "what's running in m
 
 ## App Check
 
+> **Check your console:** Firebase states that App Check was automatically enforced for Firebase AI Logic in all
+> projects on November 2, 2026, and that delayed or unenforced projects are re-enforced permanently on January 21,
+> 2027 ([Firebase docs](https://firebase.google.com/docs/ai-logic/app-check)). If the console now shows Enforced,
+> configure a reCAPTCHA key as described below. Details: `docs/DEPLOYMENT.md` > App Check.
+
 **Demo configuration (what this repo ships):** Firebase AI Logic's App Check enforcement is set to **Unenforced**
 (Firebase console > Security > App Check > APIs > Firebase AI Logic). In this configuration:
 
@@ -185,6 +190,12 @@ docker compose up --build   # runs: db -> migrate -> api + worker
 docker compose run --rm api pytest -q      # unit tests
 ```
 Without Docker: `pip install -r requirements.txt && export $(grep -v '^#' .env | xargs) && uvicorn app.main:app --reload` (uses SQLite).
+
+### Sign-in and Firebase Hosting
+- Sign-in rules, error codes and Google sign-in setup: `docs/AUTHENTICATION.md`.
+- Serving the web app from Firebase Hosting (`dora-ai-6ccc9.web.app`) with this backend kept as is:
+  `python scripts/build_hosting.py --api-origin https://<backend>` then `firebase deploy --only hosting`
+  (full steps, CORS and callback settings: `docs/DEPLOYMENT.md`).
 
 ### Upgrading from slice 1
 Your slice-1 database was created without migrations. Either wipe the test DB (`docker compose down -v`) or adopt it:

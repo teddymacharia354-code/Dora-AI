@@ -1,3 +1,44 @@
+# Dora v5.3: sign-in hardening and Firebase Hosting
+
+Same design, layout and features. Details: `docs/AUTHENTICATION.md`, `docs/DEPLOYMENT.md`.
+
+## Sign-in
+- Fixed: the sign-in screen showed FastAPI's raw validation JSON (`[{"type":"string_too_short",...,"input":"..."}]`),
+  including the typed password. Validation now lives in `app/authcore.py` and returns clear, translated messages
+  ("Please enter a valid email address.", "Your password must contain at least 10 characters.", ...). The browser
+  and server now agree on 10-200 characters (the browser said 8).
+- Wrong password and unknown email get the same answer and timing. Duplicate sign-up is a 409 that doesn't repeat
+  the address. Sign-in attempts are rate limited (429, configurable).
+- New confirm-password field on sign-up, required by the server too (422 `confirm_required`; compared, never stored
+  or logged) and accessible show/hide buttons on both
+  password fields. The workspace name is labelled optional.
+- Expired sessions return to sign-in with "Your session has expired. Please sign in again." (structured 401 codes
+  `not_authenticated` / `session_expired`).
+
+## Google / GitHub sign-in
+- PKCE (S256), signed state bound to an HttpOnly cookie (login-CSRF protection), ID token audience/issuer/expiry
+  checks, verified email required, email accounts linked instead of duplicated, clear messages for cancel, expired
+  or stale attempts. Missing configuration hides the button and never affects email sign-in.
+
+## Errors
+- No raw errors anywhere: validation -> 422 `validation_failed` (field names only), database outage -> 503
+  `service_unavailable`, unhandled -> 500 `server_error` with a request id (traceback in the server log only).
+
+## Look
+- The login screen's brown glow is now a subtle glow in Dora's accent colour.
+
+## Firebase Hosting
+- `firebase.json`, `.firebaserc` (`dora-ai-6ccc9`) and `scripts/build_hosting.py`, which builds `hosting/public/`
+  from `app/static/` (the one frontend source) and points it at the existing HTTPS backend. Cache and security
+  headers, per-release service worker cache, HTTPS-only API origin, nothing server-side or secret published.
+- Backend: optional `FRONTEND_URL` and `CORS_ALLOWED_ORIGINS` (exact https origins parsed with `urlsplit`; http only
+  for the exact hosts `localhost` / `127.0.0.1`; no wildcard, credentials, path, query or fragment; no CORS credentials).
+  Unset = same-origin behaviour exactly as before. Not deployed: see `docs/DEPLOYMENT.md` for the commands.
+
+## Tests
+- `tests/test_auth.py`, `tests/test_hosting.py`, `tests/browser/test_auth_browser.py`. CI now runs the whole backend
+  suite and checks the Hosting build.
+
 # Dora v5.2: PR #6 integration fixes
 
 Keeps PR #6's chat-first design (dark glass look, docked sidebar, single composer) and all of PR #5 (hybrid

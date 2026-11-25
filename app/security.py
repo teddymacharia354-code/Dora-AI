@@ -25,27 +25,35 @@ def verify_password(p: str, h: str) -> bool:
 
 
 def create_token(user_id: int) -> str:
-    return jwt.encode({"sub": str(user_id), "exp": int(time.time()) + settings.token_ttl},
+    return jwt.encode({"sub": str(user_id), "typ": "session", "exp": int(time.time()) + settings.token_ttl},
                       settings.jwt_secret, algorithm="HS256")
 
 
 def current_user(creds: HTTPAuthorizationCredentials | None = Depends(bearer),
                  db: Session = Depends(get_db)) -> models.User:
+    # Structured codes so the browser can say "Your session has expired" instead of a raw message. An expired, invalid
+    # or orphaned token is treated the same way: the user signs in again. WWW-Authenticate keeps the 401 standard.
     if not creds:
-        raise HTTPException(401, "Not authenticated")
+        raise _unauth("not_authenticated", "Please sign in to continue.")
     try:
         data = jwt.decode(creds.credentials, settings.jwt_secret, algorithms=["HS256"])
+        if data.get("typ", "session") != "session":
+            raise ValueError("not a session token")
         user = db.get(models.User, int(data["sub"]))
-    except (jwt.PyJWTError, ValueError):
-        raise HTTPException(401, "Invalid or expired token")
+    except (jwt.PyJWTError, ValueError, KeyError, TypeError):
+        raise _unauth("session_expired", "Your session has expired. Please sign in again.")
     if not user:
-        raise HTTPException(401, "Unknown user")
+        raise _unauth("session_expired", "Your session has expired. Please sign in again.")
     return user
+
+
+def _unauth(code: str, message: str) -> HTTPException:
+    return HTTPException(401, {"code": code, "message": message}, headers={"WWW-Authenticate": "Bearer"})
 
 
 def require_admin(user: models.User = Depends(current_user)) -> models.User:
     if user.role != "admin":
-        raise HTTPException(403, "Admin role required")
+        raise HTTPException(403, {"code": "forbidden", "message": "Only a workspace admin can do that."})
     return user
 
 

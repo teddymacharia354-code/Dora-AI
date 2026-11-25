@@ -1,58 +1,72 @@
-import re
-from fastapi import APIRouter, Depends, HTTPException
+import secrets
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 import json
-from . import aws, azure_cloud, bindings, gcp_cloud, models
+from . import authcore, aws, azure_cloud, bindings, gcp_cloud, models
 from .db import get_db
 from . import approvals, tfservice
 from .security import (create_token, current_user, encrypt_json, hash_password,
                        require_admin, verify_password)
 
 router = APIRouter(prefix="/api")
-EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
-
-
-def _email(v: str) -> str:
-    v = v.strip().lower()
-    if not EMAIL_RE.match(v):
-        raise HTTPException(422, "invalid email")
-    return v
 
 
 # ---------- auth ----------
+# Fields are plain strings so that missing or malformed input reaches the shared validators in authcore and comes
+# back as a clear, translated message instead of FastAPI's raw validation list.
 class RegisterIn(BaseModel):
-    email: str
-    password: str = Field(min_length=10, max_length=200)
-    org_name: str = Field(min_length=1, max_length=100)
+    email: str = ""
+    password: str = ""
+    password_confirm: str | None = None  # required; compared with password, then discarded (never stored/logged)
+    org_name: str = ""
 
 
 class LoginIn(BaseModel):
-    email: str
-    password: str
+    email: str = ""
+    password: str = ""
 
 
 @router.post("/auth/register")
-def register(b: RegisterIn, db: Session = Depends(get_db)):
-    email = _email(b.email)
+def register(b: RegisterIn, request: Request, db: Session = Depends(get_db)):
+    if not (b.email or "").strip() and not b.password:
+        raise authcore.auth_error(422, "missing_fields")
+    email = authcore.normalize_email(b.email)
+    authcore.enforce_rate_limit(request, email)
+    password = authcore.check_new_password(b.password, b.password_confirm, require_confirm=True)
+    org_name = (b.org_name or "").strip() or f"{email.split('@')[0]}'s workspace"
+    if len(org_name) > 100:
+        raise authcore.auth_error(422, "workspace_name_too_long", field="org_name")
     if db.query(models.User).filter_by(email=email).first():
-        raise HTTPException(409, "email already registered")
-    org = models.Org(name=b.org_name.strip())
+        raise authcore.auth_error(409, "account_exists")
+    org = models.Org(name=org_name)
     db.add(org)
     db.flush()
-    u = models.User(email=email, password_hash=hash_password(b.password), org_id=org.id, role="admin")
+    u = models.User(email=email, password_hash=hash_password(password), org_id=org.id, role="admin")
     db.add(u)
     db.flush()
     models.audit(db, org.id, u.id, "org.created")
     db.commit()
-    return {"token": create_token(u.id)}
+    return {"token": create_token(u.id), "created": True}
+
+
+# A real bcrypt hash of a random value: checking against it when the email is unknown keeps the response time the
+# same as for a wrong password, so timing does not reveal whether an email is registered.
+_DUMMY_HASH = hash_password(secrets.token_urlsafe(24))
 
 
 @router.post("/auth/login")
-def login(b: LoginIn, db: Session = Depends(get_db)):
-    u = db.query(models.User).filter_by(email=b.email.strip().lower()).first()
-    if not u or not verify_password(b.password, u.password_hash):
-        raise HTTPException(401, "invalid credentials")
+def login(b: LoginIn, request: Request, db: Session = Depends(get_db)):
+    if not (b.email or "").strip() and not b.password:
+        raise authcore.auth_error(422, "missing_fields")
+    email = authcore.normalize_email(b.email)
+    if not b.password:
+        raise authcore.auth_error(422, "password_required", field="password")
+    authcore.enforce_rate_limit(request, email)
+    u = db.query(models.User).filter_by(email=email).first()
+    ok = verify_password(b.password, u.password_hash if u else _DUMMY_HASH)
+    if not u or not ok:
+        raise authcore.auth_error(401, "invalid_credentials")
     models.audit(db, u.org_id, u.id, "login")
     db.commit()
     return {"token": create_token(u.id)}
@@ -68,8 +82,8 @@ def me(u: models.User = Depends(current_user), db: Session = Depends(get_db)):
 
 # ---------- team ----------
 class MemberIn(BaseModel):
-    email: str
-    password: str = Field(min_length=10, max_length=200)
+    email: str = ""
+    password: str = ""
     role: str = "member"
 
 
@@ -83,10 +97,11 @@ def members(u: models.User = Depends(current_user), db: Session = Depends(get_db
 def add_member(b: MemberIn, u: models.User = Depends(require_admin), db: Session = Depends(get_db)):
     if b.role not in ("admin", "member"):
         raise HTTPException(422, "role must be admin or member")
-    email = _email(b.email)
+    email = authcore.normalize_email(b.email)
+    password = authcore.check_new_password(b.password)
     if db.query(models.User).filter_by(email=email).first():
-        raise HTTPException(409, "email already registered")
-    n = models.User(email=email, password_hash=hash_password(b.password), org_id=u.org_id, role=b.role)
+        raise authcore.auth_error(409, "account_exists", "A Dora account with that email already exists.")
+    n = models.User(email=email, password_hash=hash_password(password), org_id=u.org_id, role=b.role)
     db.add(n)
     db.flush()
     models.audit(db, u.org_id, u.id, "member.added", member_id=n.id, role=b.role)

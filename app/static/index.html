@@ -3,6 +3,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Dora</title>
 <link rel="icon" href="/static/dora-icon.png">
+<meta name="dora-api" content="">
 <link rel="manifest" href="/manifest.webmanifest"><meta name="theme-color" content="#8b5cf6">
 <script type="module" src="/static/hybrid.js"></script>
 <style>
@@ -205,12 +206,22 @@ body.offline{--nb:32px}
 @media(prefers-reduced-motion:reduce){#side{transition:none}.caret,.hpill.rec i,.sug .ph{animation:none}}
 #dgo:empty{display:none}
 /* login screen */
-#login{position:fixed;inset:0;z-index:100;background:radial-gradient(120% 70% at 50% 100%,#2d1a13 0%,#181413 45%,#110f10 100%);color:#fff;overflow:auto;display:flex;flex-direction:column;align-items:center;padding:6vh 20px 24px}
-#login .hero{width:min(240px,60vw)}#login h1{font-size:46px;margin:16px 0 0}#login p.tag1{color:#9a9a9a;margin:2px 0 40px;text-align:center}
+#login{position:fixed;inset:0;z-index:100;background:radial-gradient(120% 70% at 50% 100%,color-mix(in srgb,var(--ac) 16%,#131218) 0%,#151419 45%,#0f0f12 100%);color:#fff;overflow:auto;display:flex;flex-direction:column;align-items:center;padding:6vh 20px 24px}
+#login>*{flex-shrink:0}#login .hero{width:min(240px,60vw)}#login h1{font-size:46px;margin:16px 0 0}#login p.tag1{color:#9a9a9a;margin:2px 0 40px;text-align:center}
 .lb{display:flex;align-items:center;gap:20px;width:min(580px,100%);height:58px;border-radius:16px;border:1px solid #3a3a40;background:#1c1c1e;color:#fff;padding:0 32px;margin:0 0 16px;font-weight:500;font-size:18px}
 .lb svg{width:30px;height:30px;flex:none}.lb.g{background:#fff;color:#111;border-color:#fff}
 #login a.sl{text-decoration:underline;color:#6f86f6;margin:10px 0 40px;cursor:pointer}#login .lock{color:#8a8a8a;font-size:15px;margin-top:auto;padding-top:20px}
 #emailbox{width:min(580px,100%);margin-bottom:12px}#emailbox .f{background:#1c1c1e;border-color:#3a3a40;color:#fff;height:50px;border-radius:12px}
+#emailbox .f[aria-invalid=true]{border-color:#f87171}
+#emailbox .pwf{position:relative}#emailbox .pwf .f{padding-right:52px}
+#emailbox .eye{position:absolute;top:50%;right:4px;transform:translateY(-50%);width:44px;height:44px;display:grid;place-items:center;border:0;border-radius:10px;background:none;color:#a1a1aa;padding:0}
+#emailbox .eye svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+#emailbox .eye .off,#emailbox .eye[aria-pressed=true] .on{display:none}#emailbox .eye[aria-pressed=true] .off{display:block}
+@media(hover:hover){#emailbox .eye:hover{color:#fff;background:#ffffff12}}
+#emailbox .hint{color:#9a9a9a;font-size:13px;margin:0 2px 4px}
+#emailbox .lb:disabled{opacity:.7;cursor:default}
+#lerr:empty{display:none}#lerr.ok{color:#34d399!important}
+.srl{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 /* ---------- Dora public landing page ---------- */
 #landing{
  position:fixed;inset:0;z-index:90;overflow:hidden;
@@ -509,12 +520,18 @@ body.offline{--nb:32px}
  <button type="button" class="lb hide" id="bgithub"><svg viewBox="0 0 24 24" fill="#fff"><path d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"/></svg>Continue with GitHub</button>
  <button type="button" class="lb" id="bemail"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.8"><rect x="2.500" y="5" width="19" height="14" rx="2.500"/><path d="m3 7 9 6 9-6"/></svg>Continue with Email</button>
  <form id="emailbox" class="hide" novalidate autocomplete="on" action="javascript:void(0)">
-  <input class="f" id="em" name="email" type="email" data-i18n-ph="login.email" placeholder="Email" autocomplete="username" inputmode="email" autocapitalize="off" spellcheck="false">
-  <input class="f" id="pw" name="password" type="password" data-i18n-ph="login.password" placeholder="Password" autocomplete="current-password">
-  <input class="f hide" id="org" name="organization" placeholder="Organization name" autocomplete="organization">
+  <label class="srl" for="em" data-i18n="login.email">Email</label>
+  <input class="f" id="em" name="email" type="email" data-i18n-ph="login.email" placeholder="Email" autocomplete="username" inputmode="email" autocapitalize="off" spellcheck="false" maxlength="254" aria-describedby="lerr">
+  <label class="srl" for="pw" data-i18n="login.password">Password</label>
+  <div class="pwf"><input class="f" id="pw" name="password" type="password" data-i18n-ph="login.password" placeholder="Password" autocomplete="current-password" maxlength="200" aria-describedby="pwhint lerr"><button type="button" class="eye" data-for="pw" aria-controls="pw" aria-pressed="false" aria-label="Show password" data-i18n-al="login.show_password"><svg class="on" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg><svg class="off" viewBox="0 0 24 24" aria-hidden="true"><path d="M10.6 5.1A10.4 10.4 0 0 1 12 5c6.4 0 10 7 10 7a17.6 17.6 0 0 1-3.2 4.1M6.6 6.6C3.8 8.4 2 12 2 12s3.6 7 10 7a9.7 9.7 0 0 0 5.4-1.6"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/><path d="m3 3 18 18"/></svg></button></div>
+  <div class="hint hide" id="pwhint" data-i18n="login.password_rule">Use at least 10 characters.</div>
+  <label class="srl" for="pw2" data-i18n="login.confirm_password">Confirm password</label>
+  <div class="pwf hide" id="pw2w"><input class="f" id="pw2" name="password_confirm" type="password" data-i18n-ph="login.confirm_password" placeholder="Confirm password" autocomplete="new-password" maxlength="200" aria-describedby="lerr"><button type="button" class="eye" data-for="pw2" aria-controls="pw2" aria-pressed="false" aria-label="Show password" data-i18n-al="login.show_password"><svg class="on" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg><svg class="off" viewBox="0 0 24 24" aria-hidden="true"><path d="M10.6 5.1A10.4 10.4 0 0 1 12 5c6.4 0 10 7 10 7a17.6 17.6 0 0 1-3.2 4.1M6.6 6.6C3.8 8.4 2 12 2 12s3.6 7 10 7a9.7 9.7 0 0 0 5.4-1.6"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/><path d="m3 3 18 18"/></svg></button></div>
+  <label class="srl" for="org" data-i18n="login.workspace">Workspace name (optional)</label>
+  <input class="f hide" id="org" name="organization" data-i18n-ph="login.workspace" placeholder="Workspace name (optional)" autocomplete="organization" maxlength="100">
   <div class="row"><button type="submit" class="lb g g1" id="dologin" style="height:50px;margin:6px 0;justify-content:center" data-i18n="login.signin">Sign in</button></div>
   <button type="button" class="mut sm linkbtn" id="swm" data-i18n="login.no_account">New here? Create a workspace</button></form>
- <div id="lerr" style="color:#f87171;margin-top:6px;text-align:center"></div>
+ <div id="lerr" role="alert" aria-live="polite" style="color:#f87171;margin-top:6px;text-align:center;max-width:580px"></div>
  <a class="sl" id="signin">Sign in</a><div class="lock"> Your cloud keys are encrypted.</div>
 </div>
 
@@ -540,11 +557,25 @@ const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
 let T=localStorage.t||"",ME=null,CTX=null,CONV=null,STAGED=[],TPL=[],PROV={};
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const LBL={aws:"AWS",azure:"Azure",gcp:"Google Cloud"};
-async function api(p,o={}){let r;try{r=await fetch("/api"+p,{...o,headers:{"Content-Type":"application/json",...(T?{Authorization:"Bearer "+T}:{})},body:o.body&&JSON.stringify(o.body)})}
- catch(e){throw Object.assign(new Error(tr(navigator.onLine?"error.network":"error.offline")),{code:navigator.onLine?"network":"offline",network:true})}
- const d=await r.json().catch(()=>({}));if(r.status===401&&T&&!p.startsWith("/auth")){localStorage.removeItem("t");location.reload()}
- if(!r.ok){const det=d.detail,code=det&&typeof det==="object"?det.code:null;const msg=typeof det==="string"?det:det&&det.message?det.message:JSON.stringify(det||d);
-  throw Object.assign(new Error(code?tr("error."+code)!=="error."+code?tr("error."+code):msg:msg),{status:r.status,code,detail:msg})}return d}
+// Backend origin. Empty = same origin (the FastAPI server serves this page). The Firebase Hosting build writes the
+// HTTPS API origin into <meta name="dora-api">; see scripts/build_hosting.py and docs/DEPLOYMENT.md.
+const API=window.DORA_API=(document.querySelector('meta[name="dora-api"]')?.content||"").trim().replace(/\/+$/,"");
+// Generic request errors, by HTTP status, for responses without a structured code (proxies, gateways, old servers).
+// Raw response bodies are never shown: FastAPI validation lists, HTML error pages and stack traces stay out of the UI.
+const REQ_ERR={400:"req.validation_failed",403:"req.forbidden",404:"req.not_found",413:"req.too_large",422:"req.validation_failed",429:"req.rate_limited",502:"req.unavailable",503:"req.unavailable",504:"req.unavailable"};
+function reqMessage(status,code,det){
+ const k=code&&[("auth."+code),("req."+code),("error."+code)].find(x=>tr(x)!==x);if(k)return tr(k);
+ // Endpoint-specific plain-text messages written for users (e.g. "Connect Azure first") are kept.
+ const text=typeof det==="string"?det:det&&typeof det.message==="string"?det.message:"";
+ if(text&&status<500&&text.length<300&&!/^\s*[\[{<]|Traceback|Exception|Error:/.test(text))return text;
+ return tr(REQ_ERR[status]||"req.server_error")}
+async function api(p,o={}){let r;try{r=await fetch(API+"/api"+p,{...o,headers:{"Content-Type":"application/json",...(T?{Authorization:"Bearer "+T}:{})},body:o.body&&JSON.stringify(o.body)})}
+ catch(e){throw Object.assign(new Error(tr(navigator.onLine?"req.network":"error.offline")),{code:navigator.onLine?"network":"offline",network:true})}
+ const d=await r.json().catch(()=>({}));
+ // Expired or revoked session: forget the token and return to sign-in with a clear explanation.
+ if(r.status===401&&T&&!p.startsWith("/auth")){localStorage.removeItem("t");sessionStorage.dora_auth_notice="session_expired";location.reload();return new Promise(()=>{})}
+ if(!r.ok){const det=d.detail,code=det&&typeof det==="object"?det.code:null;const msg=reqMessage(r.status,code,det);
+  throw Object.assign(new Error(msg),{status:r.status,code,detail:typeof det==="object"&&det?det.message||"":"",field:det&&det.field})}return d}
 /* ---------- translations (strings live in /static/locales/*.json) ---------- */
 const tr=(k,v)=>window.DoraI18n?window.DoraI18n.t(k,v):k;
 const langName=(c)=>{try{const ui=window.DoraI18n?window.DoraI18n.lang():"en";return new Intl.DisplayNames([ui],{type:"language"}).of(c)||c}catch{return c}};
@@ -552,7 +583,7 @@ const langName=(c)=>{try{const ui=window.DoraI18n?window.DoraI18n.lang():"en";re
 // when window.DoraI18n already exists would skip the wait and render raw keys.
 function i18nReady(ms=2500){const mod=window.DoraI18n?Promise.resolve():new Promise(r=>window.addEventListener("dora:i18n-ready",r,{once:true}));
  return Promise.race([mod.then(()=>window.DoraI18n.ready()).catch(()=>{}),new Promise(r=>setTimeout(r,ms))])}
-function applyI18n(root=document){root.querySelectorAll("[data-i18n]").forEach(e=>e.textContent=tr(e.dataset.i18n));root.querySelectorAll("[data-i18n-ph]").forEach(e=>e.placeholder=tr(e.dataset.i18nPh));document.documentElement.lang=window.DoraI18n?DoraI18n.lang():"en"}
+function applyI18n(root=document){root.querySelectorAll("[data-i18n]").forEach(e=>e.textContent=tr(e.dataset.i18n));root.querySelectorAll("[data-i18n-ph]").forEach(e=>e.placeholder=tr(e.dataset.i18nPh));root.querySelectorAll("[data-i18n-al]").forEach(e=>e.setAttribute("aria-label",tr(e.getAttribute("aria-pressed")==="true"?"login.hide_password":e.dataset.i18nAl)));document.documentElement.lang=window.DoraI18n?DoraI18n.lang():"en"}
 function toast(m,ms=3500){const t=$("#toast");t.textContent=m;t.classList.remove("hide");clearTimeout(toast.h);toast.h=setTimeout(()=>t.classList.add("hide"),ms)}
 const ago=i=>{if(!i)return"";if(window.DoraI18n)return DoraI18n.ago(i);const s=(Date.now()-new Date(i))/1000;return s<45?"now":s<3600?Math.round(s/60)+"m ago":s<86400?Math.round(s/3600)+"h ago":Math.round(s/86400)+"d ago"};
 function fmt(t){let h=esc(t);h=h.replace(/\*\*([^*\n]+)\*\*/g,"<b>$1</b>").replace(/`([^`\n]+)`/g,"<code>$1</code>").replace(/(https?:\/\/[^\s<)]+)/g,'<a href="$1" target="_blank" rel="noopener noreferrer">$1</a>');return h}
@@ -571,28 +602,69 @@ function theme(m){if(m)localStorage.th=m;const v=localStorage.th||"dark";const t
 theme();matchMedia("(prefers-color-scheme:dark)").addEventListener("change",()=>theme());
 
 /* ---------- login ---------- */
+// Password rules mirror app/authcore.py (PASSWORD_MIN / PASSWORD_MAX); tests/test_auth.py keeps them in sync.
+const PW_MIN=10,PW_MAX=200,EMAIL_OK=v=>/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v)&&v.length<=254;
 let REG=false;
-async function loginInit(){$("#landing").classList.add("hide");$("#login").classList.remove("hide");i18nReady().then(()=>{applyI18n($("#login"));if(!$("#emailbox").classList.contains("hide"))showEmail(REG)});try{PROV=await api("/auth/providers")}catch{}
+const lerr=(m,ok)=>{const e=$("#lerr");e.textContent=m||"";e.classList.toggle("ok",!!ok);if(m)requestAnimationFrame(()=>e.scrollIntoView({block:"nearest",behavior:"smooth"}))};
+function fieldErr(id){["em","pw","pw2","org"].forEach(x=>$("#"+x).removeAttribute("aria-invalid"));if(id){const f=$("#"+id);f.setAttribute("aria-invalid","true");f.focus()}}
+// Messages for every failure a sign-in can hit. The text never says whether an email is registered.
+function authMessage(er){
+ if(er.network)return tr(navigator.onLine?"auth.network":"login.offline");
+ if(er.code&&tr("auth."+er.code)!=="auth."+er.code)return tr("auth."+er.code);
+ if(er.status===401)return tr("auth.invalid_credentials");if(er.status===409)return tr("auth.account_exists");
+ return er.message||tr("req.server_error")}
+const AUTH_FIELD={email_required:"em",email_invalid:"em",password_required:"pw",password_too_short:"pw",password_too_long:"pw",password_mismatch:"pw2",workspace_name_too_long:"org"};
+async function loginInit(){$("#landing").classList.add("hide");$("#login").classList.remove("hide");i18nReady().then(()=>{applyI18n($("#login"));if(!$("#emailbox").classList.contains("hide"))showEmail(REG,true)});
+ const n=sessionStorage.dora_auth_notice;if(n){sessionStorage.removeItem("dora_auth_notice");i18nReady().then(()=>{showEmail(false,true);lerr(tr("auth."+n))})}
+ try{PROV=await api("/auth/providers")}catch{}
  $("#bgoogle").classList.toggle("hide",!PROV.google);$("#bgithub").classList.toggle("hide",!PROV.github)}
-$("#bgoogle").onclick=()=>location.href="/api/auth/google/start";$("#bgithub").onclick=()=>location.href="/api/auth/github/start";
-const showEmail=reg=>{REG=reg;$("#emailbox").classList.remove("hide");$("#signin").classList.add("hide");$("#org").classList.toggle("hide",!reg);$("#pw").autocomplete=reg?"new-password":"current-password";
- $("#dologin").textContent=tr(reg?"login.register":"login.signin");$("#swm").textContent=tr(reg?"login.have_account":"login.no_account");$("#lerr").textContent=""};
+// Google/GitHub: a top-level navigation to the backend, which runs the whole OAuth exchange (the client secret
+// never reaches the browser). The button is disabled while the browser leaves so a double tap can't start two flows.
+function oauthGo(provider,btn){if(!navigator.onLine){lerr(tr("login.offline"));return}btn.disabled=true;lerr("");location.href=API+"/api/auth/"+provider+"/start"}
+$("#bgoogle").onclick=e=>oauthGo("google",e.currentTarget);$("#bgithub").onclick=e=>oauthGo("github",e.currentTarget);
+// Coming back with the browser's Back button restores the page from cache: re-enable the buttons.
+addEventListener("pageshow",()=>{$("#bgoogle").disabled=false;$("#bgithub").disabled=false});
+const showEmail=(reg,keep)=>{REG=reg;$("#emailbox").classList.remove("hide");$("#signin").classList.add("hide");$("#org").classList.toggle("hide",!reg);$("#pw2w").classList.toggle("hide",!reg);$("#pwhint").classList.toggle("hide",!reg);$("#pw").autocomplete=reg?"new-password":"current-password";
+ if(!reg){$("#pw2").value=""}
+ $("#dologin").textContent=tr(reg?"login.register":"login.signin");$("#swm").textContent=tr(reg?"login.have_account":"login.no_account");if(!keep)lerr("");fieldErr(null)};
 $("#bemail").onclick=()=>showEmail(false);$("#signin").onclick=()=>showEmail(false);$("#swm").onclick=()=>showEmail(!REG);
+// Show / hide password. type="button" so it never submits; the value, caret and focus are kept; works with mouse,
+// touch and keyboard (Space/Enter on the focused button). Hidden by default.
+$$("#emailbox .eye").forEach(b=>{const f=$("#"+b.dataset.for);
+ b.addEventListener("pointerdown",e=>{if(document.activeElement===f)e.preventDefault()}); // keep the keyboard open on mobile
+ b.addEventListener("click",()=>{const show=f.type==="password",s0=f.selectionStart,s1=f.selectionEnd,had=document.activeElement===f||b.dataset.f==="1";
+  f.type=show?"text":"password";b.setAttribute("aria-pressed",String(show));b.setAttribute("aria-label",tr(show?"login.hide_password":"login.show_password"));
+  if(had){f.focus();try{f.setSelectionRange(s0,s1)}catch{}}});
+ f.addEventListener("focus",()=>b.dataset.f="1");f.addEventListener("blur",()=>setTimeout(()=>b.dataset.f="",0))});
+function resetPwVisibility(){$$("#emailbox .eye").forEach(b=>{const f=$("#"+b.dataset.for);f.type="password";b.setAttribute("aria-pressed","false");b.setAttribute("aria-label",tr("login.show_password"))})}
+["em","pw","pw2","org"].forEach(id=>$("#"+id).addEventListener("input",()=>{if($("#"+id).getAttribute("aria-invalid")){$("#"+id).removeAttribute("aria-invalid");lerr("")}}));
+// Client-side checks match the server's (app/authcore.py); the server re-checks everything.
+function validateAuth(em,pw,pw2){
+ if(!em&&!pw)return["auth.missing_fields",!em?"em":"pw"];
+ if(!em)return["auth.email_required","em"];if(!EMAIL_OK(em))return["auth.email_invalid","em"];
+ if(!pw)return["auth.password_required","pw"];
+ if(REG){if(pw.length<PW_MIN)return["auth.password_too_short","pw"];if(pw.length>PW_MAX)return["auth.password_too_long","pw"];
+  if(!pw2)return["auth.confirm_required","pw2"];if(pw2!==pw)return["auth.password_mismatch","pw2"]}
+ return null}
 // Sign-in happens only when the user presses the Sign in button. Enter, autofill and password managers never submit:
 // Enter in the email field moves to the password field, Enter in the password field does nothing.
 let LOGIN_BUSY=false;
-["em","pw","org"].forEach(id=>$("#"+id).addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();if(id==="em")$("#pw").focus()}}));
+[["em","pw"],["pw","pw2"],["pw2","org"],["org",null]].forEach(([id,next])=>$("#"+id).addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();if(next&&(id==="em"||REG))$("#"+next).focus()}}));
 $("#emailbox").addEventListener("submit",async e=>{e.preventDefault();
  if(e.submitter!==$("#dologin")||!e.isTrusted)return; // only an explicit, real click on Sign in
  if(LOGIN_BUSY)return; // no duplicate requests
- const em=$("#em").value.trim(),pw=$("#pw").value,btn=$("#dologin"),label=btn.textContent;
- if(!em||!pw){$("#lerr").textContent=tr("login.missing");return}
- if(!navigator.onLine){$("#lerr").textContent=tr("login.offline");return}
- LOGIN_BUSY=true;btn.disabled=true;btn.textContent=tr("login.signing_in");$("#lerr").textContent="";
- try{const d=await api("/auth/"+(REG?"register":"login"),{method:"POST",body:{email:em,password:pw,org_name:$("#org").value}});
-  T=d.token;localStorage.t=T;$("#pw").value="";$("#login").classList.add("hide");boot()}
- catch(er){$("#lerr").textContent=er.status===401?tr("login.invalid"):er.status===429?tr("login.too_many"):er.status===409?tr("login.exists"):er.network?tr("login.offline"):er.message}
- finally{LOGIN_BUSY=false;btn.disabled=false;btn.textContent=label}});
+ const em=$("#em").value.trim(),pw=$("#pw").value,pw2=$("#pw2").value,btn=$("#dologin"),label=btn.textContent,reg=REG;
+ const bad=validateAuth(em,pw,pw2);if(bad){fieldErr(bad[1]);lerr(tr(bad[0]));return}
+ if(!navigator.onLine){lerr(tr("login.offline"));return}
+ LOGIN_BUSY=true;btn.disabled=true;btn.setAttribute("aria-busy","true");btn.innerHTML=`<span class="spin"></span>${esc(tr(reg?"login.creating":"login.signing_in"))}`;lerr("");fieldErr(null);
+ try{const body=reg?{email:em,password:pw,password_confirm:pw2,org_name:$("#org").value.trim()}:{email:em,password:pw};
+  const d=await api("/auth/"+(reg?"register":"login"),{method:"POST",body});
+  T=d.token;localStorage.t=T;$("#pw").value="";$("#pw2").value="";resetPwVisibility();
+  if(reg)sessionStorage.dora_welcome="1";$("#login").classList.add("hide");boot()}
+ catch(er){lerr(authMessage(er));const f=AUTH_FIELD[er.code];if(f)fieldErr(f);
+  // A failed sign-in clears only the password; the email stays so the user can correct it.
+  if(!reg&&er.status===401){$("#pw").value="";$("#pw").focus()}}
+ finally{LOGIN_BUSY=false;btn.disabled=false;btn.removeAttribute("aria-busy");btn.textContent=label}});
 
 /* ---------- public landing page ---------- */
  
@@ -725,6 +797,8 @@ function showLandingLogin(){
  }
  $("#landLogin").onclick=showLandingLogin;
  $("#landStart").onclick=showLandingLogin;
+ // The API docs live on the backend; on Firebase Hosting the frontend is a different origin.
+ if(API)$("#landDocs").href=API+"/docs";
  $("#landFeatures").onclick=e=>{e.preventDefault();$("#landing").querySelector(".hud-left").scrollIntoView({behavior:"smooth",block:"center"})};
  $("#landingAsk").onsubmit=e=>{
   e.preventDefault();
@@ -762,9 +836,13 @@ function templates(){return TPLP||(TPLP=api("/templates").then(x=>(TPL=Array.isA
 async function boot(){
  const lang=i18nReady(); // translations load while /me is in flight, so nothing renders as raw keys
  try{ME=await api("/me");localStorage.dora_me=JSON.stringify(ME)}
- catch(e){const cached=T&&localStorage.dora_me;if(!(cached&&(e.network||!navigator.onLine)))return loginInit();return bootOffline(JSON.parse(cached))}
+ catch(e){const cached=T&&localStorage.dora_me;if(!(cached&&(e.network||!navigator.onLine))){
+   // Backend unreachable or failing: say so on the sign-in screen instead of showing an unexplained empty form.
+   await loginInit();if(e.network||e.status>=500){await lang;showEmail(false,true);lerr(e.network?authMessage(e):tr("req.unavailable"))}return}
+  return bootOffline(JSON.parse(cached))}
  await lang;applyI18n();
  showApp();renderNav();
+ if(sessionStorage.dora_welcome){sessionStorage.removeItem("dora_welcome");toast(tr("login.welcome"),5000)}
  // Background work: none of it blocks the first page. Each part renders its own loading and error state.
  hyb().then(wireStatus).catch(()=>{});
  templates().catch(()=>{});
@@ -1203,9 +1281,14 @@ const PAGE_FNS={projects:pProjects,library:pLibrary,memories:pMemories,explore:p
  "settings/diagnostics":pDiag,"settings/activity":pAudit};
 
 /* ---------- start ---------- */
-(function(){const h=location.hash;if(h.startsWith("#token=")){T=h.slice(7);localStorage.t=T;history.replaceState(null,"",location.pathname)}
- else if(h.startsWith("#error=")){history.replaceState(null,"",location.pathname);window._e=decodeURIComponent(h.slice(7).replace(/\+/g," "))}
- if(window._e){loginInit().then(()=>{$("#lerr").textContent=window._e})}
+// Google/GitHub return here: #token=<session> on success, #auth_error=<fixed code> on failure. The fragment is never
+// sent to a server and is removed from the address bar (and history) at once. Unknown codes get a generic message.
+const OAUTH_ERRS=["oauth_unavailable","oauth_cancelled","oauth_state","oauth_expired","oauth_unverified","oauth_failed"];
+(function(){const h=location.hash,q=new URLSearchParams(h.slice(1));
+ if(q.get("token")){T=q.get("token");localStorage.t=T;history.replaceState(null,"",location.pathname)}
+ else if(q.has("auth_error")||h.startsWith("#error=")){history.replaceState(null,"",location.pathname);const c=q.get("auth_error");window._e=OAUTH_ERRS.includes(c)?c:"oauth_failed"}
+ if(window._e){loginInit().then(()=>i18nReady()).then(()=>lerr(tr("auth."+window._e)))}
  else if(T)boot();
+ else if(sessionStorage.dora_auth_notice)loginInit();
  else showLanding()})();
 </script></body></html>

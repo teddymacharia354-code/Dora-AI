@@ -12,6 +12,8 @@ from .oauth import router as oauth_router
 from .v3_api import router as v3_router
 from .hybrid_api import router as hybrid_router
 from fastapi.staticfiles import StaticFiles
+from fastapi.middleware.cors import CORSMiddleware
+from . import errors
 
 
 @asynccontextmanager
@@ -30,6 +32,14 @@ async def lifespan(app):
 
 
 app = FastAPI(title="Dora", lifespan=lifespan)
+errors.install(app)
+# Cross-origin access only for the exact origins configured (Firebase Hosting frontend, see docs/DEPLOYMENT.md).
+# The API authenticates with an Authorization: Bearer header, not cookies, so credentials stay disabled and no
+# wildcard is ever used. With no origins configured (backend serves the app itself) no CORS headers are sent.
+if settings.allowed_origins():
+    app.add_middleware(CORSMiddleware, allow_origins=settings.allowed_origins(), allow_credentials=False,
+                       allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
+                       allow_headers=["Authorization", "Content-Type"], max_age=600)
 app.include_router(router)
 app.include_router(channels_router)
 app.include_router(oauth_router)
