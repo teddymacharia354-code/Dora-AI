@@ -14,7 +14,7 @@ import time
 from sqlalchemy import or_, select, update
 import io
 import tarfile
-from . import bindings, permissions, storage, tfpolicy
+from . import bindings, opsrecord, permissions, secretscan, storage, tfpolicy
 from .db import SessionLocal
 from .models import CloudAccount, Job, Memory, Plan, Resource, TfArtifact, TfWorkspace, audit, now
 from .planning import config_hash, plan_digest
@@ -69,6 +69,12 @@ def _log(db, job, level, *lines):
     t = now().isoformat()
     job.log = [*job.log, *({"t": t, "level": level, "msg": m} for m in lines)]
     db.commit()
+
+
+def _stage(db, job, name):
+    """Record that the worker has REALLY reached a customer-facing stage (see opsrecord.STAGES). Stage markers live
+    in the job log (level "stage") so they are timestamped and never part of the approval digest."""
+    _log(db, job, "stage", name)
 
 
 def _save_state(db, ws_id, path, last_hash):
@@ -338,11 +344,13 @@ def _do_plan(db, job, plan, workdir, lease_lost):
     ws, acct, art, env, secrets, assets, creds = _setup(db, job, plan, workdir)
     mode = plan.tf["mode"]
     req = [str(x) for x in (plan.tf.get("required_permissions") or [])][:200]
+    _stage(db, job, "access")
     if req and mode == "apply":  # best-effort preflight (AWS: IAM simulation, GCP: testIamPermissions)
         missing = permissions.preflight(acct.provider, creds, req)
         if missing:
             return _block(db, job, plan, acct, creds, "", perms=missing)
     _write_tree(workdir, art.files, ws.state_enc, assets=assets)
+    _stage(db, job, "preparing")
     _log(db, job, "info", f"tofu init ({acct.provider}, workspace {ws.name})")
     rc, _ = _run(["init", "-input=false", "-no-color"], db, job, workdir, env, secrets, PLAN_TIMEOUT, lease_lost)
     if rc != 0:
@@ -354,6 +362,7 @@ def _do_plan(db, job, plan, workdir, lease_lost):
     rc, flags = _run(args, db, job, workdir, env, secrets, PLAN_TIMEOUT, lease_lost)
     if rc == 0:
         plan.status, job.status, job.finished = "completed", "completed", now()
+        plan.tf = {**(plan.tf or {}), "no_changes": True}  # nothing was applied: never report this as "created"
         _log(db, job, "info", "No changes: infrastructure already matches the configuration.")
         job.verification = [{"index": 0, "type": "terraform_plan", "executed": True, "verified": True,
                              "detail": "no changes required"}]
@@ -366,7 +375,9 @@ def _do_plan(db, job, plan, workdir, lease_lost):
     rc, out, err = _capture(["show", "-json", "tfplan"], workdir, env, secrets)
     if rc != 0:
         raise RuntimeError(f"tofu show failed: {err}")
-    changes, counts, risks = tfpolicy.summarize_plan(json.loads(out))
+    pj = json.loads(out)
+    changes, counts, risks = tfpolicy.summarize_plan(pj)
+    _name_changes(changes, pj)
     plan_bytes = open(os.path.join(workdir, "tfplan"), "rb").read()
     lock = None
     lp = os.path.join(workdir, ".terraform.lock.hcl")
@@ -432,6 +443,7 @@ def _do_apply(db, job, plan, workdir, lease_lost):
         raise RuntimeError("tofu init failed (see log)")
     sp = os.path.join(workdir, "terraform.tfstate")
     last = hashlib.sha256(open(sp, "rb").read()).hexdigest() if os.path.exists(sp) else None
+    _stage(db, job, "building")
     _log(db, job, "info", "tofu apply (saved plan)")
     rc, flags = _run(["apply", "-input=false", "-no-color", "tfplan"], db, job, workdir, env, secrets,
                      APPLY_TIMEOUT, lease_lost, ws_id=ws.id, state_last=last)
@@ -445,11 +457,15 @@ def _do_apply(db, job, plan, workdir, lease_lost):
         job.status = "cancelled" if flags["cancel"] else "failed"
         plan.status = "partial" if changed else ("cancelled" if flags["cancel"] else "failed")
         text = _recent_log(job)
+        plan.tf = {**(plan.tf or {}), "errors": opsrecord.error_lines(job.log)}
+        if changed:  # some resources exist now: record exactly which, so Dora never calls this a success
+            _record_resources(db, plan, acct, ws, mode, workdir, env, secrets)
         if not flags["cancel"] and permissions.looks_denied(text, acct.provider):
             fix = _fix(acct, creds, plan, text)
             plan.tf = {**plan.tf, "permission_fix": fix}
             entry["detail"] = fix["title"] + ("; some resources were already created" if changed else "; nothing was changed")
     else:
+        _stage(db, job, "verifying")
         ok, detail = _verify(mode, workdir, env, secrets)
         entry["verified"], entry["detail"] = ok, detail
         if ok:
@@ -462,6 +478,7 @@ def _do_apply(db, job, plan, workdir, lease_lost):
             _record_success(db, plan, acct, ws, mode, outs, workdir, env, secrets)
         else:
             job.status, plan.status = "failed", "partial"  # applied, but reality does not match: say so
+            _record_resources(db, plan, acct, ws, mode, workdir, env, secrets)
     _log(db, job, "info" if entry["verified"] else "error", f"verify: {'PASS' if entry['verified'] else 'FAIL'} - {entry['detail']}")
     job.verification, job.finished, job.locked_until = [entry], now(), None
     audit(db, plan.org_id, plan.approved_by, "job.finished", plan_id=plan.id, job_id=job.id, status=job.status,
@@ -489,7 +506,7 @@ def _outputs_dict(workdir, env, secrets):
     try:
         rc, out, _ = _capture(["output", "-json"], workdir, env, secrets, timeout=60)
         o = json.loads(out) if rc == 0 and out.strip() else {}
-        return {k: v.get("value") for k, v in o.items() if not v.get("sensitive")}
+        return opsrecord.scrub_outputs({k: v.get("value") for k, v in o.items() if not v.get("sensitive")})
     except Exception:
         return {}
 
@@ -498,47 +515,102 @@ def _outputs(workdir, env, secrets):  # kept for compatibility
     return "Outputs (non-sensitive): " + json.dumps(_outputs_dict(workdir, env, secrets), default=str)[:1500]
 
 
-_SKIP_TYPES = ("random_", "archive_", "time_", "null_", "tls_")
-
-
 def _resource_rows(state_json: dict):
-    """From `tofu show -json` -> [(type, name, identifier)] for managed resources worth listing in the Library."""
-    root = (state_json.get("values") or {}).get("root_module") or {}
-    out = []
-    for r in root.get("resources") or []:
-        if r.get("mode") != "managed" or str(r.get("type", "")).startswith(_SKIP_TYPES):
-            continue
-        v = r.get("values") or {}
-        ident = (v.get("arn") or v.get("website_endpoint") or v.get("self_link") or v.get("id") or v.get("name") or "")
-        out.append((r["type"], r["name"], str(ident)[:500]))
-    return out[:500]
+    """From `tofu show -json` -> [(type, REAL name, identifier)] for managed resources worth listing in the Library.
+    The name is the cloud resource's own name (e.g. the bucket), never the IaC label from the address."""
+    return [(r["type"], opsrecord.resource_name(r), r["identifier"])
+            for r in opsrecord.state_resources(state_json) if not r["internal"]][:500]
+
+
+def _name_changes(changes: list, pj: dict):
+    """Add real names, parent grouping and planned security settings to the plan's change list (plan.actions)."""
+    named = {r["address"]: r for r in opsrecord.plan_resources(pj)}
+    for c in changes:
+        r = named.get(c.get("address"))
+        if r:
+            c.update({k: r[k] for k in ("name", "friendly_type", "security", "internal") if k in r})
+            c.update({k: r[k] for k in ("parent", "parent_name", "parent_type", "label") if r.get(k)})
+            c["action"] = r["action"]
+
+
+def _record_resources(db, plan, acct, ws, mode, workdir, env, secrets):
+    """What REALLY exists after an apply (success, partial or failed verification), read from the state file.
+    Replaces the workspace's Resource rows (the state is the truth) and stores the list on the plan."""
+    try:
+        rc, out, _ = _capture(["show", "-json"], workdir, env, secrets, timeout=120)
+        sj = json.loads(out) if rc == 0 and out.strip() else None
+        if sj is None:
+            return  # state unreadable: keep the previous rows rather than guess
+        items = opsrecord.state_resources(sj) if sj else []
+        planned = {a.get("address"): a for a in (plan.actions or []) if isinstance(a, dict)}
+        if mode == "apply":
+            exist = {i["address"] for i in items}
+            for i in items:
+                i["action"] = (planned.get(i["address"]) or {}).get("action") or "unchanged"
+            not_created = [opsrecord.display_name(a) for addr, a in planned.items()
+                           if addr not in exist and a.get("action") in ("create", "replace") and not a.get("internal")]
+            recorded = items
+        else:  # destroy: what was removed is what the plan said; whatever is still in state was NOT removed
+            left = {i["address"] for i in items}
+            recorded = [{**a, "action": "delete" if a.get("address") not in left else "not removed"}
+                        for a in planned.values()]
+            not_created = []
+    except Exception as e:  # bookkeeping must never change the deployment outcome
+        print(f"[tf] resource recording failed for plan {plan.id}: {type(e).__name__}: {e}", flush=True)
+        return
+    # A SAVEPOINT, not a full rollback on error: the caller may have set plan/job status (failed, partial) that is not
+    # committed yet, and a bookkeeping failure must never undo the record of what really happened.
+    sp = db.begin_nested()
+    try:
+        plan.tf = {**(plan.tf or {}), "resources": recorded[:200], "not_created": not_created[:50]}
+        db.query(Resource).filter_by(workspace_id=ws.id).delete()
+        for r in items:
+            if r["internal"]:
+                continue
+            db.add(Resource(org_id=plan.org_id, user_id=plan.created_by, account_id=acct.id, workspace_id=ws.id,
+                            plan_id=plan.id, conversation_id=plan.conversation_id, provider=acct.provider,
+                            region=plan.region or "", type=r["type"], name=opsrecord.resource_name(r)[:200],
+                            identifier=r["identifier"]))
+        sp.commit()
+    except Exception as e:
+        sp.rollback()
+        print(f"[tf] resource recording failed for plan {plan.id}: {type(e).__name__}: {e}", flush=True)
+    db.commit()
 
 
 def _record_success(db, plan, acct, ws, mode, outs, workdir, env, secrets):
-    """Persist outputs (S3 + plan), the resource list (Library/Projects/search) and a long-term 'past deploy' memory."""
+    """Persist outputs (S3 + plan), the real resource list (Library/Projects/search/working memory) and ONE long-term
+    memory per project (updated in place, so re-deploys and destroys never leave duplicate or outdated memories)."""
+    outs = opsrecord.scrub_outputs(outs)
+    plan.tf = {**(plan.tf or {}), "outputs": outs}
+    db.commit()  # the outcome (completed + outputs) is durable before any optional bookkeeping runs
     try:
-        meta = {**(plan.tf or {}), "outputs": outs}
         if storage.enabled():
-            meta["outputs_key"] = storage.put(storage.new_key(plan.org_id, "out"),
-                                              json.dumps({"plan_id": plan.id, "outputs": outs}, default=str).encode(),
-                                              "application/json")
-        plan.tf = meta
-        db.query(Resource).filter_by(workspace_id=ws.id).delete()
+            key = storage.put(storage.new_key(plan.org_id, "out"),
+                              json.dumps({"plan_id": plan.id, "outputs": outs}, default=str).encode(), "application/json")
+            plan.tf = {**(plan.tf or {}), "outputs_key": key}
+            db.commit()
+    except Exception as e:
+        db.rollback()
+        print(f"[tf] output bookkeeping failed for plan {plan.id}: {type(e).__name__}: {e}", flush=True)
+    _record_resources(db, plan, acct, ws, mode, workdir, env, secrets)
+    try:
         if mode == "apply":
-            rc, out, _ = _capture(["show", "-json"], workdir, env, secrets, timeout=120)
-            if rc == 0 and out.strip():
-                for typ, name, ident in _resource_rows(json.loads(out)):
-                    db.add(Resource(org_id=plan.org_id, user_id=plan.created_by, account_id=acct.id, workspace_id=ws.id,
-                                    plan_id=plan.id, conversation_id=plan.conversation_id, provider=acct.provider,
-                                    region=plan.region or "", type=typ, name=name, identifier=ident))
+            names = [opsrecord.display_name(r) for r in (plan.tf or {}).get("resources") or []
+                     if not r.get("internal") and not r.get("parent")][:8]
             shown = "; ".join(f"{k}={v}" for k, v in list(outs.items())[:6])[:500]
-            db.add(Memory(org_id=plan.org_id, user_id=plan.created_by, kind="deploy", key=f"plan-{plan.id}",
-                          value=f"{plan.title} on {acct.name} ({acct.provider}, {plan.region}). Workspace {ws.name}."
-                                + (f" Outputs: {shown}" if shown else ""),
-                          conversation_id=plan.conversation_id, plan_id=plan.id))
+            value = (f"Project {ws.name} on {acct.name} ({acct.provider}, {plan.region}), last deployed by Plan #{plan.id} "
+                     f"\"{plan.title}\"." + (f" Resources: {', '.join(names)}." if names else "")
+                     + (f" Outputs: {shown}" if shown else ""))
         else:
-            db.add(Memory(org_id=plan.org_id, user_id=plan.created_by, kind="deploy", key=f"plan-{plan.id}",
-                          value=f"Destroyed workspace {ws.name} on {acct.name} ({plan.region}).",
+            value = f"Project {ws.name} on {acct.name} ({plan.region}) was destroyed by Plan #{plan.id}."
+        value = secretscan.redact(value)[0][:2000]
+        key = f"deploy:{ws.name}"[:120]
+        row = db.query(Memory).filter_by(org_id=plan.org_id, user_id=plan.created_by, kind="deploy", key=key).first()
+        if row:
+            row.value, row.updated, row.plan_id, row.conversation_id = value, now(), plan.id, plan.conversation_id
+        else:
+            db.add(Memory(org_id=plan.org_id, user_id=plan.created_by, kind="deploy", key=key, value=value,
                           conversation_id=plan.conversation_id, plan_id=plan.id))
         db.commit()
     except Exception as e:  # never fail a successful deploy because bookkeeping failed

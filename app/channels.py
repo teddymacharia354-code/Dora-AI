@@ -8,10 +8,12 @@ from datetime import timedelta
 import requests
 from sqlalchemy import and_, or_, select, update
 from sqlalchemy.exc import IntegrityError
-from . import approvals, models, permissions
+from . import approvals, models, opsrecord, permissions
 from .chanutil import LIMITS, hash_code, parse_command, split_text
 from .config import settings
 from .db import SessionLocal
+
+_VERB = {"create": "create", "update": "change", "delete": "remove", "replace": "replace"}
 from .models import now
 
 NOTIFY = ("proposed", "completed", "partial", "failed", "cancelled", "blocked")
@@ -154,8 +156,8 @@ def format_plan(p, can_approve_here: bool) -> str:
     if p.actions:
         lines.append("Changes:")
         for a in p.actions[:8]:
-            lines.append(" - " + (f"{'+'.join(a['actions'])} {a['address']}" if "address" in a
-                                  else f"{a['type']} {json.dumps(a.get('params', {}))[:120]}"))
+            lines.append(" - " + (f"{_VERB.get(a.get('action') or a['actions'][0], 'change')} {opsrecord.display_name({**a, 'friendly_type': opsrecord.friendly_type(a.get('type'))})}"
+                                  if "address" in a else f"{a['type']} {json.dumps(a.get('params', {}))[:120]}"))
         if len(p.actions) > 8:
             lines.append(f" ... and {len(p.actions) - 8} more")
     if p.risks:
