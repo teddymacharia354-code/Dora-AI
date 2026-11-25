@@ -249,5 +249,14 @@
  "login.password_rule": "Mindestens 10 Zeichen.",
  "login.workspace": "Name des Arbeitsbereichs (optional)",
  "login.creating": "Dein Konto wird erstellt…",
- "login.welcome": "Dein Konto ist bereit. Willkommen bei Dora."
+ "login.welcome": "Dein Konto ist bereit. Willkommen bei Dora.",
+ "nav.ops": "Betrieb",
+ "nav.ops_overview": "Übersicht",
+ "nav.estate": "Bestand",
+ "nav.security": "Sicherheit",
+ "nav.cost": "Kosten",
+ "nav.incidents": "Vorfälle",
+ "nav.policy": "Freigaberichtlinie",
+ "nav.audit_log": "Audit-Protokoll",
+ "nav.tokens": "API-Tokens"
 }

@@ -123,7 +123,10 @@ def hypotheses(title: str, ctx: dict) -> list[dict]:
                     "evidence": {"plan_id": p["plan_id"], "approved_at": p["approved_at"]}})
     if ctx["recent_inventory_changes"]:
         c = ctx["recent_inventory_changes"][0]
-        out.append({"text": f"{c['resource']} was observed {c['kind']} at {c['ts']}.", "confidence": "medium",
+        what = "first observed" if c["kind"] == "created" else ("no longer observed" if c["kind"] == "deleted"
+                                                                 else "observed with a configuration change")
+        out.append({"text": f"Discovery recorded {c['resource']} as {what} at {c['ts'][:16]} UTC (within 24h).",
+                    "confidence": "medium",
                     "evidence": c})
     if not out:
         out.append({"text": "No recent change in Dora's records explains this. Cause unknown; changes made outside "

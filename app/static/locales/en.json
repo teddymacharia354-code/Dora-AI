@@ -249,5 +249,14 @@
  "login.password_rule": "Use at least 10 characters.",
  "login.workspace": "Workspace name (optional)",
  "login.creating": "Creating your account…",
- "login.welcome": "Your account is ready. Welcome to Dora."
+ "login.welcome": "Your account is ready. Welcome to Dora.",
+ "nav.ops": "Operations",
+ "nav.ops_overview": "Overview",
+ "nav.estate": "Estate",
+ "nav.security": "Security",
+ "nav.cost": "Cost",
+ "nav.incidents": "Incidents",
+ "nav.policy": "Approval policy",
+ "nav.audit_log": "Audit log",
+ "nav.tokens": "API tokens"
 }

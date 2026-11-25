@@ -249,5 +249,14 @@
  "login.password_rule": "Pelo menos 10 caracteres.",
  "login.workspace": "Nome do espaço de trabalho (opcional)",
  "login.creating": "A criar a sua conta…",
- "login.welcome": "A sua conta está pronta. Bem-vindo ao Dora."
+ "login.welcome": "A sua conta está pronta. Bem-vindo ao Dora.",
+ "nav.ops": "Operações",
+ "nav.ops_overview": "Visão geral",
+ "nav.estate": "Inventário",
+ "nav.security": "Segurança",
+ "nav.cost": "Custos",
+ "nav.incidents": "Incidentes",
+ "nav.policy": "Política de aprovação",
+ "nav.audit_log": "Registro de auditoria",
+ "nav.tokens": "Tokens de API"
 }

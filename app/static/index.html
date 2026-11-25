@@ -460,6 +460,16 @@ body.offline{--nb:32px}
 }
 
 
+.tabs{display:flex;gap:6px;flex-wrap:wrap;margin:4px 0 12px;border-bottom:1px solid var(--bd);padding-bottom:8px}
+.tab{border:1px solid var(--bd2);background:transparent;color:var(--mut);border-radius:99px;padding:6px 12px;font-size:13px;min-height:32px}
+.tab.on{background:var(--ac);border-color:var(--ac);color:var(--acfg)}.tab:focus-visible{outline:2px solid var(--ring);outline-offset:2px}
+.banner{border:1px solid var(--bd2);border-radius:12px;padding:10px 14px;margin:10px 0;font-size:14px}
+.banner.warn{border-color:color-mix(in srgb,var(--warn) 55%,transparent);background:color-mix(in srgb,var(--warn) 10%,transparent)}
+.banner.bad{border-color:color-mix(in srgb,var(--bad) 60%,transparent);background:color-mix(in srgb,var(--bad) 12%,transparent)}
+.grid4{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px}.grid4 .card{margin:0}
+.stat b{display:block;font-size:28px;margin:4px 0}
+.review td:first-child{width:110px}
+.btns .ap.dz{background:var(--bad);border-color:var(--bad);color:#fff}
 </style></head><body>
 
 <div id="landing" class="landing-screen hide">
@@ -593,7 +603,7 @@ I.cloud='<path d="M7 18a4 4 0 0 1-.5-8 5.5 5.5 0 0 1 10.5 1A3.5 3.5 0 0 1 17 18z
 I.paint='<circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 0 0 18z" fill="currentColor"/>';I.snap='<path d="M4 7c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3z"/><path d="M4 7v10c0 1.7 3.6 3 8 3s8-1.3 8-3V7M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/>';
 I.shield='<path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6z"/>';I.chev='<path d="m9 6 6 6-6 6"/>';I.back='<path d="m15 6-6 6 6 6"/>';
 // Distinct destinations, each with its own address (#/chat/12, #/projects, #/settings/snapshots ...).
-const NAV=[["chat","nav.chat","chat"],["projects","nav.projects","prj"],["library","nav.library","lib"],["memories","nav.memories","mem"],["explore","nav.explore","exp"],["settings","nav.settings","settings"]];
+const NAV=[["chat","nav.chat","chat"],["ops","nav.ops","shield"],["projects","nav.projects","prj"],["library","nav.library","lib"],["memories","nav.memories","mem"],["explore","nav.explore","exp"],["settings","nav.settings","settings"]];
 
 /* ---------- theme ---------- */
 // Dark (Dora's night-sky palette) is the default; Light and System are real alternatives, chosen in Settings.
@@ -868,7 +878,7 @@ async function route(){let h=location.hash||"#/chat";closeDialogs();
  if(m){if(!m[1])return openLatestChat();
   if(CONV&&CONV.id===+m[1]&&$("#msgs")){setRoute(h);setTitle(CONV.title||tr("chat.new"));return}
   return openChat(+m[1],{replace:true}).catch(e=>{toast(e.status===404?tr("chat.not_found"):e.message);return openLatestChat()})}
- const k=h.slice(2);if(PAGE_FNS[k])return openPage(k);
+ const k=h.slice(2);const pm=k.match(/^ops\/plan\/(\d+)$/);if(pm)PAGE_FNS[k]=el=>pPlanReview(el,+pm[1]);if(PAGE_FNS[k])return openPage(k);
  history.replaceState(null,"","#/chat");return openLatestChat()}
 async function openLatestChat(){if(CONV&&CONV.id){if(!$("#msgs"))return openChat(CONV.id,{replace:true});setRoute("#/chat/"+CONV.id);setTitle(CONV.title||tr("chat.new"));return}
  let c=null;try{const d=await api("/chats?limit=1");c=(d.pinned||[]).concat(d.chats||[])[0]}catch{}
@@ -1110,10 +1120,15 @@ function drawPlan(d,p,run){const pc=d.querySelector(".pc"),admin=ME.role==="admi
   ${p.assets&&p.assets.length?`<div class="li"><i>+</i><span>${p.assets.map(a=>esc(a.replace(/^assets\//,""))).join(" \u2022 ")}</span></div>`:""}
   ${p.risks.length?`<div class="note warnc">${p.risks.map(r=>"\u2022 "+esc(r)).join("<br>")}</div>`:""}
   <div class="cost">Cost: ${p.est_monthly_cost!=null?`~$${esc(p.est_monthly_cost)} / month (estimate)`:"I couldn't estimate this"}. ${p.cost_assumptions?esc(p.cost_assumptions)+" ":""}I will not deploy until you approve.</div>
-  ${admin?`${p.needs_confirm?`<div class="note">This is high-impact. Type <b>${esc(p.confirm_phrase)}</b> to confirm:</div><input class="f cf">`:""}<div class="btns"><button class="ap">Approve</button><button class="rj">Reject</button></div><div class="note err em"></div>`:'<div class="note mut">An admin has to approve this plan.</div>'}`;
+  <div class="rvbox"><div class="pstate" style="padding:8px 0"><span class="spin"></span>Checking approval policy...</div></div>`;
+  const box=pc.querySelector(".rvbox");
+  // The safety panel (risk, scope, blast radius, rollback, approvals) comes from /api/op. If the server has no operator
+  // schema yet, fall back to the original single-admin controls so nothing regresses.
+  opApi(`/plans/${p.id}/review`).then(rv=>{if(!box.isConnected)return;box.innerHTML=reviewHtml(rv)+'<div class="pa"></div>';approveControls(box.querySelector(".pa"),p,rv,run)}).catch(()=>{if(!box.isConnected)return;
+  box.innerHTML=admin?`${p.needs_confirm?`<div class="note">This is high-impact. Type <b>${esc(p.confirm_phrase)}</b> to confirm:</div><input class="f cf">`:""}<div class="btns"><button class="ap">Approve</button><button class="rj">Reject</button></div><div class="note err em"></div>`:'<div class="note mut">An admin has to approve this plan.</div>';
   if(admin){const err=m=>pc.querySelector(".em").textContent=m||"";
-   pc.querySelector(".ap").onclick=async()=>{try{err();pc.querySelectorAll("button").forEach(b=>b.disabled=true);await api(`/plans/${p.id}/approve`,{method:"POST",body:{plan_hash:p.plan_hash,confirm:(pc.querySelector(".cf")||{}).value||""}});run()}catch(e){err(e.message);pc.querySelectorAll("button").forEach(b=>b.disabled=false)}};
-   pc.querySelector(".rj").onclick=async()=>{try{await api(`/plans/${p.id}/reject`,{method:"POST"});run()}catch(e){err(e.message)}}}return}
+   pc.querySelector(".ap").onclick=async()=>{try{err();pc.querySelectorAll("button").forEach(b=>b.disabled=true);const r=await api(`/plans/${p.id}/approve`,{method:"POST",body:{plan_hash:p.plan_hash,confirm:(pc.querySelector(".cf")||{}).value||""}});if(r&&!r.job_id&&r.approval)toast(`Approval recorded. ${r.approval.remaining} more needed.`,6000);run()}catch(e){err(e.message);pc.querySelectorAll("button").forEach(b=>b.disabled=false)}};
+   pc.querySelector(".rj").onclick=async()=>{try{await api(`/plans/${p.id}/reject`,{method:"POST"});run()}catch(e){err(e.message)}}}});return}
  if(st==="rejected"||st==="expired")return pc.innerHTML=`${head}<div class="mut">${st==="rejected"?"You rejected this plan. Nothing was changed.":"This plan expired. Ask me again and I'll prepare it fresh."}</div>`;
  if(st==="approved"||st==="executing")return pc.innerHTML=`${head}<h3><span class="spin"></span>Building it now...</h3><div class="mut sm">${esc((p.job&&p.job.log_tail||[]).slice(-1)[0]||"Queued")}</div><div class="row" style="margin-top:8px"><button class="sm-btn cx">Cancel</button></div>`,pc.querySelector(".cx").onclick=()=>api(`/plans/${p.id}/cancel`,{method:"POST"}).catch(e=>toast(e.message));
  const v=(p.job&&p.job.verification||[]).map(x=>x.detail).filter(Boolean).join(" ");const outs=Object.entries(p.outputs||{});
@@ -1128,7 +1143,8 @@ function drawPlan(d,p,run){const pc=d.querySelector(".pc"),admin=ME.role==="admi
 
 /* ---------- pages ---------- */
 // Pages render inside #pg. Each shows a loading state, and a retryable error state if its data can't be loaded.
-const PAGE_TITLE={projects:"nav.projects",library:"nav.library",memories:"nav.memories",explore:"nav.explore",plans:"nav.plans",settings:"nav.settings",
+const PAGE_TITLE={ops:"nav.ops_overview","ops/estate":"nav.estate","ops/security":"nav.security","ops/cost":"nav.cost","ops/incidents":"nav.incidents","ops/policy":"nav.policy","ops/audit":"nav.audit_log","ops/tokens":"nav.tokens",
+ projects:"nav.projects",library:"nav.library",memories:"nav.memories",explore:"nav.explore",plans:"nav.plans",settings:"nav.settings",
  "settings/accounts":"nav.accounts","settings/integrations":"nav.integrations","settings/appearance":"nav.appearance","settings/snapshots":"nav.snapshots",
  "settings/diagnostics":"nav.diagnostics","settings/activity":"nav.activity"};
 async function openPage(k){const seq=++NAVSEQ;closeDrawer();setRoute("#/"+k);setTitle(tr(PAGE_TITLE[k]||"nav.settings"));
@@ -1276,7 +1292,173 @@ async function pDiag(el){const H=await hyb();let cfg={};try{cfg=await api("/hybr
   const lg=$("#dglang");if(lg)lg.onclick=async()=>{lg.disabled=true;await H.deviceLanguages().catch(()=>{});draw()}};
  draw()}
 
-const PAGE_FNS={projects:pProjects,library:pLibrary,memories:pMemories,explore:pExplore,plans:pPlans,settings:pSettings,
+
+/* ---------- operator console (Operations) ---------- */
+// Read views over the operator system of record (/api/op). Nothing here executes cloud changes: the only write paths
+// are policy settings, suppressions, incident notes/status, token management and "propose a plan", which creates a
+// PROPOSED plan that still needs approval under the environment policy.
+const OPS_TABS=[["ops","nav.ops_overview"],["ops/estate","nav.estate"],["ops/security","nav.security"],["ops/cost","nav.cost"],
+ ["ops/incidents","nav.incidents"],["ops/policy","nav.policy"],["ops/audit","nav.audit_log"],["ops/tokens","nav.tokens"]];
+const SEVC={critical:"bad",high:"bad",medium:"warn",low:"",info:""};
+const TIERC={prod:"bad",staging:"warn",dev:"ok",unclassified:""};
+const sevTag=s=>`<span class="tag ${SEVC[s]||""}">${esc(s)}</span>`;
+const tierTag=t=>`<span class="tag ${TIERC[t]||""}">${esc(t==="unclassified"?"unclassified":t)}</span>`;
+const money=o=>!o||!Object.keys(o).length?"-":Object.entries(o).map(([c,v])=>`${esc(c)} ${Number(v).toLocaleString(undefined,{maximumFractionDigits:2})}`).join(" + ");
+async function opApi(p,o){return api("/op"+p,o)}
+function opsShell(el,k,title,body,demo){
+ el.innerHTML=`<h1>${esc(title)}</h1><nav class="tabs" aria-label="${esc(tr("nav.ops"))}">${OPS_TABS.map(([t,l])=>`<button type="button" class="tab${t===k?" on":""}"${t===k?' aria-current="page"':""} data-go="${t}">${esc(tr(l))}</button>`).join("")}</nav>
+ ${demo?`<div class="banner warn" role="note"><b>Demo data.</b> Everything below comes from a built-in fixture, not a real cloud account. Demo resources can never be changed or executed against.</div>`:""}${body}`;
+ el.querySelectorAll("[data-go]").forEach(b=>b.onclick=()=>go("#/"+b.dataset.go))}
+// 503 operator_store_unavailable: the server has not run migration 0008. Older features keep working.
+function opsDegraded(el,k,title,e){if(e&&e.code==="operator_store_unavailable"){opsShell(el,k,title,`<div class="card"><b>Operations is not set up on this server yet.</b><div class="mut sm" style="margin-top:6px">${esc(e.detail||e.message)}</div><div class="mut sm">Chat, plans, approvals and accounts keep working.</div></div>`);return true}return false}
+function freshTag(f){const m={fresh:"ok",partial:"warn",stale:"warn",never:"bad"};return`<span class="tag ${m[f.state]||""}" title="${esc(f.last_success||"never")}">${esc(f.state==="never"?"never discovered":f.state)}${f.last_success?" \u2022 "+esc(ago(f.last_success)):""}</span>`}
+const empty=(t,d)=>`<div class="card"><b>${esc(t)}</b>${d?`<div class="mut sm" style="margin-top:4px">${d}</div>`:""}</div>`;
+
+async function pOps(el){const k="ops",title=tr("nav.ops_overview");let d;try{d=await opApi("/overview")}catch(e){if(opsDegraded(el,k,title,e))return;throw e}
+ const fr=Object.fromEntries(d.freshness.map(f=>[f.account_id,f]));const sev=d.findings_open;const c=d.cost;
+ const body=`<div class="grid4">
+  <div class="card stat"><div class="mut sm">Resources observed</div><b>${d.resources}</b><div class="mut sm">only types Dora's inspectors read</div></div>
+  <div class="card stat"><div class="mut sm">Open findings</div><b>${Object.values(sev).reduce((a,b)=>a+b,0)}</b><div class="sm">${sev.critical?`<span class="err">${sev.critical} critical</span> `:""}${sev.high?`<span class="err">${sev.high} high</span>`:""}</div></div>
+  <div class="card stat"><div class="mut sm">Plans awaiting approval</div><b>${d.plans_awaiting_approval}</b><div class="mut sm">nothing runs until approved</div></div>
+  <div class="card stat"><div class="mut sm">Active incidents</div><b>${d.incidents_open}</b><div class="mut sm">never auto-remediated</div></div></div>
+ <div class="card"><h3 style="margin-top:0">Accounts</h3>${d.accounts.length?`<table class="kv sm"><tr><td>Account</td><td>Environment</td><td>Inventory freshness</td></tr>${d.accounts.map(a=>`<tr><td><b>${esc(a.name)}</b><div class="mut">${esc(LBL[a.provider]||a.provider)} \u2022 ${esc(a.region||"")}${a.status==="demo"?" \u2022 demo":""}</div></td><td>${tierTag(a.tier)} ${a.tier==="unclassified"?'<span class="mut">legacy approval rules</span>':esc(a.environment||"")}</td><td>${fr[a.id]?freshTag(fr[a.id]):"-"}</td></tr>`).join("")}</table>`:`<div class="mut">No accounts yet. Connect one in Settings \u2192 Cloud accounts${ME.role==="admin"?", or load demo data to explore":""}.</div>`}
+  ${ME.role==="admin"?`<div class="row" style="margin-top:10px"><button type="button" class="sm-btn" id="opdemo">Load demo data</button><span class="mut sm">Fixture only; available when the server sets DORA_DEMO_DATA=true.</span></div>`:""}</div>
+ <div class="card"><h3 style="margin-top:0">Cost (last 30 days, billed)</h3>${c.available?`<div><b>${money(c.total)}</b> <span class="tag">fact</span> <span class="mut sm">${esc(c.basis)}; ${esc(c.window.start)} to ${esc(c.window.end)}</span></div>`:`<div class="mut">${esc(c.reason)}</div>`}</div>`;
+ opsShell(el,k,title,body,d.demo);
+ const b=$("#opdemo");if(b)b.onclick=async()=>{b.disabled=true;try{await opApi("/demo/load",{method:"POST"});toast("Demo data loaded");openPage(k)}catch(e){b.disabled=false;toast(e.message)}}}
+
+async function pEstate(el){const k="ops/estate",title=tr("nav.estate");let d,dr,ov;try{[d,dr,ov]=await Promise.all([opApi("/inventory"),opApi("/drift"),opApi("/overview")])}catch(e){if(opsDegraded(el,k,title,e))return;throw e}
+ const types=[...new Set(d.items.map(r=>r.type))].sort();
+ const body=`<div class="card sm mut">${esc(d.limits)}</div>
+ <div class="card"><h3 style="margin-top:0">Freshness</h3>${d.freshness.length?d.freshness.map(f=>`<div class="row sm"><b>${esc((ov.accounts.find(a=>a.id===f.account_id)||{}).name||"Account #"+f.account_id)}</b> ${freshTag(f)}${f.last_run&&f.last_run.errors&&f.last_run.errors.length?`<span class="warnc">${f.last_run.errors.length} target(s) failed: ${esc(f.last_run.errors.map(x=>x.target).join(", "))}</span>`:""}${ME.role==="admin"&&(ov.accounts.find(a=>a.id===f.account_id)||{}).status==="active"?` <button type="button" class="sm-btn" data-disc="${f.account_id}">Run discovery (read-only)</button>`:""}</div>`).join(""):'<div class="mut">No accounts.</div>'}</div>
+ <div class="row" style="margin:8px 0"><input class="f" id="esq" placeholder="Filter by name or id" style="max-width:280px"><select class="f" id="est" style="max-width:200px"><option value="">All types</option>${types.map(t=>`<option>${esc(t)}</option>`).join("")}</select></div>
+ <div id="eslist"></div>
+ <div class="card"><h3 style="margin-top:0">Drift vs Dora's records</h3><div class="mut sm">${esc(dr.note)}</div>
+  ${dr.missing_dora_resources.length?`<div class="warnc sm" style="margin-top:6px">${dr.missing_dora_resources.length} resource(s) Dora created are no longer observed:</div>${dr.missing_dora_resources.map(m=>`<div class="sm">\u2022 ${esc(m.name)} <span class="mut">${esc(m.type)}</span></div>`).join("")}`:'<div class="sm okc" style="margin-top:6px">No missing Dora-created resources among covered types.</div>'}
+  <div class="sm" style="margin-top:6px">${dr.unmanaged_observed.length} observed resource(s) with unknown management (not created by Dora, no IaC tag).</div></div>`;
+ opsShell(el,k,title,body,ov.demo);
+ const draw=()=>{const q=($("#esq").value||"").toLowerCase(),t=$("#est").value;const rows=d.items.filter(r=>(!t||r.type===t)&&(!q||(r.name+" "+r.native_id).toLowerCase().includes(q)));
+  $("#eslist").innerHTML=rows.length?`<div class="card"><table class="kv sm"><tr><td>Resource</td><td>Where</td><td>Owner / managed by</td><td>Confidence</td></tr>${rows.slice(0,300).map(r=>`<tr><td><b>${esc(r.name)}</b><div class="mut"><code>${esc(r.native_id)}</code></div><div class="mut">${esc(r.type)} \u2022 ${esc(r.status||"")}${r.stale?' \u2022 <span class="warnc">stale</span>':""}</div></td><td>${esc(LBL[r.provider]||r.provider)}<div class="mut">${esc(r.region||"region not read")}</div></td><td>${esc(r.owner||"unknown")}<div class="mut">${esc(r.managed_by||"unknown")}</div></td><td><span class="tag ${r.confidence==="partial"?"warn":""}">${esc(r.confidence)}</span></td></tr>`).join("")}</table>${rows.length>300?`<div class="mut sm">Showing 300 of ${rows.length}.</div>`:""}</div>`:empty(d.items.length?"No resources match the filter.":"No resources observed yet.",d.items.length?"":"Run discovery on a connected account, or load demo data from the Overview tab.")};
+ $("#esq").oninput=draw;$("#est").onchange=draw;draw();
+ el.querySelectorAll("[data-disc]").forEach(b=>b.onclick=async()=>{b.disabled=true;b.textContent="Discovering (read-only)...";try{const r=await opApi(`/accounts/${b.dataset.disc}/discover`,{method:"POST"});toast(`Discovery ${r.status}: ${r.counts.created} new, ${r.counts.updated} changed, ${r.counts.deleted} gone`);openPage(k)}catch(e){b.disabled=false;b.textContent="Run discovery";toast(e.message)}})}
+
+async function pSecurity(el){const k="ops/security",title=tr("nav.security");let fs,ov;const st="open";
+ try{[fs,ov]=await Promise.all([opApi("/findings?status="+st),opApi("/overview")])}catch(e){if(opsDegraded(el,k,title,e))return;throw e}
+ fs.sort((a,b)=>(findingsOrder[a.severity]??9)-(findingsOrder[b.severity]??9));
+ const body=`<div class="card sm mut">Findings come from Dora's own rules over observed inventory. They are evidence-based signals, not a complete security assessment: IAM policies, bucket policies and many services are not read in v1.</div>
+ ${fs.length?fs.map(f=>`<div class="card"><div class="row">${sevTag(f.severity)}<b class="g">${esc(f.title)}</b><span class="tag">${esc(f.category)}</span><span class="tag">${esc(f.status)}</span></div>
+  <div class="mut sm">${esc(f.rule_id)}${f.resource?` \u2022 ${esc(f.resource.type)}${f.resource.region?" \u2022 "+esc(f.resource.region):""} \u2022 <code>${esc(f.resource.native_id)}</code>`:""} \u2022 first seen ${esc(ago(f.first_seen))}</div>
+  <details class="sm"><summary>Evidence</summary><pre>${esc(JSON.stringify(f.evidence,null,2))}</pre></details>
+  <div class="sm"><b>Recommended:</b> ${esc(f.remediation)}</div>
+  <div class="row" style="margin-top:8px">${f.status==="open"&&f.has_remediation_plan?`<button type="button" class="sm-btn p" data-plan="${f.id}">Propose a fix (needs approval)</button>`:""}${f.plan_id?`<span class="mut sm">Plan #${f.plan_id}</span>`:""}${f.status==="open"&&ME.role==="admin"?`<button type="button" class="sm-btn" data-sup="${f.id}">Suppress...</button>`:""}${f.suppress_reason?`<span class="mut sm">Suppressed: ${esc(f.suppress_reason)}</span>`:""}</div></div>`).join(""):empty(st==="open"?"No open findings.":"Nothing here.",st==="open"?"Either nothing matched Dora's rules, or no inventory has been discovered yet. Check Estate freshness.":"")}`;
+ opsShell(el,k,title,body,ov.demo);
+ el.querySelectorAll("[data-plan]").forEach(b=>b.onclick=async()=>{b.disabled=true;try{const r=await opApi(`/findings/${b.dataset.plan}/plan`,{method:"POST"});b.replaceWith(Object.assign(document.createElement("div"),{className:"sm",innerHTML:`Plan #${r.plan_id} proposed. Nothing has run. <a href="#/ops/plan/${r.plan_id}" style="color:var(--ac)">Review it</a>`}))}catch(e){b.disabled=false;toast(e.message)}});
+ el.querySelectorAll("[data-sup]").forEach(b=>b.onclick=async()=>{const reason=prompt("Why is this finding accepted? (recorded in the audit log)");if(!reason||reason.trim().length<3)return;const days=+(prompt("Suppress for how many days? (1-365)","30")||0);if(!(days>=1&&days<=365))return toast("Days must be 1-365");
+  try{await opApi(`/findings/${b.dataset.sup}/suppress`,{method:"POST",body:{reason:reason.trim(),days}});openPage(k)}catch(e){toast(e.message)}})}
+const findingsOrder={critical:0,high:1,medium:2,low:3,info:4};
+
+async function pCost(el){const k="ops/cost",title=tr("nav.cost");let d,ov;try{[d,ov]=await Promise.all([opApi("/costs/summary"),opApi("/overview")])}catch(e){if(opsDegraded(el,k,title,e))return;throw e}
+ const s=d.summary,f=d.forecast,a=d.anomalies,w=d.waste;
+ const body=`<div class="card sm"><b>How to read this page.</b> <span class="tag">fact</span> = imported billed cost. <span class="tag warn">estimate</span> = a calculation with stated assumptions. Recommendations never invent savings: if Dora has no billed data for a resource, the saving is shown as unknown.</div>
+ <div class="card"><h3 style="margin-top:0">Billed cost <span class="tag">fact</span></h3>${s.available?`<div><b>${money(s.total)}</b> <span class="mut sm">${esc(s.window.start)} to ${esc(s.window.end)} \u2022 ${esc(s.basis)}</span></div>
+  ${Object.entries(s.by_service).map(([cur,v])=>`<table class="kv sm" style="margin-top:8px"><tr><td>Service (${esc(cur)})</td><td></td></tr>${Object.entries(v).slice(0,12).map(([n,x])=>`<tr><td>${esc(n)}</td><td>${esc(x)}</td></tr>`).join("")}</table>`).join("")}
+  <div class="sm" style="margin-top:8px">Unallocated (no owner/team/env tag): <b>${money(s.unallocated)}</b></div>`:`<div class="mut">${esc(s.reason)}</div>`}</div>
+ <div class="card"><h3 style="margin-top:0">Month-end forecast <span class="tag warn">estimate</span></h3>${f.available?`${Object.entries(f.by_currency).map(([c,x])=>`<div class="sm"><b>${esc(c)}</b>: ${x.available?`${esc(x.projected_month_end)} projected (month to date ${esc(x.month_to_date)}, ${esc(x.daily_run_rate)}/day, ${esc(x.confidence)} confidence)`:esc(x.reason)}</div>`).join("")}<div class="mut sm">${esc(f.method)}. Assumes: ${esc(f.assumptions.join("; "))}.</div>`:`<div class="mut">${esc(f.reason)}</div>`}</div>
+ <div class="card"><h3 style="margin-top:0">Anomalies <span class="tag warn">estimate</span></h3>${a.anomalies.length?a.anomalies.map(x=>`<div class="sm"><b>${esc(x.service)}</b> ${esc(x.currency)} ${esc(x.amount)} on ${esc(x.day)} vs mean ${esc(x.baseline_mean)} (${esc(x.confidence)} confidence)</div>`).join(""):'<div class="mut sm">None detected.</div>'}<div class="mut sm">${esc(a.note)}</div></div>
+ <div class="card"><h3 style="margin-top:0">Possible waste <span class="tag">recommendation</span></h3>${w.items&&w.items.length?w.items.map(x=>`<div class="sm">\u2022 ${esc(x.title)} \u2014 ${typeof (x.estimate||{}).monthly_savings_if_removed==="object"?`up to ${money(x.estimate.monthly_savings_if_removed)}/month <span class="tag warn">estimate</span>`:'saving unknown <span class="mut">(no billed data for this resource)</span>'}</div>`).join(""):'<div class="mut sm">No cost findings.</div>'}</div>
+ ${ME.role==="admin"?`<div class="card"><h3 style="margin-top:0">Import billing data</h3><div class="mut sm">CSV: FOCUS columns (ChargePeriodStart, ServiceName, ResourceId, BilledCost, BillingCurrency, Tags) or simple columns (date, service, resource_id, cost, currency). Re-importing the same file is ignored.</div>
+  <div class="row" style="margin-top:8px"><select class="f" id="cacct" style="max-width:260px">${ov.accounts.map(x=>`<option value="${x.id}">${esc(x.name)}</option>`).join("")}</select><input type="file" id="cfile" accept=".csv,text/csv"><button type="button" class="sm-btn p" id="cimp">Import</button></div><div class="note err" id="cerr"></div></div>`:""}`;
+ opsShell(el,k,title,body,ov.demo);
+ const b=$("#cimp");if(b)b.onclick=async()=>{const fl=$("#cfile").files[0];if(!fl)return;b.disabled=true;$("#cerr").textContent="";
+  try{const r=await fetch(API+`/api/op/accounts/${$("#cacct").value}/costs/import`,{method:"POST",headers:{"Content-Type":"text/csv",Authorization:"Bearer "+T},body:await fl.text()});const j=await r.json().catch(()=>({}));
+   if(!r.ok)throw new Error(typeof j.detail==="string"?j.detail:(j.detail&&j.detail.message)||"Import failed");toast(j.duplicate?"Already imported":`Imported ${j.rows} rows`);openPage(k)}catch(e){$("#cerr").textContent=e.message;b.disabled=false}}}
+
+async function pIncidents(el){const k="ops/incidents",title=tr("nav.incidents");let rows,ov;try{[rows,ov]=await Promise.all([opApi("/incidents?status=all"),opApi("/overview")])}catch(e){if(opsDegraded(el,k,title,e))return;throw e}
+ const body=`<div class="card sm mut">Incidents open from alert webhooks (Alertmanager, CloudWatch via SNS, generic JSON) using a scoped API token. Dora correlates them with recent changes it knows about and suggests hypotheses with confidence. It never remediates incidents on its own and never closes them: a person does.</div>
+ ${rows.length?rows.map(i=>`<div class="card"><div class="row">${sevTag(i.severity)}<b class="g">#${i.id} ${esc(i.title)}</b><span class="tag ${i.status==="resolved"?"ok":i.status==="open"?"bad":"warn"}">${esc(i.status)}</span></div>
+  <div class="mut sm">${i.alert_count} alert(s) \u2022 opened ${esc(ago(i.opened))}${i.owner_user_id?" \u2022 owner #"+i.owner_user_id:" \u2022 unassigned"}</div>
+  <div class="sm" style="margin-top:6px"><b>Hypotheses</b>${i.hypotheses.map(h=>`<div>\u2022 <span class="tag">${esc(h.confidence)}</span> ${esc(h.text)}</div>`).join("")}</div>
+  <div class="row" style="margin-top:8px"><button type="button" class="sm-btn" data-inc="${i.id}">Open timeline</button></div><div id="inc${i.id}"></div></div>`).join(""):empty("No incidents.","Send alerts to /api/op/alerts/{generic|alertmanager|cloudwatch} with a token that has the alerts:write scope.")}`;
+ opsShell(el,k,title,body,ov.demo);
+ el.querySelectorAll("[data-inc]").forEach(b=>b.onclick=()=>incDetail(+b.dataset.inc,$("#inc"+b.dataset.inc),k))}
+async function incDetail(id,box,k){box.innerHTML='<div class="pstate"><span class="spin"></span></div>';let i;try{i=await opApi("/incidents/"+id)}catch(e){box.innerHTML=`<div class="err sm">${esc(e.message)}</div>`;return}
+ const nxt={open:["acknowledged","mitigated","resolved"],acknowledged:["mitigated","resolved"],mitigated:["resolved","acknowledged"],resolved:["open"]}[i.status]||[];
+ box.innerHTML=`<div class="sm" style="margin-top:8px"><b>Context</b> <span class="mut">${esc(i.context.match_basis)}; plans from ${esc(i.context.recent_plans_scope)}</span>
+  ${i.context.recent_plans.map(p=>`<div>\u2022 Plan #${esc(p.plan_id)} ${esc(p.title)} (${esc(p.status)})</div>`).join("")}</div>
+  <div class="sm" style="margin-top:6px"><b>Suggested checks</b><ol>${i.runbook.map(s=>`<li>${esc(s)}</li>`).join("")}</ol></div>
+  <div class="sm"><b>Timeline</b>${i.timeline.map(e=>`<div class="mut">${esc(new Date(e.ts).toLocaleString())} \u2022 <b>${esc(e.kind)}</b> ${esc(e.detail.text||e.detail.title||(e.detail.after?e.detail.before+" \u2192 "+e.detail.after:""))}</div>`).join("")}</div>
+  <div class="row" style="margin-top:8px">${nxt.map(s=>`<button type="button" class="sm-btn" data-st="${s}">Mark ${esc(s)}</button>`).join("")}<button type="button" class="sm-btn" data-as="1">Assign to me</button><button type="button" class="sm-btn" data-pm="1">Postmortem draft</button></div>
+  <div class="row" style="margin-top:6px"><input class="f" placeholder="Add a note" maxlength="5000" style="flex:1"><button type="button" class="sm-btn" data-nt="1">Add</button></div><pre class="pm hide"></pre>`;
+ box.querySelectorAll("[data-st]").forEach(b=>b.onclick=async()=>{try{await opApi(`/incidents/${id}/status`,{method:"POST",body:{status:b.dataset.st}});openPage(k)}catch(e){toast(e.message)}});
+ box.querySelector("[data-as]").onclick=async()=>{try{await opApi(`/incidents/${id}/assign`,{method:"POST"});incDetail(id,box,k)}catch(e){toast(e.message)}};
+ box.querySelector("[data-nt]").onclick=async()=>{const v=box.querySelector("input").value.trim();if(!v)return;try{await opApi(`/incidents/${id}/notes`,{method:"POST",body:{text:v}});incDetail(id,box,k)}catch(e){toast(e.message)}};
+ box.querySelector("[data-pm]").onclick=async()=>{try{const r=await opApi(`/incidents/${id}/postmortem`);const pre=box.querySelector(".pm");pre.textContent=r.markdown;pre.classList.remove("hide")}catch(e){toast(e.message)}}}
+
+async function pPolicy(el){const k="ops/policy",title=tr("nav.policy");let envs,ov;try{[envs,ov]=await Promise.all([opApi("/environments"),opApi("/overview")])}catch(e){if(opsDegraded(el,k,title,e))return;throw e}
+ const admin=ME.role==="admin";
+ const body=`<div class="card sm"><b>Approval rules.</b> Accounts with no environment keep the original behaviour: one admin approval. <b>dev</b>/<b>staging</b>: one approval by an admin or approver. <b>prod</b>: at least two different people, never the requester, typed confirmation on every plan, approval only in the web app. The prod minimum is enforced on the server and cannot be lowered here. A change freeze blocks all approvals for that environment.</div>
+ ${envs.map(e=>`<div class="card"><div class="row">${tierTag(e.tier)}<b class="g">${esc(e.name)}</b>${e.change_freeze?'<span class="tag bad">change freeze</span>':""}</div>
+  <div class="sm">${e.required_approvals} approval(s) \u2022 requester ${e.allow_self_approval?"may":"may not"} approve \u2022 accounts: ${e.account_ids.map(id=>esc((ov.accounts.find(a=>a.id===id)||{}).name||"#"+id)).join(", ")||"none"}</div>
+  ${admin?`<div class="row" style="margin-top:8px"><button type="button" class="sm-btn ${e.change_freeze?"":"danger"}" data-frz="${e.id}">${e.change_freeze?"Lift change freeze":"Start change freeze"}</button></div>`:""}</div>`).join("")||empty("No environments yet.","Create one and map accounts to it to turn on environment rules.")}
+ ${admin?`<div class="card"><h3 style="margin-top:0">New environment</h3><div class="row"><input class="f" id="enm" placeholder="Name, e.g. Production" maxlength="60" style="max-width:220px"><select class="f" id="etr" style="max-width:160px"><option>dev</option><option>staging</option><option>prod</option></select><button type="button" class="sm-btn p" id="ecr">Create</button></div></div>
+ <div class="card"><h3 style="margin-top:0">Account mapping</h3>${ov.accounts.filter(a=>a.status!=="demo").map(a=>`<div class="row sm" style="margin:6px 0"><b style="min-width:160px">${esc(a.name)}</b><select class="f" data-map="${a.id}" style="max-width:240px"><option value="">Unclassified (legacy rules)</option>${envs.map(e=>`<option value="${e.id}"${e.account_ids.includes(a.id)?" selected":""}>${esc(e.name)} (${esc(e.tier)})</option>`).join("")}</select></div>`).join("")||'<div class="mut sm">No connected accounts.</div>'}</div>`:""}`;
+ opsShell(el,k,title,body,false);
+ if(!admin)return;
+ $("#ecr").onclick=async()=>{const name=$("#enm").value.trim();if(!name)return;try{await opApi("/environments",{method:"POST",body:{name,tier:$("#etr").value}});openPage(k)}catch(e){toast(e.message)}};
+ el.querySelectorAll("[data-frz]").forEach(b=>b.onclick=async()=>{const e=envs.find(x=>x.id===+b.dataset.frz);try{await opApi("/environments/"+e.id,{method:"PUT",body:{name:e.name,tier:e.tier,required_approvals:e.required_approvals,allow_self_approval:e.allow_self_approval,change_freeze:!e.change_freeze,auto_rollback:e.auto_rollback,notes:e.notes}});openPage(k)}catch(x){toast(x.message)}});
+ el.querySelectorAll("[data-map]").forEach(s=>s.onchange=async()=>{try{await opApi(`/accounts/${s.dataset.map}/environment`,{method:"PUT",body:{environment_id:s.value?+s.value:null}});toast("Saved");openPage(k)}catch(e){toast(e.message)}})}
+
+async function pOpsAudit(el){const k="ops/audit",title=tr("nav.audit_log");if(ME.role!=="admin"){opsShell(el,k,title,empty("Admins only.","The audit log is visible to admins and to tokens with the audit:export scope."));return}
+ let rows;try{rows=await opApi("/audit?limit=200")}catch(e){if(opsDegraded(el,k,title,e))return;throw e}
+ const body=`<div class="card"><div class="row"><button type="button" class="sm-btn p" id="aver">Verify integrity</button><button type="button" class="sm-btn" id="aexp">Export (JSON Lines)</button></div><div id="ares" class="sm" style="margin-top:8px"></div>
+  <div class="mut sm">Each entry is sealed into a hash chain. Verification detects edited, deleted or reordered entries. Export the head hash to storage your database admin cannot write for stronger guarantees (see docs/SECURITY.md).</div></div>
+  <div class="card"><table class="kv sm ev">${rows.map(x=>`<tr><td>${esc(new Date(x.ts).toLocaleString())}</td><td><b>${esc(x.event)}</b><div class="mut">${x.user_id?"user #"+esc(x.user_id):"system"}</div></td><td><code>${esc(JSON.stringify(x.detail))}</code></td></tr>`).join("")||'<tr><td class="mut">No entries.</td></tr>'}</table></div>`;
+ opsShell(el,k,title,body,false);
+ $("#aver").onclick=async()=>{const r=$("#ares");r.innerHTML='<span class="spin"></span>';try{const v=await opApi("/audit/verify");r.innerHTML=v.ok?`<span class="okc">\u2713 Chain intact</span> \u2022 ${v.entries} entries \u2022 head <code>${esc(v.head_hash.slice(0,16))}\u2026</code>`:`<span class="err">\u2717 Integrity problems found</span>${v.problems.map(p=>`<div>seq ${esc(p.seq)}: ${esc(p.problem)}</div>`).join("")}`}catch(e){r.innerHTML=`<span class="err">${esc(e.message)}</span>`}};
+ $("#aexp").onclick=async()=>{try{const r=await fetch(API+"/api/op/audit/export",{headers:{Authorization:"Bearer "+T}});if(!r.ok)throw new Error("Export failed");const u=URL.createObjectURL(await r.blob());const a=Object.assign(document.createElement("a"),{href:u,download:"dora-audit.jsonl"});a.click();setTimeout(()=>URL.revokeObjectURL(u),2000)}catch(e){toast(e.message)}}}
+
+async function pTokens(el){const k="ops/tokens",title=tr("nav.tokens");if(ME.role!=="admin"){opsShell(el,k,title,empty("Admins only.",""));return}
+ let d;try{d=await opApi("/tokens")}catch(e){if(opsDegraded(el,k,title,e))return;throw e}
+ const body=`<div class="card sm mut">Tokens are for automation: alert webhooks, cost imports, audit export and read-only dashboards. They always expire, are stored only as a hash, and can never approve, reject or execute plans.</div>
+ <div class="card"><h3 style="margin-top:0">New token</h3><div class="row"><input class="f" id="tnm" placeholder="Name, e.g. alertmanager" maxlength="80" style="max-width:220px"><input class="f" id="tttl" type="number" min="1" max="365" value="90" style="max-width:100px" aria-label="Days until expiry"></div>
+  <div class="row sm" style="margin-top:6px">${Object.entries(d.scopes).map(([s,desc])=>`<label title="${esc(desc)}"><input type="checkbox" value="${esc(s)}" class="tsc"> ${esc(s)}</label>`).join("")}</div>
+  <div class="row" style="margin-top:8px"><button type="button" class="sm-btn p" id="tcr">Create</button></div><div id="tout"></div></div>
+ ${d.items.map(t=>`<div class="card"><div class="row"><b class="g">${esc(t.name)}</b><code class="sm">dora_pat_${esc(t.prefix)}_\u2026</code>${t.revoked?'<span class="tag bad">revoked</span>':""}</div><div class="mut sm">${t.scopes.map(esc).join(", ")} \u2022 expires ${esc(t.expires?new Date(t.expires).toLocaleDateString():"")} \u2022 last used ${esc(t.last_used?ago(t.last_used):"never")}</div>${t.revoked?"":`<div class="row" style="margin-top:8px"><button type="button" class="sm-btn danger" data-rv="${t.id}">Revoke</button></div>`}</div>`).join("")}`;
+ opsShell(el,k,title,body,false);
+ $("#tcr").onclick=async()=>{const scopes=[...el.querySelectorAll(".tsc:checked")].map(x=>x.value);try{const r=await opApi("/tokens",{method:"POST",body:{name:$("#tnm").value.trim(),scopes,ttl_days:+$("#tttl").value||90}});
+  $("#tout").innerHTML=`<div class="banner warn" style="margin-top:8px"><b>Copy this token now.</b> It will not be shown again.<pre>${esc(r.token)}</pre><button type="button" class="sm-btn" id="tcp">Copy</button> <button type="button" class="sm-btn" id="tdone">Done</button></div>`;
+  $("#tcp").onclick=()=>navigator.clipboard.writeText(r.token).then(()=>toast("Copied"));$("#tdone").onclick=()=>openPage(k)}catch(e){toast(e.message)}};
+ el.querySelectorAll("[data-rv]").forEach(b=>b.onclick=async()=>{if(!confirm("Revoke this token? Anything using it stops working immediately."))return;try{await opApi("/tokens/"+b.dataset.rv,{method:"DELETE"});openPage(k)}catch(e){toast(e.message)}})}
+
+/* ---------- plan review: the safety panel shown next to Approve ---------- */
+const RISKC={low:"ok",medium:"warn",high:"bad",critical:"bad"};
+function reviewHtml(rv){const r=rv.risk,s=r.scope,b=r.blast_radius,rb=r.rollback,ap=rv.approval,pol=ap.policy;
+ const destructive=r.destructive;
+ return`${destructive?`<div class="banner bad" role="alert"><b>Destructive change.</b> This plan deletes or replaces ${b.counts.delete+b.counts.replace} resource(s). Data on them may be lost and cannot be restored by Dora.</div>`:""}
+ <table class="kv sm review">
+  <tr><td>Risk</td><td><span class="tag ${RISKC[r.level]||""}">${esc(r.level)}</span> ${r.factors.slice(0,5).map(f=>`<div class="mut">\u2022 ${esc(f.reason)}</div>`).join("")}</td></tr>
+  <tr><td>Environment</td><td>${tierTag(s.tier)} ${esc(s.environment||"not classified")}${pol.change_freeze?' <span class="tag bad">change freeze</span>':""}</td></tr>
+  <tr><td>Where</td><td>${esc(LBL[s.provider]||s.provider||"")} \u2022 ${esc(s.account.name||"")}${s.account.provider_account_id?` (<code>${esc(s.account.provider_account_id)}</code>)`:""} \u2022 ${esc(s.region||"")}</td></tr>
+  <tr><td>Changes</td><td>${b.resources_changed} resource(s): ${["create","update","replace","delete"].filter(x=>b.counts[x]).map(x=>`<span class="${x==="delete"||x==="replace"?"err":""}">${b.counts[x]} ${x}</span>`).join(", ")||"none"}</td></tr>
+  <tr><td>Blast radius</td><td>${b.dependents.known?`${b.dependents.items.length} related resource(s) observed`:'<span class="warnc">Unknown</span>'} <div class="mut">${esc(b.dependents.reason)}</div></td></tr>
+  <tr><td>Rollback</td><td>${rb.reversible?'<span class="okc">Reversible</span>':'<span class="err">Not fully reversible</span>'} \u2022 never automatic<div class="mut">${esc(rb.strategy)}</div>${(rb.per_action||[]).map(x=>`<div class="mut">\u2022 ${esc(x.type)}: ${esc(x.strategy)}</div>`).join("")}${(rb.steps||[]).map(x=>`<div class="mut">\u2022 ${esc(x)}</div>`).join("")}</td></tr>
+  <tr><td>Approvals</td><td>${ap.approved_by.length} of ${ap.required}${ap.remaining?` \u2022 <b>${ap.remaining} more needed</b>`:""}${pol.web_only?" \u2022 web app only":""}${ap.proposer_may_approve?"":" \u2022 requester cannot approve"}</td></tr>
+  <tr><td>Digest</td><td>${rv.digest_verified?'<span class="okc">\u2713 verified</span>':'<span class="warnc">not ready</span>'} <code>${esc((rv.digest||"").slice(0,12))}\u2026</code><div class="mut">Approval is bound to this exact plan. Any change invalidates it.</div></td></tr>
+ </table><div class="note"><b>${esc(rv.execution)}</b></div>`}
+async function pPlanReview(el,pid){const k="ops/plan/"+pid;setTitle("Plan #"+pid);let p,rv;try{[p,rv]=await Promise.all([api("/plans/"+pid+"/view"),opApi(`/plans/${pid}/review`)])}catch(e){if(opsDegraded(el,"ops","Plan #"+pid,e))return;throw e}
+ opsShell(el,"","Plan #"+pid+": "+(p.title||""),`<div class="card"><div class="mut sm">Status: <b>${esc(p.status)}</b></div>${p.actions.map(resLine).join("")}${reviewHtml(rv)}<div class="pa"></div></div>`,false);
+ approveControls(el.querySelector(".pa"),p,rv,()=>openPage(k))}
+function approveControls(box,p,rv,done){if(p.status!=="proposed"){box.innerHTML="";return}
+ if(!rv.you_can_approve){box.innerHTML=`<div class="note mut">${esc(rv.why_not?("You can't approve: "+rv.why_not+"."):"Waiting for approval.")}</div>`;return}
+ box.innerHTML=`${rv.confirm_phrase?`<div class="note">Type <b>${esc(rv.confirm_phrase)}</b> to confirm:</div><input class="f cf" autocomplete="off" aria-label="Confirmation phrase">`:""}<div class="btns"><button class="ap${rv.risk.destructive?" dz":""}">${rv.risk.destructive?"Approve destructive change":"Approve"}${rv.approval.remaining>1?` (1 of ${rv.approval.remaining})`:""}</button><button class="rj">Reject</button></div><div class="note err em"></div>`;
+ const err=m=>box.querySelector(".em").textContent=m||"";const btns=()=>box.querySelectorAll("button");
+ box.querySelector(".ap").onclick=async()=>{const cf=(box.querySelector(".cf")||{}).value||"";if(rv.confirm_phrase&&cf.trim()!==rv.confirm_phrase){err("Type the confirmation phrase exactly.");return}
+  try{err();btns().forEach(b=>b.disabled=true);const r=await api(`/plans/${p.id}/approve`,{method:"POST",body:{plan_hash:rv.digest,confirm:cf}});
+   if(!r.job_id&&r.approval)toast(`Approval recorded. ${r.approval.remaining} more approval(s) needed before anything runs.`,6000);done()}catch(e){err(e.message);btns().forEach(b=>b.disabled=false)}};
+ box.querySelector(".rj").onclick=async()=>{try{await api(`/plans/${p.id}/reject`,{method:"POST"});done()}catch(e){err(e.message)}}}
+
+const PAGE_FNS={ops:pOps,"ops/estate":pEstate,"ops/security":pSecurity,"ops/cost":pCost,"ops/incidents":pIncidents,"ops/policy":pPolicy,"ops/audit":pOpsAudit,"ops/tokens":pTokens,
+ projects:pProjects,library:pLibrary,memories:pMemories,explore:pExplore,plans:pPlans,settings:pSettings,
  "settings/accounts":pAccounts,"settings/integrations":pChannels,"settings/appearance":pAppearance,"settings/snapshots":pSnapshots,
  "settings/diagnostics":pDiag,"settings/activity":pAudit};
 
