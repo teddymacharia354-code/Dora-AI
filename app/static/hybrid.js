@@ -22,12 +22,12 @@ const FB = "https://www.gstatic.com/firebasejs/13.4.0";
 const API = (globalThis.DORA_API ?? document.querySelector('meta[name="dora-api"]')?.content ?? "").trim().replace(/\/+$/, "");
 const DB_NAME = "dora-hybrid";
 // Timeouts are LIMITS, not measurements. Measured latencies are recorded separately in H.lat (see metric()).
-const T = { firstByte: 30000, idle: 45000, turn: 150000, health: 4000, offlineAnswer: 60000 };
+const T = { firstByte: 30000, idle: 45000, turn: 150000, health: 10000, offlineAnswer: 60000 };
 const MIN_SNAPSHOT_GAP = 30000;
 const SNAP_DEFAULT = () => ({ created_at: null, uploaded_at: null, cached_at: null, available_offline: false, error: null, location: null,
                               sync: "unknown", server: null, server_hash: null, server_error: null });
 const H = {
-  net: navigator.onLine ? "online" : "offline", fails: 0, cfg: null, ai: null, mods: null, rc: null, analytics: null,
+  net: navigator.onLine ? "online" : "offline", fails: 0, lastApiOk: 0, netReason: null, cfg: null, ai: null, mods: null, rc: null, analytics: null,
   uid: null, device: { state: "unknown", progress: 0, langs: {} }, listeners: new Set(), timer: null, ready: null, aiError: null,
   appCheck: "loading", models: new Map(), lastSnapTry: 0, snapBusy: null, reconnecting: null,
   // App Check facts only. Never a token, never a key value.
@@ -92,7 +92,9 @@ export function diagnostics() {
 /* ---------------- status ---------------- */
 const emit = () => H.listeners.forEach((f) => { try { f(status()); } catch (e) { console.warn(e); } });
 function status() {
-  return { net: H.net, online: H.net === "online", device: { ...H.device }, snapshot: { ...H.snap },
+  // netReason: why Dora is not online: "browser_offline" (the device has no network) or "server_unreachable"
+  // (the internet works but Dora's API did not answer the health probe). The UI words them differently.
+  return { net: H.net, online: H.net === "online", netReason: H.net === "online" ? null : H.netReason, device: { ...H.device }, snapshot: { ...H.snap },
            snapshotAt: H.snap.created_at, ready: !!H.ai, appCheck: appCheckState().state };
 }
 export function onStatus(f) { H.listeners.add(f); f(status()); return () => H.listeners.delete(f); }
@@ -150,6 +152,8 @@ async function api(path, { method = "GET", body, signal } = {}) {
     if (e?.name === "AbortError" && signal?.aborted) throw cancelled();
     throw new DoraError(e?.name === "AbortError" ? "timeout" : navigator.onLine ? "network" : "offline", e?.message);
   }
+  // Any answer from the API proves it is reachable; the health loop uses this so one slow probe cannot flip Dora offline.
+  if (r.status < 500) H.lastApiOk = Date.now();
   const d = await r.json().catch(() => ({}));
   if (!r.ok) {
     const det = d.detail;
@@ -669,7 +673,12 @@ const textOf = (resp) => { try { return resp.text() || ""; } catch { return ""; 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // Unicode-aware word boundaries (JS \b is ASCII-only, so "crée" or "löschen" at the end of a word never matched).
 const BUILD_RE = /(?<![\p{L}\p{N}])(create|build|deploy|launch|set ?up|spin up|provision|host|delete|remove|destroy|terminate|scale|resize|migrate|crée|créer|déployer|supprimer|crea|creare|distribuire|eliminare|unda|tengeneza|weka|futa|crear|desplegar|eliminar|erstelle|erstellen|bereitstellen|löschen|criar|implantar|excluir)(?![\p{L}\p{N}])/iu;
-export const isBuildRequest = (t) => BUILD_RE.test(String(t || ""));
+// Questions ABOUT earlier work ("What did you just create?", "what did we deploy last week?", "Qu'as-tu créé ?")
+// contain a build verb but are recall questions: they are answered from the operation records in the prompt, so they
+// go to the fast model. Sending them to the deep model was a large part of the "slow memory" turns.
+const RECALL_RE = /^\s*(what|which|did|have|has|was|were|when|where|why|how|show|list|tell me|remind|qu['’]|quel|quels|quelle|avez|as-tu|est-ce|cosa|che cosa|quale|hai|abbiamo|nini|je|ulifanya|qué|que|cuál|cuáles|has|hemos|was|welche|welcher|hast|habt|haben|wann|o que|qual|quais|você|voce)(?![\p{L}\p{N}])[^]*\?\s*$/iu;
+export const isRecallQuestion = (t) => RECALL_RE.test(String(t || ""));
+export const isBuildRequest = (t) => BUILD_RE.test(String(t || "")) && !isRecallQuestion(t);
 
 // Streams one model step. The SDK timeout covers the time to first byte; an idle timer covers stalled streams.
 // Reports when the first chunk arrived (any chunk, including function calls) and when the first text arrived.
@@ -715,6 +724,7 @@ async function cloudTurn(start, { onStep, onDelta, signal, deep, t0 = performanc
   const contents = toContents(start.history);
   contents.push({ role: "user", parts: [{ text: start.turn }] });
   const planIds = [], segs = [];
+  const tools = [];
   let calls = 0, source = "in_cloud", stopped = true, firstChunk = null, firstText = null, modelMs = 0, toolMs = 0, steps = 0;
   const deadline = Date.now() + T.turn;
   const partial = (cur = "") => [...segs, cur].filter(Boolean).join("\n\n");
@@ -762,10 +772,12 @@ async function cloudTurn(start, { onStep, onDelta, signal, deep, t0 = performanc
         try {
           const d = await api("/hybrid/tool", { method: "POST", signal, body: { conversation_id: start.conversation_id, turn_id: start.turn_id, name: fc.name, args: fc.args || {} } });
           planIds.push(...(d.plan_ids || [])); result = d.result;
+          tools.push({ name: fc.name, ms: Math.round(performance.now() - tt), server_ms: d.server_ms ?? null });
         } catch (e) {
           if (e.code === "cancelled" || signal?.aborted) throw cancelled({ partial: partial(), planIds });
           if (e.code === "tool_limit" || e.code === "auth_expired") throw Object.assign(e, { partial: partial(), planIds });
           result = { error: e.detail || e.code };
+          tools.push({ name: fc.name, ms: Math.round(performance.now() - tt), error: e.code || classify(e) });
         } finally { toolMs += performance.now() - tt; }
       }
       if (JSON.stringify(result ?? null).length > 12000) result = { truncated: JSON.stringify(result).slice(0, 12000) };
@@ -776,7 +788,8 @@ async function cloudTurn(start, { onStep, onDelta, signal, deep, t0 = performanc
   if (stopped) throw new DoraError("tool_limit", "12 model steps", { partial: partial(), planIds });
   const r = { first_chunk_ms: firstChunk === null ? null : Math.round(firstChunk), first_text_ms: firstText === null ? null : Math.round(firstText),
               model_ms: Math.round(modelMs), tool_ms: Math.round(toolMs), steps, tool_calls: calls };
-  log("turn.cloud", { model: name, source, ...r, plans: planIds.length });
+  // which tools ran and how long each took (browser round trip vs. server time), and whether the deep model was used
+  log("turn.cloud", { model: name, deep: !!deep, source, ...r, tools, plans: planIds.length });
   return { reply: segs.join("\n\n"), planIds, source, model: name, timing: r };
 }
 
@@ -998,7 +1011,9 @@ export async function saveDraft({ text, conversationId, lang }) {
 // Important events refresh the snapshot right away (still deduplicated by the content hash on the server).
 export function event(name) {
   log("event", { name });
-  if (["plan_proposed", "plan_completed", "account_connected"].includes(name)) Snapshots.take(name, { force: true });
+  // The snapshot build inspects every connected account live. Run it a little later, when the browser is idle, so it
+  // does not compete with the plan card's polling and the worker at exactly the moment a plan is shown or applied.
+  if (["plan_proposed", "plan_completed", "account_connected"].includes(name)) setTimeout(() => idle(() => Snapshots.take(name, { force: true })), 8000);
 }
 
 // Diagnostics page: run one tiny request through a given routing mode and report where it actually ran.
@@ -1046,13 +1061,17 @@ export async function selfTest(kind, { lang = I18n.lang() } = {}) {
 }
 
 /* ---------------- connectivity, snapshot loop, reconnect ---------------- */
+// Returns { ok, reason, ms }. reason: "browser_offline" | "timeout" | "network" | "http_<status>".
+// The reason is logged (Settings > Diagnostics) instead of being swallowed, so a "Reconnecting" can be explained.
 async function probe() {
-  if (!navigator.onLine) return false;
+  if (!navigator.onLine) return { ok: false, reason: "browser_offline", ms: 0 };
+  const t0 = performance.now(); const c = new AbortController(); const t = setTimeout(() => c.abort(), T.health);
   try {
-    const c = new AbortController(); const t = setTimeout(() => c.abort(), T.health);
-    const r = await fetch(API + "/health", { cache: "no-store", signal: c.signal }); clearTimeout(t);
-    return r.ok;
-  } catch { return false; }
+    const r = await fetch(API + "/health", { cache: "no-store", signal: c.signal });
+    return { ok: r.ok, reason: r.ok ? null : "http_" + r.status, ms: Math.round(performance.now() - t0) };
+  } catch (e) {
+    return { ok: false, reason: e?.name === "AbortError" ? "timeout" : "network", ms: Math.round(performance.now() - t0) };
+  } finally { clearTimeout(t); }
 }
 function setNet(v) {
   if (v === H.net) return;
@@ -1061,12 +1080,26 @@ function setNet(v) {
   track(v === "online" ? "back_online" : v === "offline" ? "went_offline" : "reconnecting");
   if (v === "online" && was !== "online") onReconnect(was);
 }
+// Hysteresis: going offline routes chats to the on-device assistant, so a false "offline" is costly.
+// - the browser's own offline signal is trusted immediately;
+// - an API response in the last 30 s counts as reachable (a slow probe behind a busy server is not an outage);
+// - the 1st failed probe is silent and re-probes after 3 s, the 2nd shows "Reconnecting", the 3rd goes offline;
+// - failures are not counted while the tab is hidden (browsers throttle timers there); it re-probes when visible.
+const OFFLINE_AFTER = 3;
 async function tick() {
-  const ok = await probe();
-  if (ok) { H.fails = 0; setNet("online"); }
-  else if (!navigator.onLine) { H.fails = 2; setNet("offline"); }
-  else { H.fails++; setNet(H.fails >= 2 ? "offline" : H.net === "offline" ? "offline" : "reconnecting"); }
-  clearTimeout(H.timer); H.timer = setTimeout(tick, H.net === "online" ? 15000 : 5000);
+  const p = await probe();
+  const recentApi = Date.now() - H.lastApiOk < 30000;
+  if (p.ok) { H.fails = 0; H.netReason = null; setNet("online"); }
+  else if (p.reason === "browser_offline") { H.fails = OFFLINE_AFTER; H.netReason = "browser_offline"; setNet("offline"); }
+  else if (recentApi || document.hidden) { log("health.miss", { reason: p.reason, ms: p.ms, ignored: recentApi ? "recent_api_ok" : "hidden" }); }
+  else {
+    H.fails++; H.netReason = "server_unreachable";
+    log("health.fail", { reason: p.reason, ms: p.ms, fails: H.fails });
+    if (H.fails >= OFFLINE_AFTER) setNet("offline");
+    else if (H.fails >= 2 || H.net !== "online") setNet(H.net === "offline" ? "offline" : "reconnecting");
+  }
+  const next = H.net === "online" ? (H.fails ? 3000 : 15000) : 5000;
+  clearTimeout(H.timer); H.timer = setTimeout(tick, next);
   if (isOnline() && localStorage.t && H.started && !H.snapSync) {
     const last = H.snap.created_at ? new Date(H.snap.created_at).getTime() : 0;
     if (!last) Snapshots.take("first");
@@ -1155,12 +1188,12 @@ export async function signOut() {
 }
 
 window.addEventListener("online", () => { if (H.net === "offline") setNet("reconnecting"); tick(); });
-window.addEventListener("offline", () => { H.fails = 2; setNet("offline"); });
+window.addEventListener("offline", () => { H.fails = OFFLINE_AFTER; H.netReason = "browser_offline"; setNet("offline"); });
 H.ready = loadFirebase().catch((e) => { H.aiError = e.code || String(e.message || e); log("ai.failed", { error: H.aiError }); emit(); throw e; });
 H.ready.catch(() => {});
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js", { scope: "/" }).catch((e) => console.warn("sw", e));
 
 window.DoraHybrid = { turn, start, onStatus, isOnline, enableOfflineAI, Snapshots, Drafts, OfflineTurns, ChatCache, diffSnapshots,
                       signOut, saveDraft, event, classify, classifyDevice, diagnostics, latency, metric, appCheckState, selfTest,
-                      pendingReconnect, deviceLanguages, nanoLang, nanoOptions, NANO_LANGS, isBuildRequest, DoraError };
+                      pendingReconnect, deviceLanguages, nanoLang, nanoOptions, NANO_LANGS, isBuildRequest, isRecallQuestion, DoraError };
 window.dispatchEvent(new Event("dora:hybrid-ready"));

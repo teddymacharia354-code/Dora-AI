@@ -249,5 +249,14 @@
  "login.password_rule": "Mindestens 10 Zeichen.",
  "login.workspace": "Name des Arbeitsbereichs (optional)",
  "login.creating": "Dein Konto wird erstellt…",
- "login.welcome": "Dein Konto ist bereit. Willkommen bei Dora."
+ "login.welcome": "Dein Konto ist bereit. Willkommen bei Dora.",
+ "step.access": "Cloud-Zugriff wird geprüft…",
+ "step.inspect": "Deine Cloud wird angesehen (nur lesen)…",
+ "step.projects": "Deine Projekte werden geprüft…",
+ "step.design": "Deine Infrastruktur wird entworfen…",
+ "step.file": "Deine Datei wird gelesen…",
+ "step.remember": "Deine Einstellung wird gespeichert…",
+ "step.search": "Frühere Unterhaltungen werden durchsucht…",
+ "step.history": "Dein Bereitstellungsverlauf wird abgerufen…",
+ "status.server_unreachable": "Doras Server ist nicht erreichbar. Deine Internetverbindung scheint in Ordnung; neuer Versuch…"
 }

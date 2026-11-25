@@ -9,6 +9,7 @@ The server keeps every guarantee it had before: tools run here with the same per
 never executes anything (deploy only proposes a plan) and a human still approves every plan.
 """
 from datetime import datetime, timedelta, timezone
+import time
 import uuid
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
@@ -106,7 +107,7 @@ def normalize_args(name: str, args: dict) -> dict:
                 else:
                     conv[path] = {"content": a.get("content", "")}
             args["assets"] = conv
-    for k in ("account_id", "attachment_id"):
+    for k in ("account_id", "attachment_id", "plan_id", "days"):
         if k in args and isinstance(args[k], float) and args[k].is_integer():
             args[k] = int(args[k])  # JSON numbers from the model
     return args
@@ -211,8 +212,10 @@ def tool(b: ToolIn, u: models.User = Depends(current_user), db: Session = Depend
                   "Start a new message to continue.")
     db.commit()
     plan_ids: list[int] = []
+    t0 = time.perf_counter()
     result = agent.run_tool(db, u, conv, b.name, normalize_args(b.name, b.args), plan_ids)
-    return {"result": result, "plan_ids": plan_ids}
+    # server-side tool time, so the browser can split a slow turn into model time vs. tool time vs. network
+    return {"result": result, "plan_ids": plan_ids, "server_ms": round((time.perf_counter() - t0) * 1000)}
 
 
 class FinishIn(BaseModel):

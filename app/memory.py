@@ -1,9 +1,9 @@
 """Persistent memory (DB side): per-chat context windows, rolling summaries, long-term memories, search.
 Per chat: the newest N messages are sent in FULL; older ones are folded into a summary of important details
 (what was built, resource names/ARNs/URLs, region, account, decisions, failures). Nothing is deleted."""
-import json
-from sqlalchemy import or_
-from . import models
+from datetime import timedelta
+from sqlalchemy import func, or_
+from . import models, opsrecord
 from .config import settings
 from .memwindow import context_split, fold_range, like_pattern, snippet, title_from
 from .models import now
@@ -63,32 +63,56 @@ def save_turn(db, user, conv, user_text: str, reply: str, plan_ids=None, attachm
 
 
 # ---------------- context for the model ----------------
+# Three layers, cheapest first. The model gets layers A and B in every turn's system prompt, so ordinary recall
+# ("what did you just create?", "what happened to Plan #8?", "what are my preferences?") needs NO tool call:
+#   A. working memory   - this chat: recent messages, summary, active account/region, and the structured record of
+#                         every operation in this chat (opsrecord.record: real resource names, status, verification).
+#   B. long-term memory - durable preferences/notes (remember) plus ONE record per deployed project from other chats.
+#   C. history          - operation_history (structured plans, any chat) and search_memory (old chat text): tools,
+#                         used only when A and B do not contain the answer.
 def plan_ledger(db, conv, limit=12) -> str:
+    """Layer A: structured records of the plans in THIS chat, newest first (the latest outcome is what
+    "what did you just do?" refers to). Account lookups are batched; each record reads one job row."""
     plans = db.query(models.Plan).filter_by(conversation_id=conv.id).order_by(models.Plan.id.desc()).limit(limit).all()
     if not plans:
         return ""
-    lines = []
-    for p in reversed(plans):
-        acct = db.get(models.CloudAccount, p.account_id)
-        t = p.tf or {}
-        line = f"- Plan #{p.id} \"{p.title}\": {p.status} on {acct.name if acct else '?'} ({p.provider or acct and acct.provider}, {p.region or '?'})"
-        if t.get("outputs"):
-            line += " | outputs: " + json.dumps(t["outputs"], default=str)[:400]
-        if t.get("permission_fix"):
-            line += " | blocked: " + t["permission_fix"]["title"]
-        if p.status in ("failed", "partial"):
-            j = db.query(models.Job).filter_by(plan_id=p.id).order_by(models.Job.id.desc()).first()
-            errs = [l["msg"] for l in (j.log or []) if l.get("level") == "error"] if j else []
-            if errs:
-                line += " | last error: " + errs[-1][:160]
-        lines.append(line)
-    return "\n".join(lines)
+    accts = {a.id: a for a in db.query(models.CloudAccount).filter(
+        models.CloudAccount.id.in_({p.account_id for p in plans})).all()}
+    return "\n".join(opsrecord.record_text(opsrecord.record(db, p, accts.get(p.account_id))) for p in plans)
 
 
-def memories_text(db, user, limit=24) -> str:
+def _deploy_rows(db, user, conv, limit):
+    """Long-term 'deploy' memories from OTHER chats, one per project (legacy plan-N rows deduplicated by workspace)."""
     M = models.Memory
-    rows = db.query(M).filter_by(org_id=user.org_id, user_id=user.id).order_by(M.updated.desc()).limit(limit).all()
-    return "\n".join(f"- [{m.kind}] {m.key}: {m.value[:300]}" for m in rows)
+    q = db.query(M).filter_by(org_id=user.org_id, user_id=user.id, kind="deploy")
+    if conv is not None:
+        q = q.filter(or_(M.conversation_id.is_(None), M.conversation_id != conv.id))
+    rows = q.order_by(M.updated.desc()).limit(limit * 4).all()
+    ws = {p.id: p.workspace_id for p in db.query(models.Plan.id, models.Plan.workspace_id)
+          .filter(models.Plan.id.in_({r.plan_id for r in rows if r.plan_id} or {-1})).all()}
+    out, seen = [], set()
+    for r in rows:
+        k = ws.get(r.plan_id) or r.key
+        if k in seen:
+            continue  # an older record of the same project: superseded
+        seen.add(k)
+        out.append(r)
+        if len(out) >= limit:
+            break
+    return out
+
+
+def memories_text(db, user, limit=24, conv=None) -> str:
+    """Layer B. Preferences and notes are never crowded out by deployment records (separate budgets)."""
+    M = models.Memory
+    rows = (db.query(M).filter(M.org_id == user.org_id, M.user_id == user.id, M.kind.in_(("pref", "note")))
+            .order_by(M.updated.desc()).limit(limit).all())
+    out = "\n".join(f"- [{m.kind}] {m.key}: {m.value[:300]}" for m in rows)
+    dep = _deploy_rows(db, user, conv, 8)
+    if dep:
+        out += ("\n" if out else "") + "Past deployments in other chats (records; check the live cloud before relying on them):\n" + \
+            "\n".join(f"- {m.value[:300]}" for m in dep)
+    return out
 
 
 def build_context(db, user, conv) -> tuple[str, list[dict]]:
@@ -98,17 +122,19 @@ def build_context(db, user, conv) -> tuple[str, list[dict]]:
     pending, recent = context_split(ids, conv.summary_through or 0, settings.recent_messages)
     rows = {m.id: m for m in db.query(M).filter(M.id.in_(pending + recent)).all()} if ids else {}
     parts = []
+    led = plan_ledger(db, conv)
+    if led:
+        parts.append("## Operations in this chat (working memory, newest first; recorded by the executor, this is the "
+                     "truth about what happened. Answer questions about what you created, changed, deleted or what "
+                     "happened to a plan from here, without calling a tool.)\n" + led)
     if conv.summary:
         parts.append("## Earlier in this chat (summary of older messages)\n" + conv.summary)
     if pending:
         parts.append("## Older messages not yet summarized (trimmed)\n" +
                      "\n".join(f"{rows[i].role}: {rows[i].content[:500]}" for i in pending if i in rows))
-    led = plan_ledger(db, conv)
-    if led:
-        parts.append("## Plans in this chat (live status; this is the truth about what happened)\n" + led)
-    mem = memories_text(db, user)
+    mem = memories_text(db, user, conv=conv)
     if mem:
-        parts.append("## Long-term memories about this customer\n" + mem)
+        parts.append("## Long-term memory about this customer\n" + mem)
     msgs = [{"role": rows[i].role, "content": rows[i].content} for i in recent if i in rows]
     if msgs and msgs[0]["role"] != "user":
         msgs.insert(0, {"role": "user", "content": "(earlier part of this conversation is in the summary above)"})
@@ -116,23 +142,55 @@ def build_context(db, user, conv) -> tuple[str, list[dict]]:
 
 
 # ---------------- long-term memories ----------------
+def _norm_key(key: str) -> str:
+    return " ".join((key or "").strip().split())[:120]
+
+
 def remember(db, user, conv_id, kind: str, key: str, value: str) -> dict:
+    """Save or UPDATE a durable fact. The key is matched case- and space-insensitively across pref/note, so saying
+    "default region" twice (or "Default  Region") replaces the old value instead of storing a contradiction."""
     if kind not in ("pref", "note"):
         raise ValueError("kind must be pref or note")
-    key, value = key.strip()[:120], value.strip()[:2000]
+    key, value = _norm_key(key), value.strip()[:2000]
     if not key or not value:
         raise ValueError("key and value are required")
     if secretscan.scan(value) or secretscan.scan(key):
         raise ValueError("that looks like a secret; I never store secrets in memory")
     M = models.Memory
-    row = db.query(M).filter_by(org_id=user.org_id, user_id=user.id, kind=kind, key=key).first()
+    row = (db.query(M).filter(M.org_id == user.org_id, M.user_id == user.id, M.kind.in_(("pref", "note")),
+                              func.lower(M.key) == key.lower()).order_by(M.updated.desc()).first())
     if row:
-        row.value, row.updated = value, now()
+        replaced = row.value if row.value != value else None
+        row.value, row.kind, row.key, row.updated = value, kind, key, now()
     else:
+        replaced = None
         row = M(org_id=user.org_id, user_id=user.id, kind=kind, key=key, value=value, conversation_id=conv_id)
         db.add(row)
     db.commit()
-    return {"id": row.id, "kind": kind, "key": key}
+    out = {"id": row.id, "kind": kind, "key": key}
+    if replaced:
+        out["replaced_previous_value"] = replaced[:200]
+    return out
+
+
+# ---------------- structured operation history (layer C, structured) ----------------
+def operation_history(db, user, account_ids, plan_id=None, days=None, status=None, limit=10) -> dict:
+    """Plans this user created on accounts they may still use, as structured records. Cheap indexed queries; no
+    text search. plan_id -> that plan; otherwise the newest plans, optionally within `days` and by status."""
+    P = models.Plan
+    q = db.query(P).filter(P.org_id == user.org_id, P.created_by == user.id, P.account_id.in_(account_ids or [0]))
+    if plan_id is not None:
+        p = q.filter(P.id == int(plan_id)).first()
+        return {"operations": [opsrecord.record(db, p)] if p else [],
+                **({} if p else {"note": f"Plan #{plan_id} was not found for this customer."})}
+    if days:
+        q = q.filter(P.created >= now() - timedelta(days=max(1, min(int(days), 3650))))
+    if status:
+        raw = [k for k, v in opsrecord.CUSTOMER_STATUS.items() if v.startswith(status) or k == status]
+        if raw:
+            q = q.filter(P.status.in_(raw))
+    rows = q.order_by(P.id.desc()).limit(max(1, min(int(limit or 10), 25))).all()
+    return {"operations": [opsrecord.record(db, p) for p in rows]}
 
 
 # ---------------- search (chats, resources, memories) ----------------

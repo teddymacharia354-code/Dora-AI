@@ -249,5 +249,14 @@
  "login.password_rule": "Angalau herufi 10.",
  "login.workspace": "Jina la eneo la kazi (si lazima)",
  "login.creating": "Tunafungua akaunti yako…",
- "login.welcome": "Akaunti yako iko tayari. Karibu Dora."
+ "login.welcome": "Akaunti yako iko tayari. Karibu Dora.",
+ "step.access": "Inakagua ufikiaji wa wingu…",
+ "step.inspect": "Inaangalia wingu lako (kusoma tu)…",
+ "step.projects": "Inakagua miradi yako…",
+ "step.design": "Inabuni miundombinu yako…",
+ "step.file": "Inasoma faili lako…",
+ "step.remember": "Inahifadhi upendeleo wako…",
+ "step.search": "Inatafuta mazungumzo ya awali…",
+ "step.history": "Inaangalia historia ya usambazaji…",
+ "status.server_unreachable": "Haiwezi kufikia seva ya Dora. Mtandao wako unaonekana sawa; inajaribu tena…"
 }

@@ -5,7 +5,7 @@ import re
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
-from . import bindings, memory, models, secretscan, storage, tfservice
+from . import bindings, memory, models, opsrecord, secretscan, storage, tfservice
 from .api import _plan
 from .config import settings
 from .db import get_db
@@ -298,11 +298,24 @@ def plan_view(pid: int, u: models.User = Depends(current_user), db: Session = De
     j = db.query(models.Job).filter_by(plan_id=p.id).order_by(models.Job.id.desc()).first()
     art = db.get(models.TfArtifact, p.id) if p.kind == "terraform" else None
     t = p.tf or {}
+    log = (j.log or []) if j else []
+    st = opsrecord.stage(p.status, j.phase if j else None, j.status if j else None, log, opsrecord.is_no_changes(p, j))
+    rec = opsrecord.record(db, p, a, j)
     return {**_plan(p), "account_name": a.name if a else None,
-            "job": None if not j else {"id": j.id, "status": j.status, "verification": j.verification,
-                                       "log_tail": [l["msg"] for l in (j.log or [])[-6:]]},
+            "job": None if not j else {"id": j.id, "status": j.status, "phase": j.phase, "verification": j.verification,
+                                       "log_tail": opsrecord.technical_log(log, 6)},
             "assets": sorted((art.assets or {}).keys()) if art else [],
-            "outputs": t.get("outputs") or {}, "permission_fix": t.get("permission_fix")}
+            "outputs": rec["outputs"], "permission_fix": t.get("permission_fix"),
+            # customer-facing: the real stage, real resource names, what was / was not created, the failure reason
+            "stage": st, "stage_label": opsrecord.STAGES.get(st, st), "customer_status": rec["status"],
+            "resources": [r for r in opsrecord.resources_for(p) if not r.get("internal")][:100],
+            "resources_source": rec["resources_source"], "not_created": rec["not_created"],
+            "verified": rec["verified"], "errors": rec["errors"],
+            # optional "Technical details": raw OpenTofu output, addresses, verification, diagnostics
+            "technical": {"log": opsrecord.technical_log(log, 80), "job_phase": j.phase if j else None,
+                          "job_status": j.status if j else None, "attempts": j.attempts if j else 0,
+                          "addresses": [r.get("address") for r in opsrecord.resources_for(p) if r.get("address")][:200],
+                          "verification": (j.verification or []) if j else [], "counts": t.get("counts")}}
 
 
 @router.post("/plans/{pid}/retry")

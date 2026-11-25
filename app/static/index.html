@@ -985,7 +985,7 @@ async function send(retry){const ta=$("#in");const t=retry?retry.text:ta.value.t
  m.onscroll=()=>{stick=m.scrollHeight-m.scrollTop-m.clientHeight<80};
  try{
   const d=await H.turn({text,conversationId:conv&&conv.id,attachmentIds:ids,signal:ctl.signal,lang,contentLang,retryTurnId:retry&&retry.retryTurnId,
-   onStep:n=>{if(streamed)return;const x=w.querySelector(".t");if(x)x.innerHTML='<span class="spin"></span>'+esc(lang==="en"?tr("status.step",{tool:STEP[n]||n}):tr("status.working"))},
+   onStep:n=>{if(streamed)return;const x=w.querySelector(".t");if(x)x.innerHTML='<span class="spin"></span>'+esc(tr(STEP[n]||"status.working"))},
    onDelta:txt=>{if(firstVis===null)firstVis=Math.round(performance.now()-t0);streamed=true;w.querySelector(".t").innerHTML=fmt(txt)+'<span class="caret"></span>';if(stick)m.scrollTop=m.scrollHeight}});
   // measured from the click/Enter to the first visible streamed text and to the finished reply
   H.metric("ui",{first_visible_ms:firstVis,done_ms:Math.round(performance.now()-t0),offline:!!d.offline});
@@ -1018,7 +1018,9 @@ function errorCard(code,e,ctx){const L=ctx.lang;const c=document.createElement("
  c.querySelector('[data-a="login"]')?.addEventListener("click",()=>{localStorage.removeItem("t");location.reload()});
  return c}
 function draftCard(d){return`<div class="dcard sm">${esc(tr("offline.draft_saved",{title:d.title}))}${d.steps&&d.steps.length?`<ol>${d.steps.map(x=>`<li>${esc(x)}</li>`).join("")}</ol>`:""}</div>`}
-const STEP={get_context:"this chat's account",switch_context:"account",list_cloud_accounts:"your accounts",cloud_inspect:"your cloud (read-only)",terraform_workspaces:"your projects",deploy:"a plan for your approval",read_attachment:"your file",remember:"your preferences",search_memory:"past chats"};
+// Customer-facing progress for each tool step. Tool names never reach the screen. "Searching previous conversations"
+// appears only when the model really runs the historical search tool.
+const STEP={get_context:"step.access",switch_context:"step.access",list_cloud_accounts:"step.access",cloud_inspect:"step.inspect",terraform_workspaces:"step.projects",deploy:"step.design",read_attachment:"step.file",remember:"step.remember",search_memory:"step.search",operation_history:"step.history"};
 
 /* ---------- status, snapshots, drafts (see static/hybrid.js) ---------- */
 function hyb(){return window.DoraHybrid?Promise.resolve(window.DoraHybrid):new Promise(r=>window.addEventListener("dora:hybrid-ready",()=>r(window.DoraHybrid),{once:true}))}
@@ -1027,7 +1029,7 @@ setInterval(()=>drawHybrid(),30000);
 function drawHybrid(){const b=$("#hst");const off=HST.net==="offline",rec=HST.net==="reconnecting";const sn=HST.snapshot||{};
  let bar=$("#netbar");if((off||rec)&&!bar){bar=document.createElement("div");bar.id="netbar";bar.setAttribute("role","status");document.body.append(bar)}
  document.body.classList.toggle("offline",off||rec);
- if(bar){if(off)bar.textContent=sn.available_offline?tr("offline.banner",{when:DoraI18n.ago(sn.created_at)}):tr("offline.banner_nosnap");else if(rec)bar.textContent=tr("status.reconnecting");else bar.remove()}
+ if(bar){if(off)bar.textContent=sn.available_offline?tr("offline.banner",{when:DoraI18n.ago(sn.created_at)}):tr("offline.banner_nosnap");else if(rec)bar.textContent=HST.netReason==="server_unreachable"&&navigator.onLine?tr("status.server_unreachable"):tr("status.reconnecting");else bar.remove()}
  if(!b)return;b.classList.toggle("off",off);b.classList.toggle("rec",rec);
  const main=off?tr("status.offline"):rec?tr("status.reconnecting"):tr("status.ready");
  const saved=sn.created_at?tr("snapshot.saved",{ago:DoraI18n.ago(sn.created_at)}):tr("snapshot.none");
@@ -1093,36 +1095,65 @@ document.addEventListener("paste",e=>{const f=e.clipboardData&&[...e.clipboardDa
 const AC=/\b(s3|ec2|vpc|iam|rds|acm|kms|sns|sqs|ebs|efs|alb|elb|ssm|nat|dns|waf|api|vm|db|cdn|nsg|sql|vpn)\b/gi;
 const nice=t=>{let s=String(t||"").replace(/^(aws|azurerm|google|random|archive)_/,"").replace(/_/g," ").replace(AC,m=>m.toUpperCase());return s.charAt(0).toUpperCase()+s.slice(1)};
 const verb={create:"",update:" (will change)",delete:" (will be removed)",replace:" (will be replaced)"};
-function resLine(a,i){if(!a.address)return`<div class="li"><i>${i+1}</i><span>${esc(nice(a.type))} <s>${esc(JSON.stringify(a.params||{}).slice(0,100))}</s></span></div>`;
- const nm=a.address.split(".").pop().replace(/\[.*\]/,"");const k=a.actions.includes("create")&&a.actions.includes("delete")?"replace":a.actions[0];
- return`<div class="li"><i>${i+1}</i><span>${esc(nice(a.type))} <s>\u2014 ${esc(nm)}${verb[k]||""}</s></span></div>`}
+// Resource lines show what the customer knows the thing as: its friendly type and REAL name (bucket "moses-demo-12"),
+// never the OpenTofu label (aws_s3_bucket.demo -> "demo"). Children (public access block, encryption...) are grouped
+// under their parent. Addresses stay available in "Technical details". Works for any AWS / Azure / GCP resource.
+const resAct=a=>a.action||(a.actions?(a.actions.includes("create")&&a.actions.includes("delete")?"replace":a.actions[0]):"");
+const resType=a=>a.friendly_type||nice(a.type);
+function resTree(list,planned){
+ const items=(list||[]).filter(a=>a&&a.address&&!a.internal),has=new Set(items.map(a=>a.address)),kids={};
+ items.forEach(a=>{if(a.parent&&has.has(a.parent))(kids[a.parent]=kids[a.parent]||[]).push(a)});
+ const tops=items.filter(a=>!(a.parent&&has.has(a.parent))),v=a=>planned?esc(verb[resAct(a)]||""):"";
+ return tops.map((a,n)=>{const nm=a.name||a.parent_name||"";
+  return`<div class="li"><i>${n+1}</i><span>${esc(resType(a))}${nm?` <s>\u2014 ${esc(nm)}</s>`:""}${v(a)}</span></div>`+
+   (kids[a.address]||[]).map(c=>`<div class="li" style="margin-left:22px"><i>\u21b3</i><span>${esc(c.label||resType(c))}${c.name&&c.name!==nm?` <s>\u2014 ${esc(c.name)}</s>`:""}${v(c)}</span></div>`).join("")}).join("")}
+function resLine(a,i){if(!a.address)return`<div class="li"><i>${i+1}</i><span>${esc(nice(a.type))} <s>${esc(JSON.stringify(a.params||{}).slice(0,100))}</s></span></div>`;return resTree([a],true)}
+// Truthful progress: only stages the worker has actually reached are shown as done; nothing is "verifying" until it is.
+const FLOW={planning:["access","preparing"],run:["queued","building","verifying"]};
+function stepper(p,flow){const cur=p.stage,ix=flow.indexOf(cur);
+ return`<div class="mut sm" style="margin-top:6px">${flow.map((k,n)=>`<div>${ix>n?"&#10003;":n===ix?'<span class="spin"></span>':"\u25cb"} ${esc(STG[k]||k)}</div>`).join("")}</div>`}
+const STG={access:"Checking cloud access",preparing:"Preparing your deployment",queued:"Starting your deployment",building:"Building your infrastructure",verifying:"Verifying your setup"};
+function techDetails(p){const t=p.technical||{},log=t.log||[],ad=t.addresses||[],ve=t.verification||[],er=p.errors||[];
+ if(!log.length&&!ad.length&&!ve.length&&!er.length)return"";
+ return`<details class="tech" style="margin-top:10px"><summary class="mut sm" style="cursor:pointer">Technical details</summary><div class="sm" style="margin-top:6px">
+ <div class="mut">Plan #${p.id} \u2022 status ${esc(p.status)}${t.job_phase?` \u2022 job ${esc(t.job_phase)} / ${esc(t.job_status||"")}`:""}${t.attempts?` \u2022 attempt ${esc(t.attempts)}`:""}${t.counts?` \u2022 ${esc(JSON.stringify(t.counts))}`:""}</div>
+ ${er.length?`<div style="margin-top:6px"><b>Errors</b><pre>${esc(er.join("\n"))}</pre></div>`:""}
+ ${ve.length?`<div style="margin-top:6px"><b>Verification</b><pre>${esc(ve.map(x=>(x.verified?"PASS ":"FAIL ")+(x.detail||JSON.stringify(x))).join("\n"))}</pre></div>`:""}
+ ${ad.length?`<div style="margin-top:6px"><b>Resource addresses</b><pre>${esc(ad.join("\n"))}</pre></div>`:""}
+ ${log.length?`<div style="margin-top:6px"><b>Log</b><pre style="max-height:240px;overflow:auto">${esc(log.join("\n"))}</pre></div>`:""}</div></details>`}
+function outsHtml(outs){return outs.length?`<div style="margin-top:10px">${outs.map(([k,x])=>{const s=typeof x==="string"?x:JSON.stringify(x);return`<div class="li" style="margin:6px 0"><i></i><span><b>${esc(k)}</b> <s>${/^https?:\/\//.test(s)?`<a href="${esc(s)}" target="_blank" rel="noopener noreferrer" style="color:var(--ac)">${esc(s)}</a>`:s.startsWith("www.")||/\.(cloudfront\.net|amazonaws\.com)$/.test(s)?`<a href="https://${esc(s)}" target="_blank" rel="noopener noreferrer" style="color:var(--ac)">${esc(s)}</a>`:esc(s)}</s></span></div>`}).join("")}</div>`:""}
 function planEl(id){const d=document.createElement("div");d.className="dora";d.dataset.plan=id;d.innerHTML=`<div class="h">Dora <span class="mut sm" style="font-weight:400">\u2022 now</span></div><div class="pc"><span class="spin"></span>Preparing your plan...</div>`;
  const run=async()=>{let p;try{p=await api("/plans/"+id+"/view")}catch(e){d.querySelector(".pc").innerHTML='<span class="err">'+esc(e.message)+"</span>";return}
   drawPlan(d,p,run);const mm=$("#msgs");if(mm&&!d._s){d._s=1;mm.scrollTop=mm.scrollHeight}if(["planning","approved","executing"].includes(p.status)||(p.job&&["queued","running"].includes(p.job.status)))d._t=setTimeout(run,2500)};
  run();return d}
 function drawPlan(d,p,run){const pc=d.querySelector(".pc"),admin=ME.role==="admin",prov=LBL[p.provider]||"your cloud",st=p.status;
  if(d._st&&d._st!==st&&["proposed","completed"].includes(st))hyb().then(H=>H.event(st==="completed"?"plan_completed":"plan_proposed"));d._st=st;
- const head=`<div class="mut sm">Plan #${p.id} on ${esc(p.account_name||"")} \u2022 ${esc(p.region||"")}</div>`;
- if(st==="planning")return pc.innerHTML=`<span class="spin"></span>Preparing your plan...<div class="mut sm">${esc((p.job&&p.job.log_tail||[]).slice(-1)[0]||"")}</div>`;
+ const head=`<div class="mut sm">Plan #${p.id} on ${esc(p.account_name||"")} \u2022 ${esc(p.region||"")}</div>`,tech=techDetails(p);
+ if(st==="planning")return pc.innerHTML=`${head}<h3><span class="spin"></span>Preparing your plan...</h3>${stepper(p,FLOW.planning)}${tech}`;
  if(st==="proposed"){const sum=(p.summary||"").split("\n\nPlan:")[0];
   pc.innerHTML=`${head}<h3>${p.tf&&p.tf.mode==="destroy"?`I'll remove the following from ${esc(prov)}:`:`I'll create the following on ${esc(prov)}:`}</h3>
-  ${sum?`<div class="t" style="margin-bottom:10px">${fmt(sum)}</div>`:""}${p.actions.map(resLine).join("")}
+  ${sum?`<div class="t" style="margin-bottom:10px">${fmt(sum)}</div>`:""}${p.actions.some(a=>a.address)?resTree(p.actions,true):p.actions.map(resLine).join("")}
   ${p.assets&&p.assets.length?`<div class="li"><i>+</i><span>${p.assets.map(a=>esc(a.replace(/^assets\//,""))).join(" \u2022 ")}</span></div>`:""}
   ${p.risks.length?`<div class="note warnc">${p.risks.map(r=>"\u2022 "+esc(r)).join("<br>")}</div>`:""}
   <div class="cost">Cost: ${p.est_monthly_cost!=null?`~$${esc(p.est_monthly_cost)} / month (estimate)`:"I couldn't estimate this"}. ${p.cost_assumptions?esc(p.cost_assumptions)+" ":""}I will not deploy until you approve.</div>
-  ${admin?`${p.needs_confirm?`<div class="note">This is high-impact. Type <b>${esc(p.confirm_phrase)}</b> to confirm:</div><input class="f cf">`:""}<div class="btns"><button class="ap">Approve</button><button class="rj">Reject</button></div><div class="note err em"></div>`:'<div class="note mut">An admin has to approve this plan.</div>'}`;
+  ${admin?`${p.needs_confirm?`<div class="note">This is high-impact. Type <b>${esc(p.confirm_phrase)}</b> to confirm:</div><input class="f cf">`:""}<div class="btns"><button class="ap">Approve</button><button class="rj">Reject</button></div><div class="note err em"></div>`:'<div class="note mut">An admin has to approve this plan.</div>'}${tech}`;
   if(admin){const err=m=>pc.querySelector(".em").textContent=m||"";
    pc.querySelector(".ap").onclick=async()=>{try{err();pc.querySelectorAll("button").forEach(b=>b.disabled=true);await api(`/plans/${p.id}/approve`,{method:"POST",body:{plan_hash:p.plan_hash,confirm:(pc.querySelector(".cf")||{}).value||""}});run()}catch(e){err(e.message);pc.querySelectorAll("button").forEach(b=>b.disabled=false)}};
    pc.querySelector(".rj").onclick=async()=>{try{await api(`/plans/${p.id}/reject`,{method:"POST"});run()}catch(e){err(e.message)}}}return}
  if(st==="rejected"||st==="expired")return pc.innerHTML=`${head}<div class="mut">${st==="rejected"?"You rejected this plan. Nothing was changed.":"This plan expired. Ask me again and I'll prepare it fresh."}</div>`;
- if(st==="approved"||st==="executing")return pc.innerHTML=`${head}<h3><span class="spin"></span>Building it now...</h3><div class="mut sm">${esc((p.job&&p.job.log_tail||[]).slice(-1)[0]||"Queued")}</div><div class="row" style="margin-top:8px"><button class="sm-btn cx">Cancel</button></div>`,pc.querySelector(".cx").onclick=()=>api(`/plans/${p.id}/cancel`,{method:"POST"}).catch(e=>toast(e.message));
- const v=(p.job&&p.job.verification||[]).map(x=>x.detail).filter(Boolean).join(" ");const outs=Object.entries(p.outputs||{});
- if(st==="completed")return pc.innerHTML=`${head}<h3 class="okc">&#10003; Done</h3><div>${esc(v||"Everything is in place.")}</div>
-  ${outs.length?`<div style="margin-top:10px">${outs.map(([k,x])=>{const s=typeof x==="string"?x:JSON.stringify(x);return`<div class="li" style="margin:6px 0"><i></i><span><b>${esc(k)}</b> <s>${/^https?:\/\//.test(s)?`<a href="${esc(s)}" target="_blank" rel="noopener noreferrer" style="color:var(--ac)">${esc(s)}</a>`:s.startsWith("www.")||/\.(cloudfront\.net|amazonaws\.com)$/.test(s)?`<a href="https://${esc(s)}" target="_blank" rel="noopener noreferrer" style="color:var(--ac)">${esc(s)}</a>`:esc(s)}</s></span></div>`}).join("")}</div>`:""}`;
- const fix=p.permission_fix;
- pc.innerHTML=`${head}<h3 class="${st==="blocked"?"warnc":"err"}">${st==="blocked"?"I need a bit more access first":st==="cancelled"?"Cancelled":"That didn't finish"}</h3><div>${esc(v||(p.job&&p.job.log_tail||[]).slice(-1)[0]||"")}</div>
+ if(st==="approved"||st==="executing")return pc.innerHTML=`${head}<h3><span class="spin"></span>${esc(STG[p.stage]||"Building your infrastructure")}...</h3>${stepper(p,FLOW.run)}<div class="row" style="margin-top:8px"><button class="sm-btn cx">Cancel</button></div>${tech}`,pc.querySelector(".cx").onclick=()=>api(`/plans/${p.id}/cancel`,{method:"POST"}).catch(e=>toast(e.message));
+ const ver=(p.job&&p.job.verification||[]),v=ver.map(x=>x.detail).filter(Boolean).join(" "),outs=Object.entries(p.outputs||{}),res=p.resources||[];
+ if(st==="completed"&&p.stage==="no_changes")return pc.innerHTML=`${head}<h3 class="okc">&#10003; Nothing needed to change</h3><div>Your cloud already matches this plan, so nothing was created, changed or removed.</div>${outsHtml(outs)}${tech}`;
+ if(st==="completed")return pc.innerHTML=`${head}<h3 class="okc">&#10003; Infrastructure ready</h3>
+  ${res.length?`<div style="margin:8px 0">${resTree(res,false)}</div>`:""}
+  <div>${p.verified?esc(v||"Settings verified."):esc(v||"Deployment finished. Dora did not run a separate verification for this plan.")}</div>${outsHtml(outs)}${tech}`;
+ const fix=p.permission_fix,nc=p.not_created||[],er=(p.errors||[])[0];
+ const title=st==="blocked"?"I need a bit more access first":st==="cancelled"?"Cancelled":st==="partial"?"Partly finished":"That didn't finish";
+ pc.innerHTML=`${head}<h3 class="${st==="blocked"||st==="partial"?"warnc":"err"}">${title}</h3>
+  ${st==="partial"||(st==="failed"&&res.length&&p.resources_source!=="planned")?`${res.length?`<div class="mut sm" style="margin-top:6px">What exists now:</div>${resTree(res,false)}`:""}${nc.length?`<div class="mut sm" style="margin-top:6px">Not created:</div>${nc.map(x=>`<div class="li"><i>\u2715</i><span>${esc(typeof x==="string"?x:(x.name||x.address||""))}</span></div>`).join("")}`:""}`:""}
+  <div style="margin-top:6px">${er?`<b>Reason:</b> ${esc(er)}`:esc(v||"")}</div>
   ${fix?`<div class="fix"><b>${esc(fix.title)}</b><ol>${fix.steps.map(s=>`<li>${esc(s)}</li>`).join("")}</ol>${fix.policy?`<pre>${esc(fix.policy)}</pre><button class="sm-btn cp">Copy</button>`:""}</div>`:""}
-  ${["blocked","failed","partial"].includes(st)?`<div class="row" style="margin-top:10px"><button class="sm-btn p rt">Retry</button></div><div class="note err em"></div>`:""}`;
+  ${["blocked","failed","partial"].includes(st)?`<div class="row" style="margin-top:10px"><button class="sm-btn p rt">Retry</button></div><div class="note err em"></div>`:""}${tech}`;
  const cp=pc.querySelector(".cp");if(cp)cp.onclick=()=>navigator.clipboard.writeText(fix.policy).then(()=>toast("Copied"));
  const rt=pc.querySelector(".rt");if(rt)rt.onclick=async()=>{try{rt.disabled=true;const n=await api(`/plans/${p.id}/retry`,{method:"POST"});$("#msgs").append(planEl(n.id));$("#msgs").scrollTop=1e9;rt.remove()}catch(e){rt.disabled=false;pc.querySelector(".em").textContent=e.message}}}
 

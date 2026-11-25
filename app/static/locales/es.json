@@ -249,5 +249,14 @@
  "login.password_rule": "Al menos 10 caracteres.",
  "login.workspace": "Nombre del espacio de trabajo (opcional)",
  "login.creating": "Creando tu cuenta…",
- "login.welcome": "Tu cuenta está lista. Te damos la bienvenida a Dora."
+ "login.welcome": "Tu cuenta está lista. Te damos la bienvenida a Dora.",
+ "step.access": "Comprobando el acceso a la nube…",
+ "step.inspect": "Revisando tu nube (solo lectura)…",
+ "step.projects": "Revisando tus proyectos…",
+ "step.design": "Diseñando tu infraestructura…",
+ "step.file": "Leyendo tu archivo…",
+ "step.remember": "Guardando tu preferencia…",
+ "step.search": "Buscando en conversaciones anteriores…",
+ "step.history": "Consultando tu historial de despliegues…",
+ "status.server_unreachable": "No se puede contactar con el servidor de Dora. Tu conexión parece estar bien; reintentando…"
 }

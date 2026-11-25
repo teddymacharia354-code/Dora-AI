@@ -52,7 +52,9 @@ app.mount("/static", StaticFiles(directory=_STATIC), name="static")
 
 
 @app.get("/health")
-def health():
+async def health():
+    # async: answered on the event loop, so it never waits for a threadpool slot behind slow sync endpoints
+    # (snapshot builds and cloud inspections run in the threadpool). It checks liveness, not the database.
     return {"ok": True}
 
 
