@@ -9,7 +9,9 @@ explicitly `unknown`.
 """
 import hashlib
 from datetime import timedelta
-from . import models
+from . import bindings, models
+from .actions import validate_actions
+from .planning import plan_digest
 
 SENSITIVE_PORTS = {22: "SSH", 3389: "RDP", 3306: "MySQL", 5432: "PostgreSQL", 1433: "SQL Server", 27017: "MongoDB",
                    6379: "Redis", 9200: "Elasticsearch", 5601: "Kibana", 2375: "Docker API", 23: "Telnet", 445: "SMB"}
@@ -209,3 +211,38 @@ def serialize(f: models.Finding, resource: models.InventoryResource | None = Non
             "last_seen": f.last_seen.isoformat(),
             "resource": {"name": resource.name, "type": resource.rtype, "region": resource.region,
                          "native_id": resource.native_id} if resource else None}
+
+
+class RemediationError(Exception):
+    def __init__(self, status: int, msg: str):
+        super().__init__(msg)
+        self.status = status
+
+
+def propose_remediation(db, user, f: models.Finding) -> models.Plan:
+    """Create a PROPOSED catalog-action plan from a finding. Shared by the web API and the agent tool. The plan is
+    bound (hash v2) to the finding's own account and its region; the caller cannot choose another target."""
+    if not f.remediation_action:
+        raise RemediationError(409, "no automated remediation for this rule; follow the written guidance")
+    if f.status != "open":
+        raise RemediationError(409, f"finding is {f.status}")
+    a = bindings.get_account(db, user, f.account_id)
+    if not a:
+        raise RemediationError(409, "remediation needs an active connected account you may use (demo data cannot run)")
+    try:
+        actions = validate_actions([f.remediation_action], a.provider)
+    except ValueError as e:
+        raise RemediationError(422, str(e))
+    p = models.Plan(org_id=user.org_id, account_id=a.id, created_by=user.id, title=f"Remediate: {f.title}"[:200],
+                    summary=f"{f.remediation}\n\nEvidence: {f.evidence}", actions=actions,
+                    risks=["Anything relying on the current exposure (for example public reads) will stop working."],
+                    needs_confirm=False, plan_hash="pending", status="proposed", provider=a.provider, region=a.region,
+                    hash_v=2, kind="actions")
+    db.add(p)
+    db.flush()
+    p.plan_hash = plan_digest(p)
+    f.plan_id = p.id
+    models.audit(db, user.org_id, user.id, "plan.proposed", plan_id=p.id, source="finding", finding_id=f.id,
+                 hash=p.plan_hash)
+    db.commit()
+    return p

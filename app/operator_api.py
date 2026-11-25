@@ -9,7 +9,6 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 from . import (approvals, auditchain, authcore, bindings, costs, demo, findings, incidents, inventory, models, policy,
                risk, tokens)
-from .actions import validate_actions
 from .config import settings
 from .db import get_db
 from .planning import plan_digest
@@ -305,29 +304,10 @@ def remediation_plan(fid: int, u: models.User = Depends(current_user), db: Sessi
     f = db.get(models.Finding, fid)
     if not f or f.org_id != u.org_id:
         raise HTTPException(404, "finding not found")
-    if not f.remediation_action:
-        raise HTTPException(409, "no automated remediation for this rule; follow the written guidance")
-    if f.status != "open":
-        raise HTTPException(409, f"finding is {f.status}")
-    a = bindings.get_account(db, u, f.account_id)
-    if not a:
-        raise HTTPException(409, "remediation needs an active connected account you may use (demo data cannot run)")
     try:
-        actions = validate_actions([f.remediation_action], a.provider)
-    except ValueError as e:
-        raise HTTPException(422, str(e))
-    p = models.Plan(org_id=u.org_id, account_id=a.id, created_by=u.id, title=f"Remediate: {f.title}"[:200],
-                    summary=f"{f.remediation}\n\nEvidence: {f.evidence}", actions=actions,
-                    risks=["Anything relying on the current exposure (for example public reads) will stop working."],
-                    needs_confirm=False, plan_hash="pending", status="proposed", provider=a.provider, region=a.region,
-                    hash_v=2, kind="actions")
-    db.add(p)
-    db.flush()
-    p.plan_hash = plan_digest(p)
-    f.plan_id = p.id
-    models.audit(db, u.org_id, u.id, "plan.proposed", plan_id=p.id, source="finding", finding_id=f.id,
-                 hash=p.plan_hash)
-    db.commit()
+        p = findings.propose_remediation(db, u, f)
+    except findings.RemediationError as e:
+        raise HTTPException(e.status, str(e))
     return {"plan_id": p.id, "status": p.status, "plan_hash": p.plan_hash,
             "note": "Proposed only. Review the plan and approve it under your environment policy."}
 
