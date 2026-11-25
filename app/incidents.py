@@ -29,9 +29,22 @@ RUNBOOKS = {
 }
 
 
+MAX_PAYLOAD_CHARS = 20000
+
+
 def _redact(obj):
-    s = json.dumps(obj, default=str)[:20000]
-    return json.loads(secretscan.redact(s)[0]) if s.startswith(("{", "[")) else {}
+    """Store a redacted copy of the alert payload, capped in size.
+
+    Oversized payloads are not cut mid-JSON (that would not parse); a redacted text excerpt is kept instead."""
+    s = json.dumps(obj, default=str)
+    if len(s) > MAX_PAYLOAD_CHARS:
+        return {"truncated": True, "original_chars": len(s), "excerpt": secretscan.redact(s[:MAX_PAYLOAD_CHARS])[0]}
+    red = secretscan.redact(s)[0]
+    try:
+        out = json.loads(red)
+    except ValueError:
+        return {"truncated": False, "excerpt": red}
+    return out if isinstance(out, (dict, list)) else {}
 
 
 def _sev(v) -> str:

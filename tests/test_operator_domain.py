@@ -264,6 +264,16 @@ def test_incident_dedupe_correlation_and_no_auto_resolve(env):
     assert incidents.serialize(inc)["autonomous_remediation"] is False
 
 
+def test_oversized_alert_payload_is_capped_not_crashing(env):
+    s, org, admin, other, acct = env
+    big = {"title": "disk full", "resource": "web-1", "token": "ghp_" + "b" * 36, "blob": "x" * 50000}
+    r = incidents.ingest(s, org.id, "generic", big)
+    stored = s.query(models.Alert).filter(models.Alert.incident_id == r[0]["incident_id"]).one().payload
+    assert stored["truncated"] is True and stored["original_chars"] > 50000
+    assert len(stored["excerpt"]) <= incidents.MAX_PAYLOAD_CHARS
+    assert "ghp_" + "b" * 36 not in json.dumps(stored)
+
+
 def test_incident_without_match_says_unknown_and_transitions(env):
     s, org, admin, other, acct = env
     r = incidents.ingest(s, org.id, "generic", {"title": "latency high"})
