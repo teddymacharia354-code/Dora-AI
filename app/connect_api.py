@@ -20,8 +20,9 @@ def _account(db, user, aid: int) -> models.CloudAccount:
 
 
 def _world_conv(db, user, cid: int) -> models.Conversation:
+    # The context is part of the identity of a chat: a chat from another organization is never readable here.
     c = db.get(models.Conversation, cid)
-    if not c or c.user_id != user.id or c.provider is None:
+    if not c or c.user_id != user.id or c.org_id != user.org_id or c.provider is None:
         raise HTTPException(404, {"code": "chat_not_found", "message": "That cloud chat was not found."})
     return c
 
@@ -115,6 +116,9 @@ class SetupIn(BaseModel):
 @router.post("/connections/{aid}/setup")
 def refresh_setup(aid: int, b: SetupIn, u: models.User = Depends(current_user), db: Session = Depends(get_db)):
     a = _account(db, u, aid)
+    contexts.require(db, u, "connect_cloud", org=a.org_id, workspace_id=a.workspace_id)
+    if not connections._owner_allowed(db, u, a):
+        raise HTTPException(404, {"code": "connection_not_found", "message": "That connection was not found."})
     meta = dict(a.connection_meta or {})
     for k, v in (b.values or {}).items():
         if k in ("project_id", "scope_type", "scope_id", "service_account", "project_number", "role_arn",
@@ -148,7 +152,7 @@ def verify_connection(aid: int, b: SetupIn, request: Request, u: models.User = D
 @router.get("/connections/{aid}")
 def connection_detail(aid: int, u: models.User = Depends(current_user), db: Session = Depends(get_db)):
     a = _account(db, u, aid)
-    if not (a.shared or a.owner_user_id in (None, u.id)):
+    if not connections._owner_allowed(db, u, a):
         raise HTTPException(404, {"code": "connection_not_found", "message": "That connection was not found."})
     return {"connection": connections._public_account(a), "setup": connections.setup_payload(a),
             "permission_summary": a.permission_meta or catalogs.summary(a.provider, a.permissions or []),
@@ -158,6 +162,8 @@ def connection_detail(aid: int, u: models.User = Depends(current_user), db: Sess
 @router.get("/connections/{aid}/template", response_class=PlainTextResponse)
 def connection_template(aid: int, u: models.User = Depends(current_user), db: Session = Depends(get_db)):
     a = _account(db, u, aid)
+    if not connections._owner_allowed(db, u, a):
+        raise HTTPException(404, {"code": "connection_not_found", "message": "That connection was not found."})
     setup = connections.setup_payload(a)
     if not setup.get("template"):
         raise HTTPException(404, {"code": "no_template", "message": "This connection method has no downloadable template."})
@@ -215,8 +221,17 @@ def new_world_chat(provider: str, b: WorldChatIn, u: models.User = Depends(curre
         acc = bindings.get_account(db, u, b.account_id)
         if not acc or acc.provider != provider:
             raise HTTPException(404, {"code": "account_not_usable", "message": "That account is not usable for this world."})
+        if b.workspace_id and not bindings.in_workspace(acc, b.workspace_id):
+            raise HTTPException(403, {"code": "account_not_in_workspace",
+                                      "message": "That cloud account belongs to a different workspace."})
     else:
-        acc = next((a for a in bindings.usable_accounts(db, u) if a.provider == provider), None)
+        pool = [a for a in bindings.usable_accounts(db, u) if a.provider == provider]
+        if b.workspace_id:
+            pool = [a for a in pool if bindings.in_workspace(a, b.workspace_id)]
+            if not pool:
+                raise HTTPException(409, {"code": "no_connection_in_workspace",
+                                          "message": f"No verified {LABELS[provider]} connection is available in that workspace."})
+        acc = pool[0] if pool else None
     if not acc:
         raise HTTPException(409, {"code": "no_connection",
                                   "message": f"Connect {LABELS[provider]} first, then start a chat in this world."})
@@ -289,6 +304,11 @@ def world_chat_send(cid: int, b: SendIn, u: models.User = Depends(current_user),
     c = _world_conv(db, u, cid)
     if c.workspace_id:
         contexts.require(db, u, "chat", org=u.org_id, workspace_id=c.workspace_id)
+        acc = db.get(models.CloudAccount, c.account_id) if c.account_id else None
+        if acc and not bindings.in_workspace(acc, c.workspace_id):
+            raise HTTPException(409, {"code": "account_not_in_workspace",
+                                      "message": "This chat's cloud account is not part of its workspace any more. "
+                                                 "Switch the account to continue."})
     atts = []
     for aid in b.attachment_ids[:10]:
         a = db.get(models.Attachment, aid)
@@ -319,6 +339,9 @@ def world_switch(cid: int, b: SwitchIn, u: models.User = Depends(current_user), 
             raise HTTPException(422, {"code": "wrong_provider",
                                       "message": f"This chat is in the {c.provider.upper()} world; choose a "
                                                  f"{c.provider.upper()} account."})
+        if not bindings.in_workspace(acc, b.workspace_id if b.workspace_id is not None else c.workspace_id):
+            raise HTTPException(403, {"code": "account_not_in_workspace",
+                                      "message": "That cloud account belongs to a different workspace."})
         try:
             bindings.switch(db, u, c, account_id=acc.id, region=b.region)
         except bindings.BindingError as e:

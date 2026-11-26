@@ -9,7 +9,8 @@ os.environ.setdefault("DATABASE_URL", "sqlite:///" + os.path.join(tempfile.mkdte
 import pytest
 from fastapi.testclient import TestClient
 
-from app import catalogs, cloud_chat, contexts, models
+from app import catalogs, cloud_chat, connections, contexts, models
+from app.security import create_token
 from app.config import settings
 from app.db import Base, SessionLocal, engine
 from app.main import app
@@ -194,6 +195,148 @@ def test_workspace_creation_does_not_fail(client):
     items = client.get(f"/api/orgs/{org_id}/workspaces", headers=auth(org["token"])).json()["items"]
     assert [w["name"] for w in items] == ["Production"]
     assert items[0]["members"][0]["role"] == "lead"
+
+
+def _workspace_org(org_id: int):
+    """An organization with a developer who leads a workspace, a workspace viewer, and the owner."""
+    with SessionLocal() as s:
+        owner = s.query(models.User).filter_by(email="ws-owner@example.com").one()
+        dev = models.User(email="ws-dev@example.com", password_hash="x", org_id=org_id, role="developer",
+                          email_verified=True)
+        viewer = models.User(email="ws-viewer@example.com", password_hash="x", org_id=org_id, role="viewer",
+                             email_verified=True)
+        s.add_all([dev, viewer])
+        s.flush()
+        s.add_all([models.Membership(user_id=dev.id, org_id=org_id, role="developer"),
+                   models.Membership(user_id=viewer.id, org_id=org_id, role="viewer")])
+        w = models.Workspace(org_id=org_id, name="Delivery", slug="delivery", created_by=owner.id)
+        s.add(w)
+        s.flush()
+        s.add_all([models.WorkspaceMember(workspace_id=w.id, user_id=dev.id, role="lead"),
+                   models.WorkspaceMember(workspace_id=w.id, user_id=viewer.id, role="viewer")])
+        s.commit()
+        return {"org": org_id, "workspace": w.id, "owner": owner.id, "dev": dev.id, "viewer": viewer.id,
+                "personal": owner.personal_org_id}
+
+
+def test_workspace_lead_keeps_lead_permissions(client):
+    t = register(client, "ws-owner@example.com")
+    org = client.post("/api/orgs", headers=auth(t), json={"name": "Workspace Co", "accept_terms": True}).json()
+    ids = _workspace_org(org["id"])
+    with SessionLocal() as s:
+        lead = contexts.effective(s, s.get(models.User, ids["dev"]), ids["org"], ids["workspace"])
+        viewer = contexts.effective(s, s.get(models.User, ids["viewer"]), ids["org"], ids["workspace"])
+    assert contexts.norm_workspace_role("lead") == "lead"
+    assert {"approve", "use_cloud", "connect_cloud", "chat"} <= set(lead["permissions"])
+    assert "approve" not in viewer["permissions"] and "use_cloud" not in viewer["permissions"]
+
+
+def test_workspace_lead_can_approve_but_viewer_cannot(client):
+    t = register(client, "ws-owner@example.com")
+    org = client.post("/api/orgs", headers=auth(t), json={"name": "Workspace Co", "accept_terms": True}).json()
+    ids = _workspace_org(org["id"])
+    with SessionLocal() as s:
+        acct = models.CloudAccount(org_id=ids["org"], provider="aws", name="Lead AWS", region="us-east-1",
+                                   provider_account_id="111111111111", owner_user_id=ids["dev"], shared=True,
+                                   connection_state="connected", creds_enc="x", workspace_id=ids["workspace"],
+                                   permissions=["ReadOnlyAccess"])
+        s.add(acct)
+        s.flush()
+        plan = models.Plan(org_id=ids["org"], created_by=ids["dev"], title="Lead plan", summary="", actions=[],
+                           risks=[], kind="actions", status="proposed", provider="aws", region="us-east-1",
+                           workspace_id=ids["workspace"], account_id=acct.id, plan_hash="not-the-digest")
+        s.add(plan)
+        s.commit()
+        pid = plan.id
+        dev = s.get(models.User, ids["dev"])
+        viewer = s.get(models.User, ids["viewer"])
+        assert contexts.can_approve(s, dev, plan)[0] is True
+        assert contexts.can_approve(s, viewer, plan)[0] is False
+    lead = client.post(f"/api/plans/{pid}/approve", headers=auth(create_token(ids["dev"], ids["org"])),
+                       json={"plan_hash": "not-the-digest"})
+    assert lead.status_code != 403, lead.text
+    denied = client.post(f"/api/plans/{pid}/approve", headers=auth(create_token(ids["viewer"], ids["org"])),
+                         json={"plan_hash": "not-the-digest"})
+    assert denied.status_code == 403
+
+
+def test_workspace_membership_limits_cloud_connections(client):
+    t = register(client, "ws-owner@example.com")
+    org = client.post("/api/orgs", headers=auth(t), json={"name": "Workspace Co", "accept_terms": True}).json()
+    ids = _workspace_org(org["id"])
+    body = {"provider": "aws", "method": "fast", "name": "Workspace AWS", "permissions": ["ReadOnlyAccess"],
+            "workspace_id": ids["workspace"]}
+    viewer = client.post("/api/connections", headers=auth(create_token(ids["viewer"], ids["org"])), json=body)
+    assert viewer.status_code == 403 and viewer.json()["detail"]["code"] == "forbidden"
+    lead = client.post("/api/connections", headers=auth(create_token(ids["dev"], ids["org"])), json=body)
+    assert lead.status_code == 200, lead.text
+    assert lead.json()["connection"]["workspace_id"] == ids["workspace"]
+
+
+def test_connection_setup_cannot_be_edited_by_a_viewer(client):
+    t = register(client, "ws-owner@example.com")
+    org = client.post("/api/orgs", headers=auth(t), json={"name": "Workspace Co", "accept_terms": True}).json()
+    ids = _workspace_org(org["id"])
+    with SessionLocal() as s:
+        a = models.CloudAccount(org_id=ids["org"], provider="aws", name="Shared AWS", region="us-east-1",
+                                owner_user_id=ids["owner"], shared=True, connection_state="connecting",
+                                permissions=["ReadOnlyAccess"], connection_meta={"external_id": "dora-test"})
+        s.add(a)
+        s.commit()
+        aid = a.id
+    r = client.post(f"/api/connections/{aid}/setup", headers=auth(create_token(ids["viewer"], ids["org"])),
+                    json={"values": {"role_arn": "arn:aws:iam::111111111111:role/Hijacked"}})
+    assert r.status_code == 403
+    ok = client.post(f"/api/connections/{aid}/setup", headers=auth(create_token(ids["owner"], ids["org"])),
+                     json={"values": {"role_arn": "arn:aws:iam::111111111111:role/DoraConnection"}})
+    assert ok.status_code == 200
+
+
+def test_chats_are_isolated_between_contexts(client):
+    t = register(client, "ws-owner@example.com")
+    org = client.post("/api/orgs", headers=auth(t), json={"name": "Workspace Co", "accept_terms": True}).json()
+    ids = _workspace_org(org["id"])
+    with SessionLocal() as s:
+        c = models.Conversation(org_id=ids["org"], user_id=ids["owner"], provider="aws", title="Org chat")
+        s.add(c)
+        s.commit()
+        cid = c.id
+    org_token = create_token(ids["owner"], ids["org"])
+    personal_token = create_token(ids["owner"], ids["personal"])
+    assert client.get(f"/api/worlds/chats/{cid}", headers=auth(org_token)).status_code == 200
+    assert client.get(f"/api/worlds/chats/{cid}", headers=auth(personal_token)).status_code == 404
+    assert client.get(f"/api/chats/{cid}", headers=auth(personal_token)).status_code == 404
+    listed = client.get("/api/chats", headers=auth(personal_token)).json()
+    assert cid not in [x["id"] for x in listed["chats"]]
+
+
+def test_audit_detail_is_redacted_for_viewers(client):
+    t = register(client, "ws-owner@example.com")
+    org = client.post("/api/orgs", headers=auth(t), json={"name": "Workspace Co", "accept_terms": True}).json()
+    ids = _workspace_org(org["id"])
+    with SessionLocal() as s:
+        s.add(models.Audit(org_id=ids["org"], user_id=ids["owner"], event="cloud.connected",
+                           detail={"role_arn": "arn:aws:iam::111111111111:role/Dora", "outcome": "recorded"}))
+        s.commit()
+    visible = client.get("/api/audit", headers=auth(create_token(ids["viewer"], ids["org"]))).json()
+    row = next(x for x in visible if x["event"] == "cloud.connected")
+    assert "role_arn" not in row["detail"] and row["user_id"] is None
+    full = client.get("/api/audit", headers=auth(create_token(ids["owner"], ids["org"]))).json()
+    row = next(x for x in full if x["event"] == "cloud.connected")
+    assert row["detail"]["role_arn"].startswith("arn:aws:iam::")
+
+
+def test_verification_reports_identity_and_permissions_separately():
+    ok = connections._permission_report("aws", ["ReadOnlyAccess"], level="attached_policies", checked=["ReadOnlyAccess"])
+    assert ok["identity_verified"] is True and ok["permissions_verified"] is True
+    assert ok["checked"] == ["ReadOnlyAccess"] and ok["selected"] == 1
+    unknown = connections._all_unverified("aws", ["ReadOnlyAccess"], "identity_only", "iam_policy_inspection_failed")
+    assert unknown["identity_verified"] is True and unknown["permissions_verified"] is False
+    assert unknown["unverified"] == ["ReadOnlyAccess"]
+    partial = connections._gcp_report(["roles/viewer", "roles/cloudsql.viewer"],
+                                      ["roles/viewer", "roles/cloudsql.viewer"], True, [])
+    assert partial["checked"] == ["roles/viewer"] and partial["unverified"] == ["roles/cloudsql.viewer"]
+    assert partial["permissions_verified"] is False
 
 
 def test_console_and_terms_pages_are_served(client):

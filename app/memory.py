@@ -143,14 +143,15 @@ def search(db, user, q: str, limit: int = 8, account_ids: list[int] | None = Non
     pat = like_pattern(q)
     C, M, R, Mem = models.Conversation, models.Message, models.Resource, models.Memory
     chats, seen = [], set()
-    for c in (db.query(C).filter(C.user_id == user.id, C.archived.is_(False),
+    for c in (db.query(C).filter(C.user_id == user.id, C.org_id == user.org_id, C.archived.is_(False),
                                  or_(C.title.ilike(pat, escape="\\"), C.summary.ilike(pat, escape="\\")))
               .order_by(C.updated.desc()).limit(limit).all()):
         seen.add(c.id)
         chats.append({"id": c.id, "title": c.title or "New chat", "snippet": snippet(c.title if q.lower() in (c.title or "").lower() else c.summary, q)})
     if len(chats) < limit:
         rows = (db.query(M, C).join(C, C.id == M.conversation_id)
-                .filter(C.user_id == user.id, C.archived.is_(False), M.content.ilike(pat, escape="\\"))
+                .filter(C.user_id == user.id, C.org_id == user.org_id, C.archived.is_(False),
+                        M.content.ilike(pat, escape="\\"))
                 .order_by(M.id.desc()).limit(limit * 3).all())
         for m, c in rows:
             if c.id not in seen and len(chats) < limit:

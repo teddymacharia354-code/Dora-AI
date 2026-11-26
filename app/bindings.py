@@ -19,6 +19,13 @@ def can_use(user, acct) -> bool:
     return bool(acct.shared or acct.owner_user_id is None or acct.owner_user_id == user.id)
 
 
+def in_workspace(acct, workspace_id) -> bool:
+    """A workspace-scoped account may only be used from that workspace; organization-wide accounts fit anywhere."""
+    if workspace_id is None:
+        return True
+    return getattr(acct, "workspace_id", None) in (None, int(workspace_id))
+
+
 def usable_accounts(db, user) -> list:
     rows = db.query(models.CloudAccount).filter_by(org_id=user.org_id, status="active").order_by(models.CloudAccount.id).all()
     return [a for a in rows if can_use(user, a)]

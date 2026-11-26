@@ -115,7 +115,7 @@ def normalize_args(name: str, args: dict) -> dict:
 # ---------- one chat turn = start -> (tool)* -> finish ----------
 def _conv(db, u, cid) -> models.Conversation:
     conv = db.get(models.Conversation, cid) if cid else None
-    if not conv or conv.user_id != u.id:
+    if not conv or conv.user_id != u.id or conv.org_id != u.org_id:
         raise err(404, "conversation_not_found", "conversation not found")
     return conv
 

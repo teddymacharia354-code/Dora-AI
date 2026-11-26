@@ -17,6 +17,11 @@ from . import models
 ROLES = ("owner", "admin", "developer", "viewer")
 LEGACY_ROLE = {"member": "developer"}  # old rows used admin|member
 
+# Workspaces have their own role vocabulary. They must never be normalized with the organization roles: doing so
+# turned a workspace lead into a viewer and silently removed approve, use_cloud and connect_cloud.
+WORKSPACE_ROLES = ("lead", "developer", "viewer")
+WORKSPACE_LEGACY_ROLE = {"owner": "lead", "admin": "lead", "member": "developer"}
+
 # Organization-level role capabilities. Owner is the accountable owner created with the organization.
 ROLE_PERMS = {
     "owner": {"view", "chat", "use_cloud", "connect_cloud", "approve", "approve_production", "manage_members",
@@ -78,6 +83,13 @@ class ContextError(HTTPException):
 def norm_role(role: str | None) -> str:
     r = (role or "").strip().lower()
     return LEGACY_ROLE.get(r, r if r in ROLES else "viewer")
+
+
+def norm_workspace_role(role: str | None) -> str:
+    r = (role or "").strip().lower()
+    if r in WORKSPACE_ROLES:
+        return r
+    return WORKSPACE_LEGACY_ROLE.get(r, "viewer")
 
 
 def org_id(user) -> int:
@@ -160,6 +172,11 @@ def workspace(db: Session, user, workspace_id: int, *, org: int | None = None) -
     return w
 
 
+def workspace_role(db: Session, user, workspace_id: int) -> str | None:
+    wm = db.query(models.WorkspaceMember).filter_by(workspace_id=int(workspace_id), user_id=user.id).first()
+    return norm_workspace_role(wm.role) if wm else None
+
+
 def can_see_workspace(db: Session, user, w: models.Workspace) -> bool:
     if w.org_id not in {m.org_id for m in db.query(models.Membership).filter_by(user_id=user.id, status="active")} \
             and w.org_id != org_id(user):
@@ -183,9 +200,12 @@ def effective(db: Session, user, org: int | None = None, workspace_id: int | Non
     if org_obj and org_obj.is_personal:
         perms |= ROLE_PERMS["owner"]  # you are always the owner of your personal context
     if workspace_id:
-        wm = db.query(models.WorkspaceMember).filter_by(workspace_id=int(workspace_id), user_id=user.id).first()
+        w = db.get(models.Workspace, int(workspace_id))
+        if not w or w.org_id != org:
+            raise ContextError(404, "workspace_not_found", "That workspace is not available.")
+        wm = db.query(models.WorkspaceMember).filter_by(workspace_id=w.id, user_id=user.id).first()
         if wm:
-            perms &= set(WORKSPACE_ROLE_PERMS.get(norm_role(wm.role), WORKSPACE_ROLE_PERMS["viewer"]))
+            perms &= set(WORKSPACE_ROLE_PERMS.get(norm_workspace_role(wm.role), WORKSPACE_ROLE_PERMS["viewer"]))
             perms |= {"view", "chat"}
         elif role not in ("owner", "admin"):
             perms &= {"view", "chat", "manage_files", "manage_memory"}
@@ -218,7 +238,10 @@ def require(db: Session, user, perm: str, *, org: int | None = None, workspace_i
 
 def can_approve(db: Session, user, plan) -> tuple[bool, str]:
     """Approval is separate from proposing. Production adds its own restriction."""
-    e = effective(db, user, plan.org_id, plan.workspace_id)
+    try:
+        e = effective(db, user, plan.org_id, plan.workspace_id)
+    except ContextError:
+        return False, "This plan's workspace is no longer available."
     if "approve" not in e["permissions"]:
         return False, "Only an admin, owner or workspace lead can approve plans."
     if plan.workspace_id:

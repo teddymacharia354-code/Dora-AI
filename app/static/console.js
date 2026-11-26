@@ -312,6 +312,10 @@ async function pageClouds() {
           <span class="tag">${esc(a.connection_method)}</span></div>
         <div class="sm mut">${esc(a.provider_account_id || "identifier pending")}${a.region ? " · " + esc(a.region) : ""}</div>
         <div class="sm" style="margin:6px 0">${esc((a.permission_summary || "No permission summary").slice(0, 220))}</div>
+        ${a.permission_verification ? `<div class="sm ${a.permission_verification.permissions_verified ? "" : "mut"}">
+          ${a.permission_verification.permissions_verified
+            ? `<span class="dot ok"></span>Permissions verified (${esc(a.permission_verification.level)})`
+            : `<span class="dot warn"></span>Identity verified · permissions not fully verified`}</div>` : ""}
         <div class="row" style="gap:6px;margin-top:6px">
           ${a.connection_state === "connected" ? `<a class="btn sm2 p" href="#/world/${a.provider}">Enter ${esc(LBL[a.provider])} chat</a>` : `<a class="btn sm2 p" href="#/connect/${a.provider}?resume=${a.id}">Finish setup</a>`}
           <button class="btn sm2" data-perm="${a.id}">View permissions</button>
@@ -331,6 +335,11 @@ async function pageClouds() {
       <div class="row">${(r.connection.permissions || []).map((k) => `<span class="chip">${esc(k)}</span>`).join("")}</div>
       <table class="t" style="margin-top:10px"><tr><td class="mut">Method</td><td>${esc(r.connection.connection_method)}</td></tr>
       <tr><td class="mut">Verified</td><td>${esc(r.connection.verified_at ? new Date(r.connection.verified_at).toLocaleString() : "not verified")}</td></tr>
+      ${r.connection.permission_verification ? `<tr><td class="mut">Identity</td><td>${r.connection.permission_verification.identity_verified ? "Verified with the provider" : "Not verified"}</td></tr>
+      <tr><td class="mut">Permissions</td><td>${r.connection.permission_verification.permissions_verified
+        ? `Verified (${esc(r.connection.permission_verification.level)}, ${r.connection.permission_verification.checked.length} of ${r.connection.permission_verification.selected})`
+        : `Not fully verified (${r.connection.permission_verification.checked.length} of ${r.connection.permission_verification.selected} checked)`}</td></tr>
+      ${r.connection.permission_verification.reason ? `<tr><td class="mut">Why</td><td>${esc(r.connection.permission_verification.reason)}${r.connection.permission_verification.note ? " — " + esc(r.connection.permission_verification.note) : ""}</td></tr>` : ""}` : ""}
       <tr><td class="mut">Catalog version</td><td>${esc((s.catalog_version) || "—")}</td></tr></table>
       <div class="row" style="margin-top:12px"><button class="btn" data-close>Close</button></div>`);
   }));
@@ -506,7 +515,9 @@ async function pageConnect(provider) {
       try {
         const r = await api("/connections/" + S.connection.id + "/verify", { method: "POST", body });
         S.connection = r.connection; S.setup = r.setup;
-        toast("Verified — " + (LBL[provider] || provider) + " connected");
+        const pv = r.connection && r.connection.permission_verification;
+        toast("Verified — " + (LBL[provider] || provider) + " connected" +
+          (pv && !pv.permissions_verified ? " · permissions not fully verified" : ""), 6000);
         await refreshWorlds();
         go("#/clouds");
       } catch (e) { $("#verr").textContent = errText(e); btn.disabled = false; btn.textContent = "Verify connection"; }

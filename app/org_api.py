@@ -918,6 +918,8 @@ def get_policies(org_id: int, workspace_id: int | None = None, u: models.User = 
                  db: Session = Depends(get_db)):
     org = _org(db, u, org_id)
     contexts.require(db, u, "view", org=org.id)
+    if workspace_id:
+        contexts.workspace(db, u, workspace_id, org=org.id)
     merged = contexts.policies(db, org.id, workspace_id)
     rows = db.query(models.Policy).filter_by(org_id=org.id, workspace_id=workspace_id).all()
     overridden = {r.key: r.value.get("value") for r in rows if isinstance(r.value, dict)}
@@ -973,6 +975,8 @@ def effective_perms(org_id: int, workspace_id: int | None = None, user_id: int |
         target = db.get(models.User, user_id)
         if not target:
             raise HTTPException(404, {"code": "member_not_found", "message": "That member was not found."})
+    if workspace_id:
+        contexts.workspace(db, u, workspace_id, org=org.id)
     return contexts.effective(db, target, org.id, workspace_id)
 
 

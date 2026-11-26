@@ -69,6 +69,37 @@ def _policy_arns(keys) -> list[str]:
     return [e["identifier"] for e in catalogs.selections("aws", keys)]
 
 
+def _permission_report(provider: str, keys, *, level: str, checked=(), unverified=(), reason: str = "",
+                       note: str = "", verified: bool | None = None) -> dict:
+    """Identity verification and permission verification are different facts, so they are reported separately.
+
+    ``identity_verified`` means the provider accepted the identity Dora will use. ``permissions_verified`` means the
+    complete selected set was actually inspected and found granted. ``level`` says how deep that inspection went:
+    attached policies / probed IAM permissions / role assignments / none.
+    """
+    entries = catalogs.selections(provider, keys)
+    checked_set, unverified_set = set(checked), set(unverified)
+    total = len(entries)
+    if verified is None:
+        verified = bool(total) and checked_set == {e["key"] for e in entries} and not unverified_set
+    return {"identity_verified": True, "permissions_verified": verified, "level": level,
+            "method": level, "selected": total, "checked": sorted(checked_set),
+            "unverified": sorted(unverified_set), "reason": reason, "note": note,
+            "catalog_version": catalogs.CATALOG_VERSION, "at": models.now().isoformat()}
+
+
+def _all_unverified(provider: str, keys, level: str, reason: str, note: str = "") -> dict:
+    return _permission_report(provider, keys, level=level, unverified=[e["key"] for e in catalogs.selections(provider, keys)],
+                              reason=reason, note=note)
+
+
+def _owner_allowed(db, user, a: models.CloudAccount) -> bool:
+    """Private connections belong to the person who created them; shared ones are managed by the organization."""
+    if a.shared or a.owner_user_id in (None, user.id):
+        return True
+    return contexts.role_of(db, user, a.org_id) in ("owner", "admin")
+
+
 def aws_fast_template(keys, ext_id: str, region: str = "us-east-1") -> str:
     """The CloudFormation stack the customer reviews and deploys. Nothing here is applied by Dora."""
     arns = "\n".join(f"        - {a}" for a in _policy_arns(keys)) or "        - arn:aws:iam::aws:policy/ReadOnlyAccess"
@@ -179,6 +210,7 @@ def _public_account(a: models.CloudAccount) -> dict:
             "connection_state": state_of(a), "connection_method": a.connection_method,
             "permissions": a.permissions or [], "permission_summary": a.permission_summary,
             "permission_meta": a.permission_meta or {}, "scope": a.scope or {},
+            "permission_verification": (a.permission_meta or {}).get("verification"),
             "verified_at": a.verified_at.isoformat() if a.verified_at else None,
             "verified_identity": a.verified_identity or {}, "last_checked": a.last_checked.isoformat() if a.last_checked else None,
             "owner_user_id": a.owner_user_id, "shared": a.shared, "workspace_id": a.workspace_id,
@@ -333,8 +365,12 @@ def _verify_aws(a: models.CloudAccount, values: dict) -> dict:
         if not ok:
             raise ConnectionError(409, "verification_failed", "No account in scope could assume the Dora role. "
                                  "Check the StackSet deployment and the ExternalId.")
+        report = _all_unverified(
+            "aws", a.permissions or [], "identity_only", "organization_role_policies_not_inspected",
+            "Each account's role was assumed, but the attached policies were not read for an organization connection.")
         return {"accounts": results, "provider_account_id": ok[0]["account"], "region": region,
-                "permissions_checked": False, "identity": {"accounts": [r["account"] for r in ok]},
+                "permissions_checked": False, "permission_verification": report,
+                "identity": {"accounts": [r["account"] for r in ok]},
                 "creds": {"role_arn": role if role.startswith("arn:") else ok[0]["role_arn"],
                           "external_id": ext, "region": region}, "group": True}
     if not role_arn or not role_arn.startswith("arn:aws:iam::"):
@@ -360,7 +396,12 @@ def _verify_aws(a: models.CloudAccount, values: dict) -> dict:
                                   "The role's trust policy does not match Dora's OIDC issuer and audience. "
                                   "Use the trust policy from the setup instructions.")
         account = role_arn.split(":")[4]
+        report = _all_unverified(
+            "aws", a.permissions or [], "trust_only", "federated_trust_not_assumed",
+            "The role's trust policy matches Dora's OIDC issuer, but Dora cannot assume it without a request token, "
+            "so the attached policies were not inspected.")
         return {"provider_account_id": account, "region": region, "permissions_checked": False,
+                "permission_verification": report,
                 "identity": {"role": role_arn, "trust": "validated", "long_lived_keys_stored": False},
                 "creds": {"role_arn": role_arn, "external_id": ext, "region": region}}
     # Fast Connect
@@ -374,19 +415,31 @@ def _verify_aws(a: models.CloudAccount, values: dict) -> dict:
     s = boto3.Session(aws_access_key_id=creds["access_key_id"], aws_secret_access_key=creds["secret_access_key"],
                       aws_session_token=creds["session_token"], region_name=region)
     ident = s.client("sts").get_caller_identity()
-    missing, checked = [], False
+    entries = catalogs.selections("aws", a.permissions or [])
     try:
         attached = {p["PolicyArn"] for p in s.client("iam").list_attached_role_policies(
             RoleName=role_arn.split("/")[-1]).get("AttachedPolicies", [])}
         missing = [p for p in _policy_arns(a.permissions or []) if p not in attached]
-        checked = True
     except Exception:
-        pass  # reading IAM policy is optional; identity is still verified
+        # The identity is verified, but the permission set is not. Say so instead of implying it was checked.
+        report = _all_unverified(
+            "aws", a.permissions or [], "identity_only", "iam_policy_inspection_failed",
+            "The role was assumed, but its attached policies could not be read, so the selected permissions "
+            "were not verified.")
+        return {"provider_account_id": ident["Account"], "region": region, "permissions_checked": False,
+                "permission_verification": report,
+                "identity": {"arn": ident["Arn"], "account": ident["Account"]},
+                "creds": {"role_arn": role_arn, "external_id": ext, "region": region}}
     if missing:
         raise ConnectionError(409, "permissions_incomplete",
                               "The role is reachable, but these selected policies are not attached: "
                               + ", ".join(x.split("/")[-1] for x in missing))
-    return {"provider_account_id": ident["Account"], "region": region, "permissions_checked": checked,
+    report = _permission_report(
+        "aws", a.permissions or [], level="attached_policies", checked=[e["key"] for e in entries],
+        note="Attached managed policies were confirmed on the role. Effective actions can still be denied by "
+             "other policies in the account.")
+    return {"provider_account_id": ident["Account"], "region": region,
+            "permissions_checked": report["permissions_verified"], "permission_verification": report,
             "identity": {"arn": ident["Arn"], "account": ident["Account"]},
             "creds": {"role_arn": role_arn, "external_id": ext, "region": region}}
 
@@ -414,6 +467,32 @@ def _gcp_probe(project: str, token: str, roles) -> tuple[bool, list]:
         return False, perms
 
 
+def _gcp_sa_token(info: dict) -> str | None:
+    """A short-lived token for a service-account key, used only to probe permissions once."""
+    try:
+        from google.oauth2 import service_account
+        from google.auth.transport.requests import Request
+        cr = service_account.Credentials.from_service_account_info(
+            info, scopes=["https://www.googleapis.com/auth/cloud-platform"])
+        cr.refresh(Request())
+        return cr.token
+    except Exception:
+        return None
+
+
+def _gcp_report(keys, roles, probe_ran: bool, missing_perms: list, reason: str = "") -> dict:
+    mapped = [e["key"] for e in catalogs.selections("gcp", keys) if e["identifier"] in GCP_PROBE]
+    unmapped = [e["key"] for e in catalogs.selections("gcp", keys) if e["identifier"] not in GCP_PROBE]
+    if not probe_ran:
+        return _all_unverified("gcp", keys, "identity_only", reason or "permission_probe_failed",
+                               "The identity was verified, but the selected roles were not probed.")
+    note = "testIamPermissions was used on a representative permission for each selected role."
+    if unmapped:
+        note += " Roles without a probe mapping were not checked."
+    return _permission_report("gcp", keys, level="iam_permissions", checked=mapped, unverified=unmapped,
+                              reason="no_probe_for_selected_roles" if unmapped else "", note=note)
+
+
 def _verify_gcp(a: models.CloudAccount, values: dict) -> dict:
     keys = a.permissions or []
     roles = [e["identifier"] for e in catalogs.selections("gcp", keys)]
@@ -430,7 +509,16 @@ def _verify_gcp(a: models.CloudAccount, values: dict) -> dict:
         except Exception as e:
             raise ConnectionError(409, "verification_failed", f"Google Cloud rejected that key: {type(e).__name__}.")
         project = ident["project_id"]
-        return {"provider_account_id": project, "region": "global", "permissions_checked": False,
+        token = _gcp_sa_token(info)
+        probe_ran, missing = _gcp_probe(project, token, roles) if token else (False, [])
+        missing_roles = [r for r in roles if GCP_PROBE.get(r) in set(missing)]
+        if probe_ran and missing_roles:
+            raise ConnectionError(409, "permissions_incomplete",
+                                  "The service account is valid but these selected roles are not granted: "
+                                  + ", ".join(missing_roles[:6]))
+        report = _gcp_report(keys, roles, probe_ran, missing)
+        return {"provider_account_id": project, "region": "global",
+                "permissions_checked": report["permissions_verified"], "permission_verification": report,
                 "identity": {"project_id": project, "service_account": ident["client_email"]},
                 "creds": {"service_account_info": info},
                 "note": "The key was validated against Google Cloud and is stored encrypted for this connection."}
@@ -441,10 +529,14 @@ def _verify_gcp(a: models.CloudAccount, values: dict) -> dict:
                               "Secure Connect verifies with a one-time access token and stores no key. "
                               "Run `gcloud auth print-access-token` and paste it in the verification field.")
     checked, missing = _gcp_probe(project, token, roles)
-    if checked and missing:
+    missing_roles = [r for r in roles if GCP_PROBE.get(r) in set(missing)]
+    if checked and missing_roles:
         raise ConnectionError(409, "permissions_incomplete",
-                              "The identity can reach the project but is missing: " + ", ".join(missing[:6]))
-    return {"provider_account_id": project, "region": "global", "permissions_checked": checked,
+                              "The identity can reach the project but these selected roles are not granted: "
+                              + ", ".join(missing_roles[:6]))
+    report = _gcp_report(keys, roles, checked, missing)
+    return {"provider_account_id": project, "region": "global", "permissions_checked": report["permissions_verified"],
+            "permission_verification": report,
             "identity": {"project_id": project, "service_account": _clean(values.get("service_account")),
                          "federation": a.connection_method},
             "creds": {"project_id": project, "federated": True, "service_account": _clean(values.get("service_account"))},
@@ -459,6 +551,22 @@ def _azure_token(tenant: str, client: str, secret: str) -> str:
     if r.status_code != 200:
         raise ConnectionError(409, "verification_failed", "Microsoft Entra rejected those credentials.")
     return r.json()["access_token"]
+
+
+def _azure_role_assignments(token: str, sub: str) -> tuple[bool, set, str]:
+    """Read the subscription's role assignments. Presence of a role definition is checked; the assignment target is not."""
+    import requests
+    try:
+        r = requests.get(
+            f"https://management.azure.com/subscriptions/{sub}/providers/Microsoft.Authorization/roleAssignments",
+            params={"api-version": "2022-04-01"}, headers={"Authorization": f"Bearer {token}"}, timeout=20)
+        if r.status_code != 200:
+            return False, set(), f"role_assignment_read_failed_{r.status_code}"
+        ids = {str((x.get("properties") or {}).get("roleDefinitionId", "")).rstrip("/").split("/")[-1].lower()
+               for x in r.json().get("value", [])}
+        return True, ids, ""
+    except Exception as e:
+        return False, set(), f"role_assignment_read_failed_{type(e).__name__}"
 
 
 def _verify_azure(a: models.CloudAccount, values: dict) -> dict:
@@ -486,7 +594,23 @@ def _verify_azure(a: models.CloudAccount, values: dict) -> dict:
     if r.status_code != 200:
         raise ConnectionError(409, "verification_failed", "Azure did not allow reading that subscription with this identity.")
     data = r.json()
-    return {"provider_account_id": sub, "region": "global", "permissions_checked": False,
+    entries = catalogs.selections("azure", a.permissions or [])
+    listed, assigned, reason = _azure_role_assignments(token, sub)
+    if listed:
+        found = [e["key"] for e in entries if e["identifier"].lower() in assigned]
+        missing = [e for e in entries if e["identifier"].lower() not in assigned]
+        report = _permission_report(
+            "azure", a.permissions or [], level="role_assignments", checked=found,
+            unverified=[e["key"] for e in missing], verified=False,
+            reason="role_not_assigned_at_subscription" if missing else "assignment_principal_not_verified",
+            note="Role assignments at the subscription scope were read. Dora does not verify that each assignment "
+                 "targets this service principal, and assignments inherited from a management group are not listed.")
+    else:
+        report = _all_unverified("azure", a.permissions or [], "identity_only", reason,
+                                 "The subscription is readable, but its role assignments could not be read, so the "
+                                 "selected roles were not verified.")
+    return {"provider_account_id": sub, "region": "global",
+            "permissions_checked": report["permissions_verified"], "permission_verification": report,
             "identity": {"subscription": data.get("displayName", ""), "subscription_id": sub,
                          "tenant_id": tenant, "state": data.get("state", "")},
             "creds": creds}
@@ -496,7 +620,9 @@ def verify(db, user, a: models.CloudAccount, values: dict | None = None, request
     values = dict(values or {})
     if not user.email_verified:
         raise ConnectionError(403, "email_not_verified", "Verify your email before connecting a cloud account.")
-    contexts.require(db, user, "connect_cloud", org=a.org_id)
+    contexts.require(db, user, "connect_cloud", org=a.org_id, workspace_id=a.workspace_id)
+    if not _owner_allowed(db, user, a):
+        raise ConnectionError(404, "connection_not_found", "That connection was not found.")
     if state_of(a) == "revoked":
         raise ConnectionError(409, "revoked", "This connection was revoked. Create a new connection instead.")
     try:
@@ -519,11 +645,17 @@ def verify(db, user, a: models.CloudAccount, values: dict | None = None, request
     meta = dict(a.connection_meta or {})
     meta.update({k: v for k, v in values.items() if k in ("role_arn", "project_id", "scope_type", "scope_id",
                                                           "service_account", "project_number") and v})
-    meta["permissions_checked"] = bool(result.get("permissions_checked"))
+    report = result.get("permission_verification") or _all_unverified(
+        a.provider, a.permissions or [], "identity_only", "not_reported",
+        "This verification path did not report on permissions.")
+    meta["permissions_checked"] = bool(report["permissions_verified"])
+    meta["permissions_verified"] = bool(report["permissions_verified"])
+    meta["permission_verification"] = report
     meta["verified_with"] = "provider_api"
     if result.get("note"):
         meta["verification_note"] = result["note"]
     a.connection_meta = meta
+    a.permission_meta = {**(a.permission_meta or {}), "verification": report}
     scope = dict(a.scope or {})
     if result.get("accounts"):
         scope["accounts"] = [r["account"] for r in result["accounts"]]
@@ -531,7 +663,8 @@ def verify(db, user, a: models.CloudAccount, values: dict | None = None, request
         scope["group_only"] = True
     a.scope = scope
     models.audit(db, a.org_id, user.id, "cloud.connected", account_id=a.id, provider=a.provider,
-                 account=a.provider_account_id, method=a.connection_method)
+                 account=a.provider_account_id, method=a.connection_method,
+                 permissions_verified=bool(report["permissions_verified"]))
     db.commit()
     if result.get("group"):
         _materialize_children(db, user, a, result)
@@ -571,7 +704,9 @@ def _materialize_children(db, user, parent: models.CloudAccount, result: dict):
 
 def disconnect(db, user, a: models.CloudAccount) -> dict:
     """Stop using the connection. The cloud-side role/trust is untouched and the UI says so."""
-    contexts.require(db, user, "connect_cloud", org=a.org_id)
+    contexts.require(db, user, "connect_cloud", org=a.org_id, workspace_id=a.workspace_id)
+    if not _owner_allowed(db, user, a):
+        raise ConnectionError(404, "connection_not_found", "That connection was not found.")
     a.connection_state = "disconnected"
     models.audit(db, a.org_id, user.id, "cloud.disconnected", account_id=a.id, provider=a.provider)
     db.commit()
@@ -586,7 +721,9 @@ def disconnect(db, user, a: models.CloudAccount) -> dict:
 
 def revoke(db, user, a: models.CloudAccount) -> dict:
     """Invalidate the access mechanism Dora holds. Never claims cloud-side removal that did not happen."""
-    contexts.require(db, user, "connect_cloud", org=a.org_id)
+    contexts.require(db, user, "connect_cloud", org=a.org_id, workspace_id=a.workspace_id)
+    if not _owner_allowed(db, user, a):
+        raise ConnectionError(404, "connection_not_found", "That connection was not found.")
     a.creds_enc = None
     a.status = "revoked"
     a.connection_state = "revoked"
@@ -620,7 +757,7 @@ def create(db, user, *, provider: str, method: str, name: str, permissions, regi
         raise ConnectionError(422, "unknown_method", "Choose Fast, Secure or Organization Connect.")
     if not contexts.provider_allowed(db, user.org_id, provider):
         raise ConnectionError(403, "provider_not_allowed", "This organization does not allow that cloud provider.")
-    contexts.require(db, user, "connect_cloud")
+    contexts.require(db, user, "connect_cloud", workspace_id=(scope or {}).get("workspace_id"))
     if not user.email_verified:
         raise ConnectionError(403, "email_not_verified", "Verify your email before connecting a cloud account.")
     p = contexts.policies(db, user.org_id)

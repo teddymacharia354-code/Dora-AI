@@ -29,6 +29,25 @@ conversation app at `/` is unchanged apart from a console and Terms link in the 
 - `tests/test_console.py` covers catalogs, summaries, Terms, contexts, invitation lifecycle, elevated permissions,
   world guards, the cross-cloud guard and policy enforcement.
 
+## Authorization audit and verification honesty
+- Fixed: workspace roles were normalized with the organization roles, so a workspace `lead` became `viewer` and lost
+  `approve`, `use_cloud`, `connect_cloud`, `manage_files` and `manage_memory`. Workspace roles now use their own
+  vocabulary (`norm_workspace_role`), and plan approval no longer requires an organization admin, so a workspace lead
+  can actually approve.
+- Endpoint enforcement (previously calculated but not applied everywhere): connection setup could be edited by any
+  member, private connections could be verified/revoked by other members, templates were downloadable by any member,
+  chat reads crossed contexts, `tf/propose` ignored account sharing, the legacy `/api/audit` skipped redaction, and
+  job logs were readable by viewers. Each now checks the effective permission and account ownership.
+- Workspace scoping: creating a connection in a workspace requires `connect_cloud` *in that workspace*, workspace
+  viewers cannot create one, and chats/accounts cannot be mixed across workspaces.
+- Context isolation: chat reads and lists (v3, hybrid and cloud worlds) require the active context, so changing
+  context never exposes another organization's chats.
+- Verification now reports identity and permissions separately: `permission_verification` carries `identity_verified`,
+  `permissions_verified`, `level`, `checked`, `unverified`, `reason` and `note`. AWS reports whether role policies
+  could be inspected, GCP reports which roles were probed and which have no probe, and Azure reports role-assignment
+  presence without claiming the assignment targets this principal. The console shows the distinction on each card
+  and in the permissions dialog instead of calling everything "Verified".
+
 ---
 
 # Dora v5.3: sign-in hardening and Firebase Hosting
