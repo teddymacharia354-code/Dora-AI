@@ -264,7 +264,8 @@ async function route() {
     return;
   }
   const fn = ROUTES[key] || pageNotFound;
-  const parts = hash.replace(/^#\//, "").split("/");
+  // Query strings (e.g. #/connect/aws?resume=1, #/policies?ws=2) are not part of the route arguments.
+  const parts = hash.split("?")[0].replace(/^#\//, "").split("/");
   try {
     view.innerHTML = `<div class="wrap"><div class="pstate"><span class="sk"></span>Loading…</div></div>`;
     await fn(parts[1], parts[2]);
@@ -470,7 +471,7 @@ async function pageConnect(provider) {
       ${st.warnings && st.warnings.length ? st.warnings.map((w) => `<div class="warnbox">${esc(w)}</div>`).join("") : ""}
       <div class="card"><h3>In your ${esc(cat.label)} account</h3><ol class="steps">${(st.steps || []).map((s) => `<li>${esc(s)}</li>`).join("")}</ol>
         ${st.template ? `<div class="row" style="margin-top:8px"><b class="sm">Setup template (${esc(st.template_format)})</b><span class="g"></span>
-          <button class="btn sm2" id="copy">Copy</button><a class="btn sm2" href="/api/connections/${S.connection.id}/template">Download</a></div><pre id="tpl">${esc(st.template)}</pre>` : ""}
+          <button class="btn sm2" id="copy">Copy</button><button class="btn sm2" id="dltpl">Download</button></div><pre id="tpl">${esc(st.template)}</pre>` : ""}
         ${(st.commands || []).length ? `<b class="sm">Commands</b><pre id="cmds">${esc(st.commands.join("\n"))}</pre>` : ""}
         ${st.console_url ? `<a class="btn sm2" href="${esc(st.console_url)}" target="_blank" rel="noopener">Open ${esc(cat.label)} console</a>` : ""}
       </div>
@@ -481,6 +482,22 @@ async function pageConnect(provider) {
           <a class="btn" href="#/clouds">Finish later</a></div><div class="sm err" id="verr"></div></div>`);
     const copy = $("#copy");
     if (copy) copy.onclick = async () => { await navigator.clipboard.writeText(st.template || (st.commands || []).join("\n")); toast("Copied"); };
+    const dltpl = $("#dltpl");
+    if (dltpl) dltpl.onclick = async () => {
+      // A plain link cannot carry the bearer token, so the file is fetched with the session and saved as a blob.
+      try {
+        const r = await fetch(API + "/api/connections/" + S.connection.id + "/template",
+          { headers: TOKEN ? { Authorization: "Bearer " + TOKEN } : {} });
+        if (!r.ok) throw new Error("The template could not be downloaded.");
+        const text = await r.text();
+        const url = URL.createObjectURL(new Blob([text], { type: "text/plain" }));
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = "dora-connection-" + S.connection.id + "." + (st.template_format === "json" ? "json" : "yaml");
+        document.body.append(a); a.click(); a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      } catch (e) { toast(errText(e)); }
+    };
     $("#verify").onclick = async () => {
       const btn = $("#verify"); btn.disabled = true; btn.innerHTML = '<span class="sk"></span>Verifying';
       const body = { values: {} };
@@ -1082,7 +1099,13 @@ async function pageAccount() {
         `<button class="btn danger" id="del">Delete my account</button>`}
       <div class="sm err" id="delmsg"></div></div></div>`;
   $("#savep").onclick = async () => {
-    try { await api("/me/profile", { method: "PUT", body: { name: $("#pn").value } }); toast("Profile saved"); }
+    try {
+      await api("/me/profile", { method: "PUT", body: { name: $("#pn").value } });
+      STATE.me.name = $("#pn").value;
+      $("#whoname").textContent = STATE.me.name || STATE.me.email.split("@")[0];
+      $("#av").textContent = initials(STATE.me.name || STATE.me.email);
+      toast("Profile saved");
+    }
     catch (e) { $("#pmsg").textContent = errText(e); }
   };
   const rs = $("#resend");

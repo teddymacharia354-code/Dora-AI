@@ -828,7 +828,7 @@ def create_workspace(org_id: int, b: WorkspaceIn, u: models.User = Depends(curre
                          created_by=u.id)
     db.add(w)
     db.flush()
-    for uid in dict.fromkeys([u.id] + list(b.member_ids))[:100]:
+    for uid in list(dict.fromkeys([u.id] + list(b.member_ids)))[:100]:
         if db.query(models.Membership).filter_by(org_id=org.id, user_id=uid, status="active").first():
             db.add(models.WorkspaceMember(workspace_id=w.id, user_id=uid, role="lead" if uid == u.id else "developer"))
     models.audit(db, org.id, u.id, "workspace.created", workspace_id=w.id, name=w.name,

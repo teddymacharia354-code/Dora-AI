@@ -68,6 +68,8 @@ def test_org_summary_is_derived_from_selection(client):
     s2 = catalogs.summary("azure", ["Owner"])
     assert s2["elevated"] is True
     assert s["catalog_version"] == catalogs.CATALOG_VERSION
+    plural = catalogs.summary("aws", ["AmazonS3FullAccess", "CloudFrontFullAccess"])
+    assert "policies" in plural["text"] and "policys" not in plural["text"]
 
 
 def test_terms_acceptance_is_recorded(client):
@@ -178,6 +180,20 @@ def test_policies_are_scoped_and_enforced(client):
     bad = client.put(f"/api/orgs/{org_id}/policies", headers=auth(t),
                      json={"key": "audit_visibility", "value": "nobody"})
     assert bad.status_code == 422
+
+
+def test_workspace_creation_does_not_fail(client):
+    t = register(client, "ws@example.com")
+    org = client.post("/api/orgs", headers=auth(t), json={"name": "WS Co", "accept_terms": True}).json()
+    with SessionLocal() as s:
+        org_id = s.query(models.User).filter_by(email="ws@example.com").one().org_id
+    body = {"name": "Production", "description": "Live", "is_production": True}
+    r = client.post(f"/api/orgs/{org_id}/workspaces", headers=auth(org["token"]), json=body)
+    assert r.status_code == 200, r.text
+    assert r.json()["is_production"] is True
+    items = client.get(f"/api/orgs/{org_id}/workspaces", headers=auth(org["token"])).json()["items"]
+    assert [w["name"] for w in items] == ["Production"]
+    assert items[0]["members"][0]["role"] == "lead"
 
 
 def test_console_and_terms_pages_are_served(client):

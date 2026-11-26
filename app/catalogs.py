@@ -220,21 +220,21 @@ _AZURE = {
 }
 
 PROVIDER_INFO = {
-    "aws": {"label": "AWS", "scope_word": "account", "identity": "IAM role assumed by Dora",
+    "aws": {"label": "AWS", "scope_word": "account", "identity": "An IAM role assumed by Dora",
             "methods": [{"id": "fast", "name": "Fast Connect", "recommended": True,
                          "summary": "Automated setup with a guided CloudFormation stack and a pre-configured IAM role."},
                         {"id": "secure", "name": "Secure Connect", "recommended": False,
                          "summary": "Federated, keyless access through an OIDC identity provider. No long-lived AWS keys."},
                         {"id": "organization", "name": "Organization Connect", "recommended": False,
                          "summary": "Multi-account access through AWS Organizations and StackSets, scoped to the OUs you choose."}]},
-    "gcp": {"label": "Google Cloud", "scope_word": "project", "identity": "service account used by Dora",
+    "gcp": {"label": "Google Cloud", "scope_word": "project", "identity": "A service account used by Dora",
             "methods": [{"id": "fast", "name": "Fast Connect", "recommended": True,
                          "summary": "Guided setup with a dedicated service account and the roles you select."},
                         {"id": "secure", "name": "Secure Connect", "recommended": False,
                          "summary": "Workload Identity Federation. No service-account private key is stored."},
                         {"id": "organization", "name": "Organization Connect", "recommended": False,
                          "summary": "Organization or folder level access across multiple projects."}]},
-    "azure": {"label": "Azure", "scope_word": "subscription", "identity": "service principal used by Dora",
+    "azure": {"label": "Azure", "scope_word": "subscription", "identity": "A service principal used by Dora",
             "methods": [{"id": "fast", "name": "Fast Connect", "recommended": True,
                          "summary": "Guided setup with a Microsoft Entra application and the RBAC roles you select."},
                         {"id": "secure", "name": "Secure Connect", "recommended": False,
@@ -329,6 +329,10 @@ def is_elevated(provider: str, keys) -> bool:
     return any(e["elevated"] for e in selections(provider, keys))
 
 
+def _policy_word(n: int) -> str:
+    return "policy" if n == 1 else "policies"
+
+
 def config_hash(provider: str, keys) -> str:
     import hashlib
     import json
@@ -358,11 +362,11 @@ def summary(provider: str, keys) -> dict:
     else:
         access = []
         if levels["read"]:
-            access.append(f"view resources ({levels['read']} policy{'s' if levels['read'] != 1 else ''})")
+            access.append(f"view resources ({levels['read']} {_policy_word(levels['read'])})")
         if levels["write"]:
-            access.append(f"create and modify resources ({levels['write']} policy{'s' if levels['write'] != 1 else ''})")
+            access.append(f"create and modify resources ({levels['write']} {_policy_word(levels['write'])})")
         if levels["admin"]:
-            access.append(f"administrative operations ({levels['admin']} policy{'s' if levels['admin'] != 1 else ''})")
+            access.append(f"administrative operations ({levels['admin']} {_policy_word(levels['admin'])})")
         text = (f"Dora will be able to perform the operations covered by the {len(entries)} selected "
                 f"{label} permission{'s' if len(entries) != 1 else ''}: " + ", ".join(access) + ".")
         text += " Services covered: " + ", ".join(services) + "."
