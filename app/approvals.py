@@ -1,6 +1,6 @@
 """Single approval code path shared by the web API and chat channels."""
 from sqlalchemy import update
-from . import models
+from . import contexts, models
 from .planning import is_expired, plan_digest
 
 
@@ -18,9 +18,10 @@ def _plan(db, user, pid):
 
 
 def approve(db, user, pid: int, plan_hash: str, confirm: str = "", via: str = "web") -> int:
-    if user.role != "admin":
-        raise ApprovalError(403, "Admin role required")
     p = _plan(db, user, pid)
+    ok, why = contexts.can_approve(db, user, p)
+    if not ok:
+        raise ApprovalError(403, why)
     if p.status != "proposed":
         raise ApprovalError(409, f"plan is {p.status}, not awaiting approval")
     if is_expired(p):
@@ -47,9 +48,10 @@ def approve(db, user, pid: int, plan_hash: str, confirm: str = "", via: str = "w
 
 
 def reject(db, user, pid: int, via: str = "web"):
-    if user.role != "admin":
-        raise ApprovalError(403, "Admin role required")
     p = _plan(db, user, pid)
+    ok, why = contexts.can_approve(db, user, p)
+    if not ok:
+        raise ApprovalError(403, why)
     if p.status != "proposed":
         raise ApprovalError(409, f"plan is {p.status}")
     p.status = "rejected"

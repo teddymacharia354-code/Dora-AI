@@ -39,15 +39,24 @@ def register(b: RegisterIn, request: Request, db: Session = Depends(get_db)):
         raise authcore.auth_error(422, "workspace_name_too_long", field="org_name")
     if db.query(models.User).filter_by(email=email).first():
         raise authcore.auth_error(409, "account_exists")
-    org = models.Org(name=org_name)
+    org = models.Org(name=org_name, is_personal=True)
     db.add(org)
     db.flush()
-    u = models.User(email=email, password_hash=hash_password(password), org_id=org.id, role="admin")
+    u = models.User(email=email, password_hash=hash_password(password), org_id=org.id, role="admin",
+                    email_verified=False, account_type="personal", personal_org_id=org.id,
+                    onboarding_step="verify")
     db.add(u)
     db.flush()
+    org.owner_user_id = u.id
+    db.add(models.Membership(user_id=u.id, org_id=org.id, role="owner"))
     models.audit(db, org.id, u.id, "org.created")
     db.commit()
-    return {"token": create_token(u.id), "created": True}
+    from .org_api import issue_verification
+    verification = issue_verification(db, u, request)
+    return {"token": create_token(u.id, org.id), "created": True, "verification": verification,
+            "email_verified": False, "onboarding_step": u.onboarding_step,
+            "message": "Check your email for a verification link. You can chat with Dora now; connecting a cloud "
+                       "account needs a verified email."}
 
 
 # A real bcrypt hash of a random value: checking against it when the email is unknown keeps the response time the
@@ -69,7 +78,8 @@ def login(b: LoginIn, request: Request, db: Session = Depends(get_db)):
         raise authcore.auth_error(401, "invalid_credentials")
     models.audit(db, u.org_id, u.id, "login")
     db.commit()
-    return {"token": create_token(u.id)}
+    return {"token": create_token(u.id, u.org_id), "email_verified": bool(u.email_verified),
+            "onboarding_step": u.onboarding_step, "account_type": u.account_type}
 
 
 @router.get("/me")
@@ -77,7 +87,10 @@ def me(u: models.User = Depends(current_user), db: Session = Depends(get_db)):
     org = db.get(models.Org, u.org_id)
     name = u.name or u.email.split("@")[0].replace(".", " ").replace("_", " ").title()
     return {"id": u.id, "email": u.email, "role": u.role, "org": org.name, "name": name,
-            "default_account_id": u.default_account_id, "default_region": u.default_region}
+            "default_account_id": u.default_account_id, "default_region": u.default_region,
+            "org_id": u.org_id, "is_personal": bool(org.is_personal), "account_type": u.account_type,
+            "email_verified": bool(u.email_verified), "onboarding_step": u.onboarding_step,
+            "deletion_requested": bool(u.deletion_requested_at)}
 
 
 # ---------- team ----------

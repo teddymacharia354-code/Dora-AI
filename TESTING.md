@@ -195,3 +195,21 @@ These cannot be automated here and have **not** been run as part of this PR. The
    and the reconnect dialog switch language. Cloud replies follow the language of your latest message. On-device AI is
    used only for English, Spanish, Japanese, German and French (the Prompt API's supported languages). Other languages
    are never silently answered in English.
+
+## Console and product-experience tests
+
+`python -m pytest -q tests/test_console.py` covers the new surface without any cloud credentials:
+
+- provider catalogs have 15 categories each, the documented policy counts and correct elevated flags;
+- permission summaries are derived from the selected entries, not from the click path;
+- Terms acceptance is recorded and reported by version; the doc and console pages are served;
+- personal and organization contexts are listed, entered with a new token and stay isolated;
+- an invitation can be previewed, refuses an unverified or wrong account, and produces exactly the invited member;
+- an elevated AWS selection without acceptance is refused, and with acceptance records the hash-bound acceptance
+  while the connection stays `connecting` until verification;
+- worlds report `not_connected` and refuse to create a chat without a verified connection; unknown providers 404;
+- cross-cloud requests are detected instead of silently switching; organization policies narrow effective
+  permissions and reject invalid values.
+
+Not covered automatically (needs real cloud credentials): STS/ARM/Google API verification. Those paths fail closed
+and report `verification_unavailable` when Dora's own verification identity is not configured, which is tested.

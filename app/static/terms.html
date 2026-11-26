@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Terms &amp; Conditions · Dora</title>
+<link rel="icon" href="/static/dora-icon.png">
+<link rel="stylesheet" href="/static/console.css">
+</head>
+<body>
+<main class="wrap" id="t" style="max-width:860px">
+  <div class="pstate"><span class="sk"></span>Loading the Terms &amp; Conditions…</div>
+</main>
+<div id="toast" class="hide" role="status" aria-live="polite"></div>
+<script>
+const $ = (s, r = document) => r.querySelector(s);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const TOKEN = localStorage.t || "";
+function toast(m) { const t = $("#toast"); t.textContent = m; t.classList.remove("hide"); setTimeout(() => t.classList.add("hide"), 3000); }
+async function call(path, opts = {}) {
+  const r = await fetch("/api" + path, { ...opts, headers: { "Content-Type": "application/json", ...(TOKEN ? { Authorization: "Bearer " + TOKEN } : {}) }, body: opts.body && JSON.stringify(opts.body) });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error((d.detail && (d.detail.message || d.detail)) || "Request failed (" + r.status + ")");
+  return d;
+}
+(async () => {
+  const el = $("#t");
+  let doc, status = null;
+  try { doc = await call("/terms"); } catch (e) { el.innerHTML = `<div class="badbox">${esc(e.message)}</div>`; return; }
+  if (TOKEN) { try { status = await call("/terms/status"); } catch {} }
+  el.innerHTML = `<div class="row" style="margin-bottom:10px"><a class="btn sm2" href="/">← Dora</a><span class="g"></span>
+      ${TOKEN ? '<a class="btn sm2" href="/console">Console</a>' : '<a class="btn sm2 p" href="/">Sign in</a>'}</div>
+    <h1>${esc(doc.title)}</h1>
+    <p class="lead">Version ${esc(doc.version)} · effective ${esc(doc.effective)}</p>
+    ${!status ? "" : status.accepted
+      ? `<div class="okbox">You accepted version ${esc(status.version)}${status.last ? " on " + new Date(status.last.accepted_at).toLocaleString() : ""}.</div>`
+      : `<div class="warnbox"><b>You have not accepted this version in the current context.</b>
+          <div class="row" style="margin-top:8px"><button class="btn p" id="accept">Accept version ${esc(doc.version)}</button></div>
+          <div class="sm mut">Acceptance is recorded with your identity, context, the Terms version and the time.</div></div>`}
+    ${doc.sections.map((s) => `<section class="card" style="margin-top:10px"><h2 style="margin-top:0">${esc(s.heading)}</h2>
+      ${s.paragraphs.map((p) => `<p class="sm" style="line-height:1.75">${esc(p)}</p>`).join("")}</section>`).join("")}`;
+  const b = $("#accept");
+  if (b) b.onclick = async () => {
+    b.disabled = true;
+    try { await call("/terms/accept", { method: "POST", body: { event: "general", scope: "general" } }); toast("Acceptance recorded"); location.reload(); }
+    catch (e) { toast(e.message); b.disabled = false; }
+  };
+})();
+</script>
+</body>
+</html>

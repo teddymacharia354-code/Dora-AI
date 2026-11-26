@@ -32,6 +32,8 @@ APPLY_TIMEOUT = int(os.getenv("TF_APPLY_TIMEOUT", "3600"))
 def provider_env(acct, creds, workdir, region=None):
     """Minimal environment: NEVER pass the app's own env (JWT/Fernet/API keys) to tofu.
     region = the plan's bound region (hash v2). TF_VAR_dora_region lets configs say `region = var.dora_region`."""
+    from . import cloudauth
+    creds = cloudauth.resolve(acct.provider, creds)  # role/federated connections get short-lived credentials
     env = {"PATH": os.environ.get("PATH", ""), "HOME": workdir, "TMPDIR": workdir, "TF_IN_AUTOMATION": "1",
            "TF_INPUT": "0", "CHECKPOINT_DISABLE": "1", "DISABLE_CHECKPOINT": "1"}
     if region:

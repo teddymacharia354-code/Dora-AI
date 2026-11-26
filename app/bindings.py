@@ -10,8 +10,13 @@ class BindingError(Exception):
 
 
 def can_use(user, acct) -> bool:
-    return bool(acct and acct.status == "active" and acct.org_id == user.org_id and
-                (acct.shared or acct.owner_user_id is None or acct.owner_user_id == user.id))
+    if not acct or acct.status != "active" or acct.org_id != user.org_id:
+        return False
+    if (acct.connection_state or "connected") != "connected":
+        return False  # connecting, needs attention, disconnected, revoked or error connections are never used
+    if (acct.scope or {}).get("group_only"):
+        return False  # an organization connection is a group; its per-account entries are the usable accounts
+    return bool(acct.shared or acct.owner_user_id is None or acct.owner_user_id == user.id)
 
 
 def usable_accounts(db, user) -> list:

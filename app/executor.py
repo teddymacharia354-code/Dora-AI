@@ -38,7 +38,8 @@ def run_job(job_id: int, lease_lost: threading.Event | None = None):
         if not acct or acct.org_id != plan.org_id or acct.status != "active" or not acct.creds_enc:
             raise RuntimeError("cloud account is not active")
         actions = validate_actions(plan.actions, acct.provider)
-        creds = decrypt_json(acct.creds_enc)
+        from . import cloudauth
+        creds = cloudauth.resolve(acct.provider, decrypt_json(acct.creds_enc))
 
         # ---- resume: keep the contiguous prefix of actions already executed AND verified ----
         verification = []

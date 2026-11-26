@@ -277,3 +277,41 @@ See **CHANGES.md** (exactly what changed), **infra/README.md** (what to create: 
 - Chats persist (last 10 messages in full + rolling summary + long-term memories), searchable from the sidebar.
 - Files/code/user-data become sandboxed `assets/` embedded in the config; secrets are scanned and block deploys.
 - Link codes for WhatsApp/Telegram/Slack are generated in the website (Channels).
+
+---
+
+# Product experience (console, contexts, connected clouds, cloud worlds)
+
+The console at **`/console`** (signed in) is the product surface described by the November 2026 specification.
+`/terms` renders the Terms & Conditions from the server; `index.html` stays the conversation app and links to both.
+
+**Contexts.** Every person always has a personal context and may belong to organizations. Personal and
+organization data (chats, connections, files, memory, audit) are separate; the session token carries the context,
+so no query can leak across it. Roles are owner, admin, developer and viewer, plus workspace roles.
+
+**Organizations.** Members and invitations (expire, resend, revoke; the invited address must match), teams,
+workspaces (production flagged), a policy engine whose organization baseline can only be narrowed per workspace,
+an honest billing page (no payment integration is invented), an audit log with role-based detail, and account
+deletion with a 30-day cancellable period.
+
+**Connected cloud accounts.** AWS, Google Cloud and Azure each have their own 15-category permission catalog
+(66 AWS managed policies, 46 GCP predefined roles, 34 Azure built-in roles), bundles, three connection methods
+(Fast, Secure, Organization) and per-provider setup: CloudFormation template, gcloud/az commands and trust JSON.
+A connection is only usable after `verify` succeeds against the provider; organization connections materialize a
+child account per discovered account and the parent is a group, never usable for chat. Elevated selections
+(administrator / full access) require a recorded Terms acceptance bound to a hash of the permission configuration.
+Disconnect, revoke and delete-account are separate operations with distinct effects, and Dora never claims to have
+deleted cloud-side resources it cannot delete.
+
+**Cloud worlds.** `/console#/world/aws`, `#/world/gcp` and `#/world/azure` are separate chat environments. A chat is
+bound to one account and region, switching is explicit, cross-cloud requests are refused rather than silently
+re-routed, and every change is a plan that needs approval before the worker runs it. Attachments stay in the
+context they were uploaded to; secrets are scanned and blocked.
+
+**AI.** Cloud chat uses a server-side provider chain (`GEMINI_API_KEY`, `GROQ_API_KEY`, `OPENROUTER_API_KEY`,
+`OPENAI_API_KEY`, in `DORA_AI_ORDER`). If no key is configured the answer comes from a deterministic local helper
+and the UI says so — it is never presented as a model answer. `GET /api/ai/status` reports what is active.
+
+Key endpoints: `/api/catalogs/{provider}`, `/api/connections*`, `/api/connected-clouds`, `/api/worlds*`,
+`/api/contexts*`, `/api/terms*`, `/api/orgs/{id}/*` (members, invitations, teams, workspaces, policies, billing,
+audit), `/api/me/*`, `/api/files`, `/api/invitations`.

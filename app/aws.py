@@ -4,6 +4,8 @@ from botocore.exceptions import ClientError
 
 
 def session(creds: dict):
+    from . import cloudauth
+    creds = cloudauth.aws(creds)  # role-based connections are assumed here; no long-lived key is stored
     return boto3.Session(
         aws_access_key_id=creds["access_key_id"],
         aws_secret_access_key=creds["secret_access_key"],

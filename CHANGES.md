@@ -1,3 +1,36 @@
+# Dora complete product experience (November 2026 specification)
+
+Implements the attached product specification end to end on top of v5.3. New surface: `/console`; the existing
+conversation app at `/` is unchanged apart from a console and Terms link in the user menu.
+
+## Contexts and organizations
+- Personal context and organizations as first-class contexts (`Org.is_personal`, `Membership`); the session token
+  carries the active context and the API resolves it per request, so isolation needs no per-endpoint filter.
+- Roles owner/admin/developer/viewer, workspace roles, teams, workspaces (production flagged), policy engine
+  (organization baseline narrowed per workspace), invitations (expiry, resend, revoke, address match), audit log,
+  billing without a fake integration, account deletion with a 30-day cancellable period.
+
+## Cloud connections
+- 15 fixed service categories per provider, 66 AWS managed policies, 46 GCP predefined roles, 34 Azure built-in
+  roles, bundles, risk levels and elevated flags (`app/catalogs.py`).
+- Fast / Secure / Organization methods with real per-provider setup payloads and verification (AWS STS + IAM,
+  GCP service-account/testIamPermissions, Azure ARM). A connection is `connecting` until verification succeeds.
+- Elevated selections require a Terms acceptance bound to the permission configuration hash (`app/terms.py`).
+- Disconnect, revoke and account deletion are distinct; each states what remains in the cloud account.
+
+## Cloud worlds and chat
+- `/api/worlds*`: per-provider chat lists, explicit account/region switching, cross-cloud intent guard,
+  approval-gated plans, attachments scoped to the context.
+- Server-side AI provider chain with ordered fallback and an honest local helper when no key is configured
+  (`app/ai_providers.py`, `app/cloud_chat.py`).
+
+## Schema and tests
+- Migration `0008_complete_product_experience` (additive).
+- `tests/test_console.py` covers catalogs, summaries, Terms, contexts, invitation lifecycle, elevated permissions,
+  world guards, the cross-cloud guard and policy enforcement.
+
+---
+
 # Dora v5.3: sign-in hardening and Firebase Hosting
 
 Same design, layout and features. Details: `docs/AUTHENTICATION.md`, `docs/DEPLOYMENT.md`.
