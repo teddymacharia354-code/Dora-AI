@@ -76,7 +76,7 @@ _AWS = {
     ],
     "07": [
         ("AmazonECS_FullAccess", "Manage ECS clusters, services, tasks and task definitions.", "write", False),
-        ("AmazonEKSClusterPolicy", "Cluster-level permissions used by Amazon EKS.", "write", False),
+        ("AmazonEKSClusterPolicy", "Cluster-role permissions EKS needs; it does not let Dora create or manage clusters on its own.", "read", False),
         ("AmazonEC2ContainerRegistryFullAccess", "Push, pull and manage container images in ECR.", "write", False),
         ("AmazonEC2ContainerRegistryReadOnly", "Pull container images from ECR.", "read", False),
     ],
@@ -175,8 +175,8 @@ _GCP = {
            ("roles/clouddeploy.admin", "Manage Cloud Deploy pipelines and releases.", "write", False)],
     "14": [("roles/billing.viewer", "View billing accounts, budgets and costs.", "read", False),
            ("roles/billing.admin", "Manage billing accounts and budgets.", "admin", False)],
-    "15": [("roles/secretmanager.admin", "Manage Secret Manager secrets and versions.", "write", False),
-           ("roles/cloudkms.admin", "Manage Cloud KMS keys and keyrings.", "write", False),
+    "15": [("roles/secretmanager.admin", "Manage Secret Manager secrets, versions and their IAM policy (can grant access).", "admin", False),
+           ("roles/cloudkms.admin", "Manage Cloud KMS keys and their IAM policy (can grant decryption access).", "admin", False),
            ("roles/pubsub.admin", "Manage Pub/Sub topics and subscriptions.", "write", False),
            ("roles/cloudtasks.admin", "Manage Cloud Tasks queues and tasks.", "write", False)],
 }

@@ -623,6 +623,11 @@ def verify(db, user, a: models.CloudAccount, values: dict | None = None, request
     contexts.require(db, user, "connect_cloud", org=a.org_id, workspace_id=a.workspace_id)
     if not _owner_allowed(db, user, a):
         raise ConnectionError(404, "connection_not_found", "That connection was not found.")
+    # Policies can change after the draft was created: a workspace or organization that no longer allows this
+    # provider must not be able to finish verifying it.
+    if not contexts.provider_allowed(db, a.org_id, a.provider, a.workspace_id):
+        raise ConnectionError(403, "provider_not_allowed",
+                              "This organization or workspace does not allow that cloud provider any more.")
     if state_of(a) == "revoked":
         raise ConnectionError(409, "revoked", "This connection was revoked. Create a new connection instead.")
     try:
@@ -755,12 +760,14 @@ def create(db, user, *, provider: str, method: str, name: str, permissions, regi
         raise ConnectionError(422, "unknown_provider", "Choose AWS, Google Cloud or Azure.")
     if method not in ("fast", "secure", "organization"):
         raise ConnectionError(422, "unknown_method", "Choose Fast, Secure or Organization Connect.")
-    if not contexts.provider_allowed(db, user.org_id, provider):
-        raise ConnectionError(403, "provider_not_allowed", "This organization does not allow that cloud provider.")
-    contexts.require(db, user, "connect_cloud", workspace_id=(scope or {}).get("workspace_id"))
+    workspace_id = (scope or {}).get("workspace_id")
+    if not contexts.provider_allowed(db, user.org_id, provider, workspace_id):
+        raise ConnectionError(403, "provider_not_allowed",
+                              "This organization or workspace does not allow that cloud provider.")
+    contexts.require(db, user, "connect_cloud", workspace_id=workspace_id)
     if not user.email_verified:
         raise ConnectionError(403, "email_not_verified", "Verify your email before connecting a cloud account.")
-    p = contexts.policies(db, user.org_id)
+    p = contexts.policies(db, user.org_id, workspace_id)
     if provider == "azure" and not p["allow_data_plane_permissions"]:
         permissions = [k for k in (permissions or []) if catalogs.INDEX["azure"].get(k, {}).get("plane") != "data"]
     try:

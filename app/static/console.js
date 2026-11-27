@@ -849,11 +849,18 @@ async function pageWorld(provider, cid) {
   await renderWorldChat(provider, current.id, main);
 }
 
+const STAGE_LABEL = { preflight: "Checking permissions", init: "Initializing", plan: "Planning",
+  plan_save: "Preparing approval", approval_wait: "Awaiting approval", init_apply: "Initializing",
+  apply: "Applying", verify: "Verifying", proposed: "Awaiting approval", completed: "Completed",
+  finished: "Completed", failed: "Failed" };
+
 function planCard(p, onDone) {
   const status = p.status || "proposed";
   const cls = status === "completed" ? "ok" : ["failed", "partial", "rejected", "expired", "cancelled"].includes(status) ? "bad" : status === "proposed" ? "warn" : "ac";
+  // A real stage reported by the worker, never an invented percentage.
+  const stage = STAGE_LABEL[p.stage] || "";
   return `<div class="plan" data-plan="${p.id}"><div class="row"><b style="flex:1">${esc(p.title)}</b>
-    <span class="tag ${cls}">${esc(status)}</span></div>
+    <span class="tag ${cls}">${esc(stage && ["planning", "executing"].includes(status) ? stage : status)}</span></div>
     <div class="sm mut" style="margin:4px 0">${esc(p.summary || "")}</div>
     ${(p.risks || []).length ? `<ul class="sm">${p.risks.map((r) => `<li>${esc(r)}</li>`).join("")}</ul>` : ""}
     <div class="sm mut">${(p.actions || []).length} action(s) · ${esc(p.provider || "")} ${esc(p.region || "")}

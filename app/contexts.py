@@ -254,8 +254,9 @@ def can_approve(db: Session, user, plan) -> tuple[bool, str]:
     return True, ""
 
 
-def provider_allowed(db: Session, org: int, provider: str) -> bool:
-    return provider in policies(db, org)["allowed_providers"]
+def provider_allowed(db: Session, org: int, provider: str, workspace_id: int | None = None) -> bool:
+    """A workspace policy may narrow the organization's allowed providers; it can never widen it."""
+    return provider in policies(db, org, workspace_id)["allowed_providers"]
 
 
 def slugify(value: str) -> str:

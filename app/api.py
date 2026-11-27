@@ -234,6 +234,8 @@ def _plan(p):
             "needs_confirm": p.needs_confirm, "plan_hash": p.plan_hash, "kind": p.kind, "tf": p.tf, "status": p.status,
             "approved_by": p.approved_by, "created": p.created.isoformat(),
             "provider": p.provider, "region": p.region, "retry_of": p.retry_of, "conversation_id": p.conversation_id,
+            "stage": (p.tf or {}).get("stage"),
+            "timings": (p.tf or {}).get("timings") or None,
             "confirm_phrase": f"APPROVE {p.id}" if p.needs_confirm else None}
 
 
@@ -278,10 +280,22 @@ def reject(pid: int, u: models.User = Depends(current_user), db: Session = Depen
 
 
 # ---------- jobs ----------
+STAGES = {"preflight": "Checking permissions", "init": "Initializing", "plan": "Planning",
+          "plan_save": "Preparing approval", "approval_wait": "Awaiting approval", "init_apply": "Initializing",
+          "apply": "Applying", "verify": "Verifying", "proposed": "Awaiting approval",
+          "completed": "Completed", "finished": "Completed", "failed": "Failed"}
+
+
 def _job(j):
+    # The last stage marker the worker wrote, so the UI can say what is happening without inventing percentages.
+    stage = next((e.get("msg", "").split(":", 1)[0] for e in reversed(j.log or []) if e.get("level") == "timing"), None)
+    elapsed = None
+    if j.started:
+        elapsed = int((models.as_utc(j.finished or models.now()) - models.as_utc(j.started)).total_seconds())
     return {"id": j.id, "plan_id": j.plan_id, "status": j.status, "log": j.log,
             "verification": j.verification, "attempts": j.attempts, "started": j.started and j.started.isoformat(),
-            "finished": j.finished and j.finished.isoformat()}
+            "finished": j.finished and j.finished.isoformat(), "stage": stage,
+            "stage_label": STAGES.get(stage) if stage else None, "elapsed_seconds": elapsed}
 
 
 @router.get("/plans/{pid}/job")

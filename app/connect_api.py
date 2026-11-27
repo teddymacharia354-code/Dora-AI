@@ -331,26 +331,40 @@ class SwitchIn(BaseModel):
 
 @router.post("/worlds/chats/{cid}/switch")
 def world_switch(cid: int, b: SwitchIn, u: models.User = Depends(current_user), db: Session = Depends(get_db)):
-    """Explicit context switch. The destination account is shown before the operation and never changed silently."""
+    """Explicit context switch. The destination account is shown before the operation and never changed silently.
+
+    A chat's account and workspace must stay consistent: the chat can only move to a workspace that the account
+    (old or new) belongs to. The switch is refused with a clear message instead of leaving a half-bound chat.
+    """
     c = _world_conv(db, u, cid)
+    target_ws = b.workspace_id if b.workspace_id is not None else c.workspace_id
+    ws = None
+    if b.workspace_id is not None:
+        ws = contexts.workspace(db, u, b.workspace_id, org=u.org_id) if b.workspace_id else None
+        target_ws = ws.id if ws else None
+        if ws and not contexts.allows(db, u, "chat", org=u.org_id, workspace_id=ws.id):
+            raise HTTPException(403, {"code": "workspace_forbidden", "message": "You cannot chat in that workspace."})
+    acc = None
     if b.account_id:
         acc = bindings.get_account(db, u, b.account_id)
         if not acc or acc.provider != c.provider:
             raise HTTPException(422, {"code": "wrong_provider",
                                       "message": f"This chat is in the {c.provider.upper()} world; choose a "
                                                  f"{c.provider.upper()} account."})
-        if not bindings.in_workspace(acc, b.workspace_id if b.workspace_id is not None else c.workspace_id):
-            raise HTTPException(403, {"code": "account_not_in_workspace",
-                                      "message": "That cloud account belongs to a different workspace."})
+    elif c.account_id:
+        acc = db.get(models.CloudAccount, c.account_id)
+    if acc is not None and not bindings.in_workspace(acc, target_ws):
+        raise HTTPException(409, {"code": "account_not_in_workspace",
+                                  "message": "That cloud account belongs to a different workspace. "
+                                             "Choose an account from the target workspace before moving this chat."})
+    if ws is not None or b.workspace_id == 0:
+        c.workspace_id = target_ws
+    if b.account_id or b.region:
         try:
-            bindings.switch(db, u, c, account_id=acc.id, region=b.region)
+            bindings.switch(db, u, c, account_id=acc.id if acc else None, region=b.region)
         except bindings.BindingError as e:
             raise HTTPException(422, {"code": "binding_error", "message": str(e)})
-    if b.workspace_id is not None:
-        ws = contexts.workspace(db, u, b.workspace_id, org=u.org_id) if b.workspace_id else None
-        if ws and not contexts.allows(db, u, "chat", org=u.org_id, workspace_id=ws.id):
-            raise HTTPException(403, {"code": "workspace_forbidden", "message": "You cannot chat in that workspace."})
-        c.workspace_id = ws.id if ws else None
+    if b.workspace_id is not None or b.account_id or b.region:
         models.audit(db, u.org_id, u.id, "cloud.context_switched", conversation_id=c.id,
                      account_id=c.account_id, workspace_id=c.workspace_id)
         db.commit()
@@ -363,6 +377,6 @@ def world_context(cid: int, u: models.User = Depends(current_user), db: Session 
     acc = db.get(models.CloudAccount, c.account_id) if c.account_id else None
     return {**cloud_chat.world(db, u, c),
             "accounts": [{"id": a.id, "name": a.name, "region": a.region, "identifier": a.provider_account_id}
-                         for a in bindings.usable_accounts(db, u) if a.provider == c.provider],
+                         for a in bindings.usable_accounts(db, u, c.workspace_id) if a.provider == c.provider],
             "permission_summary": acc.permission_summary if acc else "",
             "permissions": (acc.permission_meta or {}) if acc else None}

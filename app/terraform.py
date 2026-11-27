@@ -73,6 +73,22 @@ def _log(db, job, level, *lines):
     db.commit()
 
 
+def _stage(db, job, plan, name, started):
+    """Record one real stage duration (ms) on the plan, alongside the human-readable progress stage.
+
+    Timings are numbers only: no prompts, resource names, HCL, logs or credentials ever go here.
+    """
+    ms = int((time.monotonic() - started) * 1000)
+    tf = dict(plan.tf or {})
+    timings = dict(tf.get("timings") or {})
+    timings[name] = timings.get(name, 0) + ms
+    tf["timings"] = timings
+    tf["stage"] = name
+    plan.tf = tf
+    _log(db, job, "timing", f"{name}: {ms} ms")
+    return ms
+
+
 def _save_state(db, ws_id, path, last_hash):
     try:
         data = open(path, "rb").read()
@@ -341,22 +357,32 @@ def _do_plan(db, job, plan, workdir, lease_lost):
     mode = plan.tf["mode"]
     req = [str(x) for x in (plan.tf.get("required_permissions") or [])][:200]
     if req and mode == "apply":  # best-effort preflight (AWS: IAM simulation, GCP: testIamPermissions)
+        t = time.monotonic()
         missing = permissions.preflight(acct.provider, creds, req)
+        _stage(db, job, plan, "preflight", t)
         if missing:
             return _block(db, job, plan, acct, creds, "", perms=missing)
     _write_tree(workdir, art.files, ws.state_enc, assets=assets)
     _log(db, job, "info", f"tofu init ({acct.provider}, workspace {ws.name})")
+    t = time.monotonic()
     rc, _ = _run(["init", "-input=false", "-no-color"], db, job, workdir, env, secrets, PLAN_TIMEOUT, lease_lost)
+    _stage(db, job, plan, "init", t)
     if rc != 0:
         if permissions.looks_denied(_recent_log(job), acct.provider):
             return _block(db, job, plan, acct, creds, _recent_log(job))
         raise RuntimeError("tofu init failed (see log)")
     args = ["plan", "-input=false", "-no-color", "-detailed-exitcode", "-out=tfplan"] + (["-destroy"] if mode == "destroy" else [])
     _log(db, job, "info", f"tofu {' '.join(args[:1] + (['-destroy'] if mode == 'destroy' else []))}")
+    t = time.monotonic()
     rc, flags = _run(args, db, job, workdir, env, secrets, PLAN_TIMEOUT, lease_lost)
+    _stage(db, job, plan, "plan", t)
     if rc == 0:
         plan.status, job.status, job.finished = "completed", "completed", now()
         _log(db, job, "info", "No changes: infrastructure already matches the configuration.")
+        timings = dict((plan.tf or {}).get("timings") or {})
+        if job.started:
+            timings["job_total"] = int((models_as_utc(now()) - models_as_utc(job.started)).total_seconds() * 1000)
+        plan.tf = {**(plan.tf or {}), "timings": timings, "stage": "completed"}
         job.verification = [{"index": 0, "type": "terraform_plan", "executed": True, "verified": True,
                              "detail": "no changes required"}]
         db.commit()
@@ -365,6 +391,7 @@ def _do_plan(db, job, plan, workdir, lease_lost):
         if permissions.looks_denied(_recent_log(job), acct.provider):
             return _block(db, job, plan, acct, creds, _recent_log(job))
         raise RuntimeError("tofu plan failed" + (" (timed out)" if flags["timeout"] else "") + " (see log)")
+    t = time.monotonic()
     rc, out, err = _capture(["show", "-json", "tfplan"], workdir, env, secrets)
     if rc != 0:
         raise RuntimeError(f"tofu show failed: {err}")
@@ -393,6 +420,10 @@ def _do_plan(db, job, plan, workdir, lease_lost):
                "state_serial": ws.state_serial, "counts": counts, "gen_sha256": gen_sha}
     plan.plan_hash = plan_digest(plan)
     plan.status, job.status, job.finished = "proposed", "completed", now()
+    timings = dict((plan.tf or {}).get("timings") or {})
+    timings["plan_save"] = timings.get("plan_save", 0) + int((time.monotonic() - t) * 1000)
+    timings["job_total"] = int((now() - job.started).total_seconds() * 1000) if job.started else None
+    plan.tf = {**(plan.tf or {}), "timings": timings, "stage": "proposed"}
     job.verification = [{"index": 0, "type": "terraform_plan", "executed": True, "verified": True,
                          "detail": f"plan saved: {counts}"}]
     _log(db, job, "info", f"Plan ready for approval: {counts}")
@@ -428,15 +459,24 @@ def _do_apply(db, job, plan, workdir, lease_lost):
         _unpack_generated(workdir, gen_blob)
     plan.status = "executing"
     db.commit()
+    # Approval waiting is reported separately from execution: it is a human delay, not compute.
+    if plan.approved_at and job.started:
+        wait = int((models_as_utc(job.started) - models_as_utc(plan.approved_at)).total_seconds() * 1000)
+        _merge_timings(plan, {"approval_wait": max(0, wait)})
+        _log(db, job, "timing", f"approval_wait: {max(0, wait)} ms (human approval, excluded from execution)")
     _log(db, job, "info", "Preflight OK (approved digest, user, account, region, plan hash, config hash, state serial all match).")
+    t = time.monotonic()
     rc, _ = _run(["init", "-input=false", "-no-color", "-lockfile=readonly"], db, job, workdir, env, secrets, PLAN_TIMEOUT, lease_lost)
+    _stage(db, job, plan, "init_apply", t)
     if rc != 0:
         raise RuntimeError("tofu init failed (see log)")
     sp = os.path.join(workdir, "terraform.tfstate")
     last = hashlib.sha256(open(sp, "rb").read()).hexdigest() if os.path.exists(sp) else None
     _log(db, job, "info", "tofu apply (saved plan)")
+    t = time.monotonic()
     rc, flags = _run(["apply", "-input=false", "-no-color", "tfplan"], db, job, workdir, env, secrets,
                      APPLY_TIMEOUT, lease_lost, ws_id=ws.id, state_last=last)
+    _stage(db, job, plan, "apply", t)
     _save_state(db, ws.id, sp, last)  # final snapshot, even after failure/cancel
     db.refresh(ws)
     changed = ws.state_serial != before
@@ -452,7 +492,9 @@ def _do_apply(db, job, plan, workdir, lease_lost):
             plan.tf = {**plan.tf, "permission_fix": fix}
             entry["detail"] = fix["title"] + ("; some resources were already created" if changed else "; nothing was changed")
     else:
+        t = time.monotonic()
         ok, detail = _verify(mode, workdir, env, secrets)
+        _stage(db, job, plan, "verify", t)
         entry["verified"], entry["detail"] = ok, detail
         if ok:
             job.status, plan.status = "completed", "completed"
@@ -465,10 +507,30 @@ def _do_apply(db, job, plan, workdir, lease_lost):
         else:
             job.status, plan.status = "failed", "partial"  # applied, but reality does not match: say so
     _log(db, job, "info" if entry["verified"] else "error", f"verify: {'PASS' if entry['verified'] else 'FAIL'} - {entry['detail']}")
+    timings = dict((plan.tf or {}).get("timings") or {})
+    if job.started:
+        timings["job_total"] = int((models_as_utc(now()) - models_as_utc(job.started)).total_seconds() * 1000)
+    plan.tf = {**(plan.tf or {}), "timings": timings, "stage": "finished" if entry["verified"] else "failed"}
     job.verification, job.finished, job.locked_until = [entry], now(), None
     audit(db, plan.org_id, plan.approved_by, "job.finished", plan_id=plan.id, job_id=job.id, status=job.status,
           verified=entry["verified"], kind="terraform")
     db.commit()
+
+
+def _merge_timings(plan, values: dict):
+    tf = dict(plan.tf or {})
+    timings = dict(tf.get("timings") or {})
+    for k, v in values.items():
+        if v is not None:
+            timings[k] = v
+    tf["timings"] = timings
+    plan.tf = tf
+
+
+def models_as_utc(dt):
+    """SQLite returns naive datetimes; compare them in UTC (same helper as models.as_utc)."""
+    from .models import as_utc
+    return as_utc(dt)
 
 
 def _verify(mode, workdir, env, secrets):

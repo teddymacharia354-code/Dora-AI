@@ -164,6 +164,9 @@ class Settings:
     openai_base_url = os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1")
     ai_provider_order = os.getenv("DORA_AI_ORDER", "gemini,groq,openrouter,openai")
     ai_timeout_seconds = float(os.getenv("DORA_AI_TIMEOUT", "60") or 60)
+    # A single provider attempt gets a shorter budget than the whole turn, so a slow or hung provider does not
+    # consume the fallback's time. The overall turn still respects ai_timeout_seconds.
+    ai_attempt_timeout = float(os.getenv("DORA_AI_ATTEMPT_TIMEOUT", "20") or 20)
     ai_max_tool_calls = int(os.getenv("DORA_AI_MAX_TOOL_CALLS", "12") or 12)
 
     def allowed_origins(self) -> list[str]:

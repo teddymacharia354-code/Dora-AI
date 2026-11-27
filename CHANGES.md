@@ -29,6 +29,41 @@ conversation app at `/` is unchanged apart from a console and Terms link in the 
 - `tests/test_console.py` covers catalogs, summaries, Terms, contexts, invitation lifecycle, elevated permissions,
   world guards, the cross-cloud guard and policy enforcement.
 
+## Conservative hardening, performance and benchmarks (November 27, 2026)
+- **Workspace policy is enforced where connections are created and verified.** A workspace-level
+  `allowed_providers` (or any workspace policy override) now applies to `/api/connections` and to verification, so a
+  narrowing workspace policy cannot be bypassed by creating the draft under the organization baseline. Workspace
+  viewers are refused by the existing role check.
+- **Chat and account stay consistent across workspaces.** `bindings.resolve()` returns no account when a chat's bound
+  account does not belong to its workspace (source `workspace_mismatch`) instead of silently falling back to another
+  account; `switch`/`find_account` only consider accounts of the chat's workspace; moving a chat to another workspace
+  without a compatible account is a 409; the context endpoint only offers accounts of that workspace; and planning
+  (`deploy`) re-checks `use_cloud` in the workspace, so a workspace viewer can chat but cannot propose a plan.
+- **AI provider failures are bounded and honest.** Each attempt has its own timeout (`DORA_AI_ATTEMPT_TIMEOUT`, 20 s
+  by default) inside the turn budget, so one hung provider no longer consumes the whole request before fallback.
+  Malformed JSON bodies, empty answers, missing candidates, invalid tool-argument JSON and non-object arguments are
+  classified and either fall back or are reported - never executed as `{}`. The chat loop refuses a third identical
+  tool call, never runs a tool whose arguments failed to parse, and says plainly when it stopped after the step limit.
+- **Latency is measured where the work happens.** Chat turns record context, provider and per-tool durations (numbers
+  only) in the audit log; Terraform jobs record `preflight`, `init`, `plan`, `plan_save`, `approval_wait`,
+  `init_apply`, `apply`, `verify` and `job_total` on the plan. Approval waiting is reported separately from execution.
+  The console shows the worker's real stage (Initializing, Planning, Awaiting approval, Applying, Verifying) instead
+  of an invented percentage.
+- **Deletion is complete.** The retention worker now also removes plans, jobs and Terraform artifacts (saved plans,
+  generated files, outputs), resources, snapshots, channel codes and the S3 objects behind attachments, plans,
+  generated files, outputs and snapshots; personal-context cloud connections are deleted, organization connections
+  are retained but no longer attributed to the person, and audit rows are kept with the user id removed. Each account
+  is purged in its own transaction, so one failure cannot block the others.
+- **Migration 0008 is safer.** Boolean defaults use dialect-correct `true`/`false` (the previous `"0"`/`"1"` text
+  defaults are invalid on PostgreSQL), and `downgrade()` drops the indexes it created before dropping their columns,
+  which previously failed on SQLite batch migrations.
+- **Catalog corrections:** `AmazonEKSClusterPolicy` is described as a cluster-role policy (not EKS management), and
+  GCP `roles/secretmanager.admin` / `roles/cloudkms.admin` are labelled `admin` because they can change IAM policy
+  on secrets and keys.
+- **Benchmarks:** `benchmarks/bench_chat.py` measures the real server chat pipeline (simulated model latency) and
+  `benchmarks/bench_infra.py` drives the real plan -> approval -> apply -> verify pipeline with a local fake OpenTofu
+  binary (no cloud credentials, no real infrastructure). Neither is part of CI.
+
 ## Authorization audit and verification honesty
 - Fixed: workspace roles were normalized with the organization roles, so a workspace `lead` became `viewer` and lost
   `approve`, `use_cloud`, `connect_cloud`, `manage_files` and `manage_memory`. Workspace roles now use their own

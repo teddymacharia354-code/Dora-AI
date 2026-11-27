@@ -14,6 +14,8 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy import delete, update
 from sqlalchemy.orm import Session
+import time
+
 from . import agent, bindings, memory, models, secretscan, snapshots, storage
 from .config import SUPPORTED_CLOUD_MODELS, settings
 from .db import get_db
@@ -24,6 +26,24 @@ from .snapshots import compact  # noqa: F401  (re-exported for tests and older i
 router = APIRouter(prefix="/api/hybrid")
 
 MAX_TOOL_CALLS_PER_TURN = 24
+_PERF_KEYS = ("start_api_ms", "first_chunk_ms", "first_text_ms", "model_ms", "tool_ms", "finish_api_ms",
+              "total_ms")
+
+
+def _perf(raw) -> dict:
+    """Accept only measured latency numbers, so no prompt, file name or resource id can reach the audit log."""
+    out = {}
+    for k in _PERF_KEYS:
+        v = (raw or {}).get(k) if isinstance(raw, dict) else None
+        if isinstance(v, bool):
+            continue
+        if isinstance(v, (int, float)) and 0 <= v <= 3_600_000:
+            out[k] = int(v)
+    for k in ("steps", "tool_calls"):
+        v = (raw or {}).get(k) if isinstance(raw, dict) else None
+        if isinstance(v, int) and not isinstance(v, bool) and 0 <= v <= 10_000:
+            out[k] = v
+    return out
 
 
 # ---------- public config for the Firebase web SDK ----------
@@ -158,7 +178,9 @@ def turn_start(b: StartIn, u: models.User = Depends(current_user), db: Session =
             raise err(404, "retry_turn_not_found", "The failed message could not be found. Please send it as a new message.")
         if prior_user.content != text:
             raise err(409, "retry_turn_mismatch", "Retry must use the original saved message.")
+    t_ctx = time.monotonic()
     system, history, turn = agent.prepare_turn(db, u, conv, text, atts)
+    context_ms = int((time.monotonic() - t_ctx) * 1000)
     if b.retry_turn_id:
         # The failed user/assistant pair is already persisted. Remove it from model history because
         # cloudTurn appends the retried user message as the new final turn.
@@ -180,7 +202,8 @@ def turn_start(b: StartIn, u: models.User = Depends(current_user), db: Session =
     notice = ("Heads up: your message contained " + secretscan.describe(found) +
               ". I removed it before saving or using it, and I won't deploy secrets. Rotate it if it was real.") if found else ""
     return {"conversation_id": conv.id, "system": system, "history": history, "turn": turn, "user_text": text,
-            "notice": notice, "max_tool_calls": MAX_TOOL_CALLS_PER_TURN, "turn_id": turn_id, "retry_turn_id": b.retry_turn_id}
+            "notice": notice, "max_tool_calls": MAX_TOOL_CALLS_PER_TURN, "turn_id": turn_id,
+            "retry_turn_id": b.retry_turn_id, "context_ms": context_ms}
 
 
 class ToolIn(BaseModel):
@@ -211,8 +234,9 @@ def tool(b: ToolIn, u: models.User = Depends(current_user), db: Session = Depend
                   "Start a new message to continue.")
     db.commit()
     plan_ids: list[int] = []
+    t_tool = time.monotonic()
     result = agent.run_tool(db, u, conv, b.name, normalize_args(b.name, b.args), plan_ids)
-    return {"result": result, "plan_ids": plan_ids}
+    return {"result": result, "plan_ids": plan_ids, "server_ms": int((time.monotonic() - t_tool) * 1000)}
 
 
 class FinishIn(BaseModel):
@@ -225,7 +249,7 @@ class FinishIn(BaseModel):
     inference_source: str = Field(default="in_cloud", pattern="^(in_cloud|on_device)$")
     notice: str = ""
     retry_turn_id: str | None = Field(default=None, min_length=36, max_length=36)
-
+    timings: dict = Field(default_factory=dict)  # measured latency numbers only; anything else is ignored
 
 
 class FailIn(BaseModel):
@@ -329,8 +353,9 @@ def turn_finish(b: FinishIn, u: models.User = Depends(current_user), db: Session
         conv.updated = models.now()
         if not conv.title:
             conv.title = memory.title_from(text)
+    perf = _perf(b.timings)
     models.audit(db, u.org_id, u.id, "ai.turn", conversation_id=conv.id, inference_source=b.inference_source,
-                 plans=plan_ids)
+                 plans=plan_ids, **({"timings": perf} if perf else {}))
     db.execute(delete(models.HybridTurnUsage).where(
         models.HybridTurnUsage.id == b.turn_id,
         models.HybridTurnUsage.user_id == u.id,

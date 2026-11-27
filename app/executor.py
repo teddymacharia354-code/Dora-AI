@@ -1,6 +1,7 @@
 """Approval-gated executor, run ONLY by the worker. Safe to resume after a crash: every action in the
 catalog is idempotent, and progress (verified actions) is committed after each step."""
 import threading
+import time
 import traceback
 from .db import SessionLocal
 from .models import Job, Plan, CloudAccount, audit, now
@@ -66,6 +67,7 @@ def run_job(job_id: int, lease_lost: threading.Event | None = None):
                 _log(db, job, "warn", f"Cancelled before action {i + 1}; remaining actions skipped.")
                 break
             _log(db, job, "info", f"[{i + 1}/{len(actions)}] {act['type']} {act['params']}")
+            t_act = time.monotonic()
             try:
                 res = run_action(creds, act, {"plan_id": plan.id, "index": i})
                 _log(db, job, "info", f"  executed: {res}")
@@ -81,6 +83,7 @@ def run_job(job_id: int, lease_lost: threading.Event | None = None):
                 ok, detail = False, f"verification error: {type(e).__name__}: {e}"
             verification.append({"index": i, "type": act["type"], "executed": True, "verified": ok, "detail": detail})
             _log(db, job, "info" if ok else "error", f"  verify: {'PASS' if ok else 'FAIL'} - {detail}")
+            _log(db, job, "timing", f"action {i + 1} ({act['type']}): {int((time.monotonic() - t_act) * 1000)} ms")
             job.verification = list(verification)
             db.commit()
             if not ok:

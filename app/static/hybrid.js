@@ -966,7 +966,9 @@ export async function turn({ text, conversationId, attachmentIds = [], onStep, o
   try {
     fin = await api("/hybrid/turn/finish", { method: "POST", body: {
       conversation_id: start.conversation_id, turn_id: start.turn_id, user_text: start.user_text, reply: r.reply || "…", plan_ids: r.planIds,
-      attachment_ids: attachmentIds, inference_source: r.source === "on_device" ? "on_device" : "in_cloud", notice: start.notice, retry_turn_id: retryTurnId } });
+      attachment_ids: attachmentIds, inference_source: r.source === "on_device" ? "on_device" : "in_cloud", notice: start.notice, retry_turn_id: retryTurnId,
+      // Measured latency only (numbers): lets the server record how the turn actually felt, without prompts or content.
+      timings: { ...r.timing, start_api_ms: Math.round(startMs), total_ms: Math.round(performance.now() - t0) } } });
   } catch (e) {
     // The answer was generated but the finish request failed. Persist the interrupted exchange too.
     let retryId = null;

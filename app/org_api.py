@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from . import (authcore, catalogs, channels, contexts, mailer, models, secretscan, terms)
+from . import (authcore, catalogs, channels, contexts, mailer, models, secretscan, storage, terms)
 from .config import settings
 from .db import get_db
 from .security import create_token, current_user, hash_password, verify_password
@@ -658,35 +658,95 @@ def get_deletion(u: models.User = Depends(current_user)):
     return {"deletion": deletion_state(u)}
 
 
+def _purge_storage(keys):
+    """Best effort: an unavailable bucket must never keep the database records alive. Keys are opaque."""
+    for key in keys:
+        if key:
+            try:
+                storage.delete(key)
+            except Exception:
+                pass
+
+
+def _purge_user(db: Session, u: models.User) -> None:
+    """Remove one person's data without touching shared organization infrastructure.
+
+    Deleted: their chats and messages, files (rows and objects), plans and Terraform artifacts (saved plans,
+    generated files, outputs), resources and memories they created, snapshots, memberships and tokens, and cloud
+    credentials they connected. Kept, because it belongs to an organization: the organization itself, its members'
+    content, and its audit trail - with this person's identity removed.
+    """
+    org_ids = [m.org_id for m in db.query(models.Membership).filter_by(user_id=u.id).all()]
+    conv_ids = [c.id for c in db.query(models.Conversation).filter_by(user_id=u.id).all()]
+    if conv_ids:
+        db.query(models.Message).filter(models.Message.conversation_id.in_(conv_ids)).delete(synchronize_session=False)
+
+    # Files: rows and the objects behind them.
+    att_keys = [a.s3_key for a in db.query(models.Attachment).filter_by(user_id=u.id).all()]
+    snap_keys = [s.s3_key for s in db.query(models.WorkspaceSnapshot).filter_by(user_id=u.id).all()]
+
+    # Plans this person created: job rows and artifacts first, then the objects. A plan whose job is still running
+    # or queued is left alone (deleting it under the worker would break execution); it is org data after deletion.
+    busy = {j.plan_id for j in db.query(models.Job).filter(models.Job.status.in_(("queued", "running"))).all()}
+    plan_ids = [p.id for p in db.query(models.Plan).filter_by(created_by=u.id).all() if p.id not in busy]
+    object_keys = list(att_keys) + list(snap_keys)
+    if plan_ids:
+        for art in db.query(models.TfArtifact).filter(models.TfArtifact.plan_id.in_(plan_ids)).all():
+            object_keys += [art.plan_key, art.gen_key]
+            object_keys += [m.get("key") for m in (art.assets or {}).values() if isinstance(m, dict)]
+        for plan in db.query(models.Plan).filter(models.Plan.id.in_(plan_ids)).all():
+            if isinstance(plan.tf, dict):
+                object_keys.append(plan.tf.get("outputs_key"))
+        db.query(models.Job).filter(models.Job.plan_id.in_(plan_ids)).delete(synchronize_session=False)
+        db.query(models.TfArtifact).filter(models.TfArtifact.plan_id.in_(plan_ids)).delete(synchronize_session=False)
+        db.query(models.Plan).filter(models.Plan.id.in_(plan_ids)).delete(synchronize_session=False)
+
+    for model in (models.Conversation, models.Attachment, models.Memory, models.Resource,
+                  models.Membership, models.EmailToken, models.WorkspaceMember, models.TeamMember,
+                  models.TermsAcceptance, models.WorkspaceSnapshot, models.ChannelLink,
+                  models.ChannelLinkCode):
+        db.query(model).filter(model.user_id == u.id).delete(synchronize_session=False)
+    db.query(models.HybridTurnUsage).filter_by(user_id=u.id).delete(synchronize_session=False)
+    db.query(models.Invitation).filter(models.Invitation.accepted_by == u.id).update(
+        {"accepted_by": None, "email": "deleted-user"}, synchronize_session=False)
+    db.query(models.Invitation).filter(models.Invitation.invited_by == u.id).update(
+        {"invited_by": None}, synchronize_session=False)
+    # The audit trail stays (organizations need it) but no longer identifies the person.
+    db.query(models.Audit).filter(models.Audit.user_id == u.id).update({"user_id": None}, synchronize_session=False)
+
+    # Personal contexts own their cloud connections; organization connections stay with the organization.
+    for org_id in org_ids:
+        org = db.get(models.Org, org_id)
+        if org and org.is_personal:
+            for acct in db.query(models.CloudAccount).filter_by(org_id=org.id).all():
+                db.delete(acct)
+            org.deleted_at = org.deleted_at or models.now()
+    for acct in db.query(models.CloudAccount).filter_by(org_id=u.org_id, owner_user_id=u.id).all():
+        # A connection the organization still uses is kept, now owned by the organization rather than the person.
+        acct.owner_user_id, acct.shared = None, True
+
+    u.email = f"deleted-{u.id}-{secrets.token_hex(4)}@deleted.invalid"
+    u.name, u.password_hash = None, hash_password(secrets.token_urlsafe(24))
+    u.default_account_id = u.default_region = None
+    u.deletion_requested_at = u.deletion_due_at = None
+    u.auth_provider = "deleted"
+    models.audit(db, u.org_id, None, "account.deleted", deleted_user_id=u.id)
+    db.commit()
+    _purge_storage(object_keys)
+
+
 def purge_due(db: Session) -> int:
     """Worker job: permanently remove accounts whose deletion period ended. Cloud infrastructure is untouched."""
     due = (db.query(models.User).filter(models.User.deletion_due_at.isnot(None),
                                        models.User.deletion_due_at <= models.now()).all())
     count = 0
     for u in due:
-        org_ids = [m.org_id for m in db.query(models.Membership).filter_by(user_id=u.id).all()]
-        conv_ids = [c.id for c in db.query(models.Conversation).filter_by(user_id=u.id).all()]
-        if conv_ids:
-            db.query(models.Message).filter(models.Message.conversation_id.in_(conv_ids)).delete(synchronize_session=False)
-        for model in (models.Conversation, models.Attachment, models.Memory, models.Membership,
-                      models.EmailToken, models.WorkspaceMember, models.TeamMember, models.TermsAcceptance):
-            db.query(model).filter(model.user_id == u.id).delete(synchronize_session=False)
-        db.query(models.HybridTurnUsage).filter_by(user_id=u.id).delete(synchronize_session=False)
-        db.query(models.WorkspaceSnapshot).filter_by(user_id=u.id).delete(synchronize_session=False)
-        db.query(models.ChannelLink).filter_by(user_id=u.id).delete(synchronize_session=False)
-        db.query(models.Invitation).filter_by(accepted_by=u.id).update({"accepted_by": None, "email": "deleted-user"})
-        for org_id in org_ids:
-            org = db.get(models.Org, org_id)
-            if org and org.is_personal:
-                org.deleted_at = models.now()
-        u.email = f"deleted-{u.id}-{secrets.token_hex(4)}@deleted.invalid"
-        u.name, u.password_hash = None, hash_password(secrets.token_urlsafe(24))
-        u.deletion_requested_at = u.deletion_due_at = None
-        u.auth_provider = "deleted"
-        models.audit(db, u.org_id, None, "account.deleted", user_id=u.id)
-        count += 1
-    if count:
-        db.commit()
+        try:
+            _purge_user(db, u)
+            count += 1
+        except Exception as e:  # one broken account must not stop or roll back the others
+            db.rollback()
+            print(f"[worker] deletion failed for user {u.id}: {type(e).__name__}: {e}", flush=True)
     return count
 
 

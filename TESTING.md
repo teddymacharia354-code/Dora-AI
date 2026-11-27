@@ -213,3 +213,27 @@ These cannot be automated here and have **not** been run as part of this PR. The
 
 Not covered automatically (needs real cloud credentials): STS/ARM/Google API verification. Those paths fail closed
 and report `verification_unavailable` when Dora's own verification identity is not configured, which is tested.
+
+## Hardening and migration tests
+
+```bash
+python -m pytest -q tests/test_hardening.py tests/test_migrations.py
+```
+
+- workspace policies narrow `allowed_providers` for connection creation and verification;
+- a chat never resolves, switches to or keeps an account from another workspace; a workspace viewer cannot deploy;
+- provider fallback on empty/malformed answers, per-attempt timeout, invalid tool arguments, repeated tool calls and
+  loop exhaustion;
+- account deletion removes chats, plans, artifacts, resources, snapshots and files, and anonymizes audit rows;
+- Alembic 0007 -> 0008 -> 0007 runs against a legacy database with real rows and keeps them intact.
+
+## Benchmarks (not part of CI)
+
+```bash
+python benchmarks/bench_chat.py     # server chat pipeline, simulated model latency
+python benchmarks/bench_infra.py    # plan -> approval -> apply -> verify, local fake OpenTofu
+```
+
+Both print p50/p95 or stage timings and exit non-zero if the pipeline breaks. They use no cloud credentials and never
+create real infrastructure, so their provider timings are simulated; server, database, tool and subprocess timings are
+real. Set `BENCH_REPEATS` to change the number of chat repetitions.

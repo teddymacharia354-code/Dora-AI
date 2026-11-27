@@ -18,13 +18,13 @@ def upgrade():
     with op.batch_alter_table("orgs") as b:
         b.add_column(sa.Column("slug", sa.String(60), nullable=True))
         b.add_column(sa.Column("description", sa.Text(), nullable=False, server_default=""))
-        b.add_column(sa.Column("is_personal", sa.Boolean(), nullable=False, server_default="1"))
+        b.add_column(sa.Column("is_personal", sa.Boolean(), nullable=False, server_default=sa.true()))
         b.add_column(sa.Column("owner_user_id", sa.Integer(), nullable=True))
         b.add_column(sa.Column("deleted_at", sa.DateTime(timezone=True), nullable=True))
     op.create_index("ix_orgs_slug", "orgs", ["slug"], unique=True)
     # ---- users ----
     with op.batch_alter_table("users") as b:
-        b.add_column(sa.Column("email_verified", sa.Boolean(), nullable=False, server_default="0"))
+        b.add_column(sa.Column("email_verified", sa.Boolean(), nullable=False, server_default=sa.false()))
         b.add_column(sa.Column("verify_sent_at", sa.DateTime(timezone=True), nullable=True))
         b.add_column(sa.Column("account_type", sa.String(20), nullable=False, server_default="personal"))
         b.add_column(sa.Column("personal_org_id", sa.Integer(), nullable=True))
@@ -132,7 +132,7 @@ def upgrade():
         sa.Column("name", sa.String(80), nullable=False),
         sa.Column("slug", sa.String(60), nullable=False),
         sa.Column("description", sa.Text(), nullable=False, server_default=""),
-        sa.Column("is_production", sa.Boolean(), nullable=False, server_default="0"),
+        sa.Column("is_production", sa.Boolean(), nullable=False, server_default=sa.false()),
         sa.Column("created_by", sa.Integer(), nullable=True),
         sa.Column("created", sa.DateTime(timezone=True), nullable=False),
     )
@@ -197,6 +197,10 @@ def upgrade():
 
 
 def downgrade():
+    # Indexes first: SQLite's batch table recreation would otherwise try to recreate an index on a dropped column.
+    for name in ("ix_memories_workspace_id", "ix_attachments_workspace_id", "ix_conversations_workspace_id",
+                 "ix_conversations_provider", "ix_cloud_accounts_workspace_id"):
+        op.drop_index(name)
     op.drop_table("integrations")
     op.drop_table("terms_acceptances")
     op.drop_table("policies")
@@ -223,6 +227,7 @@ def downgrade():
         for c in ("deletion_due_at", "deletion_requested_at", "terms_version", "onboarding_step",
                   "personal_org_id", "account_type", "verify_sent_at", "email_verified"):
             b.drop_column(c)
+    op.drop_index("ix_orgs_slug")
     with op.batch_alter_table("orgs") as b:
         for c in ("deleted_at", "owner_user_id", "is_personal", "description", "slug"):
             b.drop_column(c)
