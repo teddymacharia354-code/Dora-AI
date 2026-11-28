@@ -119,6 +119,8 @@ def preflight_aws(creds: dict, actions: list[str]) -> list[str] | None:
         return None
     try:
         import boto3
+        from . import cloudauth
+        creds = cloudauth.aws(creds)
         kw = dict(aws_access_key_id=creds["access_key_id"], aws_secret_access_key=creds["secret_access_key"],
                   region_name=creds.get("region") or "us-east-1")
         if creds.get("session_token"):

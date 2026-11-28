@@ -115,7 +115,22 @@ def main():
     for fn in (channels.inbox_loop, channels.notify_loop):
         threading.Thread(target=fn, args=(_stop,), daemon=True).start()
     print(f"[worker {WORKER_ID}] started (lease={LEASE_SECONDS}s poll={POLL_SECONDS}s)", flush=True)
+    last_purge = 0.0
     while not _stop.is_set():
+        import time as _time
+        if _time.time() - last_purge > 300:  # deletion lifecycle (spec PART 13.C): enforce the retention window
+            last_purge = _time.time()
+            pdb = SessionLocal()
+            try:
+                from .org_api import purge_due
+                n = purge_due(pdb)
+                if n:
+                    print(f"[worker] deleted {n} account(s) whose deletion period ended", flush=True)
+            except Exception as e:
+                print(f"[worker] deletion purge error: {type(e).__name__}: {e}", flush=True)
+                pdb.rollback()
+            finally:
+                pdb.close()
         db = SessionLocal()
         try:
             jid = claim(db)

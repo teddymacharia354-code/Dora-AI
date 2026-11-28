@@ -5,7 +5,7 @@ The agent It can inspect (read-only) and PROPOSE plans. It cannot execute anythi
 execution happens only via the human approval endpoint -> worker (OpenTofu, in the background).
 v3: generic deploy tool (any resource, any provider), per-chat account/region binding, persistent memory, files."""
 from sqlalchemy.orm import Session
-from . import aws, azure_cloud, bindings, gcp_cloud, memory, models, secretscan, storage, tfservice
+from . import aws, azure_cloud, bindings, contexts, gcp_cloud, memory, models, secretscan, storage, tfservice
 from .regions import label
 from .security import decrypt_json
 
@@ -150,7 +150,16 @@ def _run_tool(db, user, conv, name, args, plan_ids):
                      "files": w.files} for w in db.query(models.TfWorkspace).filter_by(org_id=user.org_id).all()
                     if w.account_id in ids]
         if name == "deploy":
+            # Proposing a plan is a cloud action: the workspace/role policy must allow it, not just chatting.
+            try:
+                contexts.require(db, user, "use_cloud", org=user.org_id,
+                                 workspace_id=getattr(conv, "workspace_id", None))
+            except contexts.ContextError as e:
+                return {"error": e.detail.get("message") if isinstance(e.detail, dict) else str(e.detail)}
             b = bindings.resolve(db, user, conv)
+            if b["source"] == "workspace_mismatch":
+                return {"error": "This chat's cloud account is not part of its workspace. Switch to an account from "
+                                 "this workspace before I prepare a plan."}
             a = b["account"]
             want = args.get("requested_provider")
             if want and (a is None or a.provider != want):

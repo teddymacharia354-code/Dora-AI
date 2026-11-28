@@ -9,14 +9,28 @@ class BindingError(Exception):
     pass
 
 
-def can_use(user, acct) -> bool:
-    return bool(acct and acct.status == "active" and acct.org_id == user.org_id and
-                (acct.shared or acct.owner_user_id is None or acct.owner_user_id == user.id))
+def can_use(user, acct, workspace_id=None) -> bool:
+    if not acct or acct.status != "active" or acct.org_id != user.org_id:
+        return False
+    if (acct.connection_state or "connected") != "connected":
+        return False  # connecting, needs attention, disconnected, revoked or error connections are never used
+    if (acct.scope or {}).get("group_only"):
+        return False  # an organization connection is a group; its per-account entries are the usable accounts
+    if not in_workspace(acct, workspace_id):
+        return False  # a workspace-scoped account is never used outside its workspace
+    return bool(acct.shared or acct.owner_user_id is None or acct.owner_user_id == user.id)
 
 
-def usable_accounts(db, user) -> list:
+def in_workspace(acct, workspace_id) -> bool:
+    """A workspace-scoped account may only be used from that workspace; organization-wide accounts fit anywhere."""
+    if workspace_id is None:
+        return True
+    return getattr(acct, "workspace_id", None) in (None, int(workspace_id))
+
+
+def usable_accounts(db, user, workspace_id=None) -> list:
     rows = db.query(models.CloudAccount).filter_by(org_id=user.org_id, status="active").order_by(models.CloudAccount.id).all()
-    return [a for a in rows if can_use(user, a)]
+    return [a for a in rows if can_use(user, a, workspace_id)]
 
 
 def get_account(db, user, account_id):
@@ -25,14 +39,23 @@ def get_account(db, user, account_id):
 
 
 def resolve(db, user, conv) -> dict:
-    """-> {"account": CloudAccount|None, "region": str|None, "source": str}. Never returns an unusable account."""
+    """-> {"account": CloudAccount|None, "region": str|None, "source": str}. Never returns an unusable account.
+
+    A chat that belongs to a workspace only ever resolves to an account of that workspace. If its bound account no
+    longer fits, resolution stops honestly (source="workspace_mismatch") instead of silently switching to another
+    account: the caller asks the customer to choose one.
+    """
+    ws_id = getattr(conv, "workspace_id", None) if conv is not None else None
     acct, source = None, None
     if conv is not None and conv.account_id:
-        acct, source = get_account(db, user, conv.account_id), "chat"
+        candidate = get_account(db, user, conv.account_id)
+        if candidate is not None and not in_workspace(candidate, ws_id):
+            return {"account": None, "region": None, "source": "workspace_mismatch"}
+        acct, source = candidate, "chat"
     if acct is None and user.default_account_id:
         acct, source = get_account(db, user, user.default_account_id), "default"
     if acct is None:
-        acc = usable_accounts(db, user)
+        acc = usable_accounts(db, user, ws_id)
         if len(acc) == 1:
             acct, source = acc[0], "only-account"
     if acct is None:
@@ -55,9 +78,9 @@ def describe(b: dict) -> dict:
             "label": f"{a.name} \u2022 {b['region'] or 'region not set'}"}
 
 
-def find_account(db, user, *, account_id=None, name=None, provider=None):
+def find_account(db, user, *, account_id=None, name=None, provider=None, workspace_id=None):
     """Pick an account the user may use. Raises BindingError with a plain message (never leaks other users' accounts)."""
-    acc = usable_accounts(db, user)
+    acc = usable_accounts(db, user, workspace_id)
     if account_id:
         a = next((x for x in acc if x.id == int(account_id)), None)
         if not a:
@@ -87,12 +110,16 @@ def find_account(db, user, *, account_id=None, name=None, provider=None):
 def switch(db, user, conv, *, account_id=None, name=None, provider=None, region=None, make_default=False) -> dict:
     """Change the binding for THIS chat only (and the user's default when make_default). Other chats are untouched."""
     cur = resolve(db, user, conv)
+    ws_id = getattr(conv, "workspace_id", None) if conv is not None else None
     if account_id or name or provider:
-        acct = find_account(db, user, account_id=account_id, name=name, provider=provider)
+        acct = find_account(db, user, account_id=account_id, name=name, provider=provider, workspace_id=ws_id)
     elif cur["account"]:
         acct = cur["account"]
     else:
         raise BindingError("No cloud account is selected. Connect one in Cloud Accounts, then tell me which to use.")
+    if not in_workspace(acct, ws_id):
+        raise BindingError(f"Account '{acct.name}' belongs to a different workspace. Choose an account from this "
+                           "workspace (or move the chat) before switching.")
     if region:
         try:
             region = normalize_region(acct.provider, region)
@@ -141,6 +168,7 @@ def assert_plan_binding(db, plan, acct):
     creator = db.get(models.User, plan.created_by)
     if not creator or creator.org_id != plan.org_id:
         raise BindingError("The person who requested this plan is no longer in the organization.")
-    if not can_use(creator, acct):
+    if not can_use(creator, acct, plan.workspace_id):
         raise BindingError(f"The person who requested this plan can't use account '{acct.name}' any more "
-                           "(it is no longer shared with them). Connect or switch accounts in the website and ask again.")
+                           "(it is no longer shared with them, or it is not part of this plan's workspace). "
+                           "Connect or switch accounts in the website and ask again.")

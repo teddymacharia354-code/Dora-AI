@@ -842,6 +842,7 @@ async function boot(){
   return bootOffline(JSON.parse(cached))}
  await lang;applyI18n();
  showApp();renderNav();
+ await handleEmailLink();
  if(sessionStorage.dora_welcome){sessionStorage.removeItem("dora_welcome");toast(tr("login.welcome"),5000)}
  // Background work: none of it blocks the first page. Each part renders its own loading and error state.
  hyb().then(wireStatus).catch(()=>{});
@@ -851,6 +852,24 @@ async function boot(){
  if(location.hash.startsWith("#/")&&!pending)await route();
  else await openLatestChat();
  if(pending&&CONV){sessionStorage.removeItem("dora_pending_prompt");$("#in").value=pending;await send()}}
+
+/* Email links: /#/verify=<token> and /#/invite=<token>. The fragment is never sent to a server. */
+async function handleEmailLink(){
+ const m=location.hash.match(/^#\/(verify|invite)=([A-Za-z0-9_-]{10,200})/);if(!m)return;
+ history.replaceState(null,"","#/");
+ try{
+  if(m[1]==="verify"){
+   const r=await api("/auth/verify",{method:"POST",body:{token:m[2]}});
+   if(r.token){T=r.token;localStorage.t=T}
+   ME=await api("/me");localStorage.dora_me=JSON.stringify(ME);renderNav();
+   toast("Email verified. You can now connect cloud accounts, approve changes and join organizations.",7000)
+  }else{
+   const p=await api("/invitations/"+m[2]);
+   const r=await api("/invitations/accept",{method:"POST",body:{token:m[2]}});
+   toast("You joined "+((r.org&&r.org.name)||p.org)+" as "+(r.role||p.role)+". Open the Dora Console to switch to it.",8000)
+  }
+ }catch(e){toast(e.message||"That link could not be used.",9000)}
+}
 
 /* ---------- navigation: one address per destination ---------- */
 // Every destination has its own address. Moving to a new destination pushes one history entry; redirects and
@@ -905,7 +924,8 @@ function chatMenu(b){const id=+b.dataset.m,pin=b.dataset.p==="1";const act=f=>as
  [tr("chat.archive"),act(async()=>{await api("/chats/"+id,{method:"PATCH",body:{archived:true}});if(CONV&&CONV.id===id)await newChat(true,{replace:true});refreshLists()})]])}
 async function signOut(){localStorage.removeItem("t");localStorage.removeItem("dora_me");try{await (await hyb()).signOut()}catch{}location.replace("/")}
 const userMenu=a=>popup(a,[[tr("nav.settings"),()=>go("#/settings")],[tr("nav.accounts"),()=>go("#/settings/accounts")],[tr("nav.snapshots"),()=>go("#/settings/snapshots")],
- [tr("nav.plans"),()=>go("#/plans")],[tr("nav.language"),()=>langPicker()],null,[tr("nav.signout"),signOut]]);
+ [tr("nav.plans"),()=>go("#/plans")],["Dora Console",()=>location.href="/console"],["Terms & Conditions",()=>location.href="/terms"],
+ [tr("nav.language"),()=>langPicker()],null,[tr("nav.signout"),signOut]]);
 async function langPicker(){await DoraI18n.loadAll();const cur=DoraI18n.chosen();const mk=document.createElement("div");mk.className="mask";
  mk.innerHTML=`<div class="modal" role="dialog" aria-modal="true" style="width:min(380px,100%)"><h3>${esc(tr("nav.language"))}</h3>
  ${[{code:"auto",name:tr("nav.language_auto")},...DoraI18n.names()].map(l=>`<label class="row" style="padding:6px 0"><input type="radio" name="lg" value="${l.code}" ${cur===l.code?"checked":""}> ${esc(l.name)}</label>`).join("")}

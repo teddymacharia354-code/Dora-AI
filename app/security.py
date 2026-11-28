@@ -5,7 +5,7 @@ import jwt
 from cryptography.fernet import Fernet
 from fastapi import Depends, HTTPException
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, attributes as orm_attributes
 from .config import settings
 from .db import get_db
 from . import models
@@ -24,9 +24,11 @@ def verify_password(p: str, h: str) -> bool:
         return False
 
 
-def create_token(user_id: int) -> str:
-    return jwt.encode({"sub": str(user_id), "typ": "session", "exp": int(time.time()) + settings.token_ttl},
-                      settings.jwt_secret, algorithm="HS256")
+def create_token(user_id: int, org_id: int | None = None) -> str:
+    payload = {"sub": str(user_id), "typ": "session", "exp": int(time.time()) + settings.token_ttl}
+    if org_id:
+        payload["org"] = int(org_id)  # the context this session entered; never trusted without a membership check
+    return jwt.encode(payload, settings.jwt_secret, algorithm="HS256")
 
 
 def current_user(creds: HTTPAuthorizationCredentials | None = Depends(bearer),
@@ -44,6 +46,21 @@ def current_user(creds: HTTPAuthorizationCredentials | None = Depends(bearer),
         raise _unauth("session_expired", "Your session has expired. Please sign in again.")
     if not user:
         raise _unauth("session_expired", "Your session has expired. Please sign in again.")
+    # The token can carry an organization context. It is honoured only for an active membership, and the value is
+    # applied with set_committed_value so a later commit never persists the switch into the user's primary row.
+    claim = data.get("org")
+    if claim is not None:
+        try:
+            claim = int(claim)
+        except (TypeError, ValueError):
+            raise _unauth("session_expired", "Your session has expired. Please sign in again.")
+        org = db.get(models.Org, claim)
+        member = db.query(models.Membership).filter_by(user_id=user.id, org_id=claim, status="active").first()
+        if not org or org.deleted_at or (not member and claim != user.org_id):
+            raise _unauth("context_forbidden", "You no longer have access to that context. Please sign in again.")
+        orm_attributes.set_committed_value(user, "org_id", org.id)
+        if member:
+            orm_attributes.set_committed_value(user, "role", member.role)
     return user
 
 
@@ -52,8 +69,18 @@ def _unauth(code: str, message: str) -> HTTPException:
 
 
 def require_admin(user: models.User = Depends(current_user)) -> models.User:
-    if user.role != "admin":
-        raise HTTPException(403, {"code": "forbidden", "message": "Only a workspace admin can do that."})
+    if user.role not in ("admin", "owner"):
+        raise HTTPException(403, {"code": "forbidden", "message": "Only an admin or owner can do that."})
+    return user
+
+
+def require_verified(user: models.User = Depends(current_user),
+                     db: Session = Depends(get_db)) -> models.User:
+    """Email verification gate for actions that reach real cloud accounts (spec PART 1.A.3)."""
+    if not user.email_verified:
+        raise HTTPException(403, {"code": "email_not_verified",
+                                  "message": "Please verify your email address to continue. You can resend the "
+                                             "verification email from Account settings."})
     return user
 
 

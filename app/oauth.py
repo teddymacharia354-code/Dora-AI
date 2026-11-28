@@ -198,14 +198,17 @@ def find_or_create_user(db: Session, provider: str, email: str, name: str) -> mo
     """
     u = db.query(models.User).filter_by(email=email).first()
     if not u:
-        org = models.Org(name=f"{(name or email.split('@')[0])}'s workspace"[:100])
+        org = models.Org(name=f"{(name or email.split('@')[0])}'s personal space"[:100], is_personal=True)
         db.add(org)
         db.flush()
         # Unusable random password: the account signs in with the provider until the user sets one.
         u = models.User(email=email, password_hash=hash_password(secrets.token_urlsafe(32)), org_id=org.id,
-                        role="admin", name=name or None, auth_provider=provider)
+                        role="admin", name=name or None, auth_provider=provider, email_verified=True,
+                        account_type="personal", personal_org_id=org.id, onboarding_step="choose_context")
         db.add(u)
         db.flush()
+        org.owner_user_id = u.id
+        db.add(models.Membership(user_id=u.id, org_id=org.id, role="owner"))
         models.audit(db, org.id, u.id, "org.created", via=provider)
     else:
         if name and not u.name:

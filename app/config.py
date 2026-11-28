@@ -133,6 +133,42 @@ class Settings:
     appcheck_enforcement = _enforcement(os.getenv("APPCHECK_ENFORCEMENT", ""))
     snapshot_minutes = int(os.getenv("SNAPSHOT_MINUTES") or "5")
 
+    # ---- Email delivery (verification and organization invitations). Optional: without SMTP the server records
+    # the request and reports email_configured=false instead of pretending a message was sent. ----
+    smtp_host = os.getenv("SMTP_HOST", "")
+    smtp_port = int(os.getenv("SMTP_PORT", "587") or 587)
+    smtp_user = os.getenv("SMTP_USER", "")
+    smtp_password = os.getenv("SMTP_PASSWORD", "")
+    smtp_from = os.getenv("SMTP_FROM", "Dora <no-reply@dora.ai>")
+    smtp_tls = os.getenv("SMTP_TLS", "starttls").lower()  # starttls | ssl | none
+    # Development only: return verification/invitation links in the API response so a local build can be tested
+    # without a mail server. NEVER enable this on a public deployment.
+    dev_email_links = os.getenv("DORA_DEV_EMAIL_LINKS", "false").lower() == "true"
+
+    # ---- Cloud connection setup (spec PART 4-6): Dora's own identity towards customer clouds. ----
+    dora_aws_account_id = os.getenv("DORA_AWS_ACCOUNT_ID", "")
+    dora_aws_principal_arn = os.getenv("DORA_AWS_PRINCIPAL_ARN", "")
+    dora_aws_access_key_id = os.getenv("DORA_AWS_ACCESS_KEY_ID", "")   # verification probe only
+    dora_aws_secret_access_key = os.getenv("DORA_AWS_SECRET_ACCESS_KEY", "")
+    dora_oidc_issuer = os.getenv("DORA_OIDC_ISSUER", "")
+    dora_oidc_audience = os.getenv("DORA_OIDC_AUDIENCE", "dora-cloud")
+    dora_gcp_service_account = os.getenv("DORA_GCP_SERVICE_ACCOUNT", "")
+    dora_azure_tenant_id = os.getenv("DORA_AZURE_TENANT_ID", "")
+    dora_azure_client_id = os.getenv("DORA_AZURE_CLIENT_ID", "")
+
+    # ---- AI providers (spec PART 15). Any configured provider can serve; the order is the fallback order. ----
+    gemini_api_key = os.getenv("GEMINI_API_KEY", "")
+    groq_api_key = os.getenv("GROQ_API_KEY", "")
+    openrouter_api_key = os.getenv("OPENROUTER_API_KEY", "")
+    openai_api_key = os.getenv("OPENAI_API_KEY", "")
+    openai_base_url = os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1")
+    ai_provider_order = os.getenv("DORA_AI_ORDER", "gemini,groq,openrouter,openai")
+    ai_timeout_seconds = float(os.getenv("DORA_AI_TIMEOUT", "60") or 60)
+    # A single provider attempt gets a shorter budget than the whole turn, so a slow or hung provider does not
+    # consume the fallback's time. The overall turn still respects ai_timeout_seconds.
+    ai_attempt_timeout = float(os.getenv("DORA_AI_ATTEMPT_TIMEOUT", "20") or 20)
+    ai_max_tool_calls = int(os.getenv("DORA_AI_MAX_TOOL_CALLS", "12") or 12)
+
     def allowed_origins(self) -> list[str]:
         out = list(self.cors_allowed_origins)
         if self.frontend_url and self.frontend_url != self.public_url:

@@ -8,11 +8,25 @@ def now():
     return datetime.now(timezone.utc)
 
 
+def as_utc(dt):
+    """SQLite returns naive datetimes even for timezone-aware columns; compare in UTC either way."""
+    if dt is None:
+        return None
+    return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+
+
 class Org(Base):
     __tablename__ = "orgs"
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(100))
     chat_approvals: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    slug: Mapped[str | None] = mapped_column(String(60), unique=True, nullable=True)
+    description: Mapped[str] = mapped_column(Text, default="", server_default="")
+    # A personal context is an organization row that only its owner can see. Organizations created through the
+    # Organization signup path are is_personal=False and have real memberships.
+    is_personal: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")
+    owner_user_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
 
@@ -27,6 +41,15 @@ class User(Base):
     auth_provider: Mapped[str] = mapped_column(String(20), default="email", server_default="email")
     default_account_id: Mapped[int | None] = mapped_column(Integer, nullable=True)  # user's default (per-chat can override)
     default_region: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    # ---- accounts, verification and lifecycle ----
+    email_verified: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    verify_sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    account_type: Mapped[str] = mapped_column(String(20), default="personal", server_default="personal")  # personal|organization
+    personal_org_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    onboarding_step: Mapped[str] = mapped_column(String(30), default="choose_context", server_default="choose_context")
+    terms_version: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    deletion_requested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    deletion_due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
 
@@ -42,6 +65,19 @@ class CloudAccount(Base):
     status: Mapped[str] = mapped_column(String(20), default="active")  # active | revoked
     owner_user_id: Mapped[int | None] = mapped_column(Integer, nullable=True)  # who connected it (NULL = legacy, org-wide)
     shared: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")  # False = only the owner may use it
+    # ---- connection lifecycle (spec PART 3, 4, 5, 6, 13) ----
+    connection_method: Mapped[str] = mapped_column(String(20), default="credentials", server_default="credentials")  # fast|secure|organization|credentials
+    connection_state: Mapped[str | None] = mapped_column(String(20), nullable=True)  # connecting|connected|error|needs_attention|disconnected|revoked|pending_verification
+    permissions: Mapped[list | None] = mapped_column(JSON, nullable=True)  # catalog keys selected by the user
+    permission_summary: Mapped[str] = mapped_column(Text, default="", server_default="")
+    permission_meta: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # computed summary (services, risk, catalog version)
+    connection_meta: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # public, non-secret setup data (role ARN, stack name, ...)
+    scope: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # accounts/OUs, project, folder, subscription, tenant, projects
+    verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    verified_identity: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    last_checked: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    terms_acceptance_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    workspace_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
     created: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
 
@@ -58,6 +94,9 @@ class Conversation(Base):
     region: Mapped[str | None] = mapped_column(String(40), nullable=True)    # per-chat binding
     summary: Mapped[str] = mapped_column(Text, default="", server_default="")  # rolling summary of OLD messages
     summary_through: Mapped[int] = mapped_column(Integer, default=0, server_default="0")  # last message id folded in
+    # A cloud world: personal chats have provider=None, cloud chats belong to exactly one provider + workspace.
+    provider: Mapped[str | None] = mapped_column(String(20), nullable=True, index=True)
+    workspace_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
     updated: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
@@ -220,6 +259,7 @@ class Attachment(Base):
     size: Mapped[int] = mapped_column(Integer, default=0)
     sha256: Mapped[str] = mapped_column(String(64), default="")
     s3_key: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    workspace_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
     is_text: Mapped[bool] = mapped_column(Boolean, default=True)
     status: Mapped[str] = mapped_column(String(20), default="ok")  # ok | blocked_secrets
     findings: Mapped[list] = mapped_column(JSON, default=list)     # [{"kind","line"}] never the secret itself
@@ -237,6 +277,7 @@ class Memory(Base):
     value: Mapped[str] = mapped_column(Text, default="")
     conversation_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     plan_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    workspace_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
     created: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     updated: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
@@ -276,6 +317,129 @@ class Audit(Base):
     event: Mapped[str] = mapped_column(String(60))
     detail: Mapped[dict] = mapped_column(JSON, default=dict)
     ts: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class Membership(Base):
+    """A person's role in an organization. users.org_id stays the primary/legacy organization; this table is what
+    makes personal + multiple organizations possible without mixing their data."""
+    __tablename__ = "memberships"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    org_id: Mapped[int] = mapped_column(ForeignKey("orgs.id"), index=True)
+    role: Mapped[str] = mapped_column(String(20), default="developer")  # owner|admin|developer|viewer
+    status: Mapped[str] = mapped_column(String(20), default="active", server_default="active")  # active|removed
+    created: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class EmailToken(Base):
+    """Single-use, hashed email verification tokens. The raw token only ever travels in the verification link."""
+    __tablename__ = "email_tokens"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    kind: Mapped[str] = mapped_column(String(20), default="verify")
+    token_hash: Mapped[str] = mapped_column(String(64), index=True)
+    expires: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    used: Mapped[bool] = mapped_column(Boolean, default=False)
+    created: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class Invitation(Base):
+    __tablename__ = "invitations"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    org_id: Mapped[int] = mapped_column(ForeignKey("orgs.id"), index=True)
+    email: Mapped[str] = mapped_column(String(255), index=True)
+    role: Mapped[str] = mapped_column(String(20), default="developer")
+    status: Mapped[str] = mapped_column(String(20), default="pending", index=True)  # pending|accepted|expired|revoked
+    token_hash: Mapped[str] = mapped_column(String(64), index=True)
+    invited_by: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    accepted_by: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    accepted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    expires: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    created: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class Team(Base):
+    __tablename__ = "teams"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    org_id: Mapped[int] = mapped_column(ForeignKey("orgs.id"), index=True)
+    name: Mapped[str] = mapped_column(String(80))
+    description: Mapped[str] = mapped_column(Text, default="", server_default="")
+    created: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class TeamMember(Base):
+    __tablename__ = "team_members"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    team_id: Mapped[int] = mapped_column(ForeignKey("teams.id"), index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    created: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class Workspace(Base):
+    """A working environment inside an organization (production, staging, development)."""
+    __tablename__ = "workspaces"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    org_id: Mapped[int] = mapped_column(ForeignKey("orgs.id"), index=True)
+    name: Mapped[str] = mapped_column(String(80))
+    slug: Mapped[str] = mapped_column(String(60))
+    description: Mapped[str] = mapped_column(Text, default="", server_default="")
+    is_production: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    created_by: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    created: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class WorkspaceMember(Base):
+    __tablename__ = "workspace_members"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    workspace_id: Mapped[int] = mapped_column(ForeignKey("workspaces.id"), index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    role: Mapped[str] = mapped_column(String(20), default="developer")  # lead|developer|viewer
+    created: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class Policy(Base):
+    """Organization-wide (workspace_id NULL) and workspace-level controls.
+
+    These control what members may do inside Dora; they are deliberately separate from the cloud permission catalog,
+    which controls what Dora may do in the cloud account."""
+    __tablename__ = "policies"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    org_id: Mapped[int] = mapped_column(ForeignKey("orgs.id"), index=True)
+    workspace_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    key: Mapped[str] = mapped_column(String(60))
+    value: Mapped[dict] = mapped_column(JSON, default=dict)
+    updated_by: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    updated: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class TermsAcceptance(Base):
+    """An immutable record of a specific person accepting a specific Terms version in a specific context."""
+    __tablename__ = "terms_acceptances"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    org_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    context_type: Mapped[str] = mapped_column(String(20), default="personal")  # personal|organization
+    terms_version: Mapped[str] = mapped_column(String(20), index=True)
+    event: Mapped[str] = mapped_column(String(40), default="signup")  # signup|organization|elevated_cloud_access|renewal
+    scope: Mapped[str] = mapped_column(String(40), default="general")
+    connection_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    permission_config_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    ip: Mapped[str] = mapped_column(String(64), default="", server_default="")
+    user_agent: Mapped[str] = mapped_column(String(300), default="", server_default="")
+    accepted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class Integration(Base):
+    __tablename__ = "integrations"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    org_id: Mapped[int] = mapped_column(ForeignKey("orgs.id"), index=True)
+    user_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    provider: Mapped[str] = mapped_column(String(20), index=True)  # github|telegram|whatsapp|slack
+    status: Mapped[str] = mapped_column(String(20), default="disconnected")  # disconnected|connecting|connected|needs_attention
+    external_account: Mapped[str] = mapped_column(String(200), default="", server_default="")
+    meta: Mapped[dict] = mapped_column(JSON, default=dict)
+    connected_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    updated: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
 
 def audit(db, org_id, user_id, event, **detail):

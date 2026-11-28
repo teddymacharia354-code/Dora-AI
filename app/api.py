@@ -5,7 +5,7 @@ from sqlalchemy.orm import Session
 import json
 from . import authcore, aws, azure_cloud, bindings, gcp_cloud, models
 from .db import get_db
-from . import approvals, tfservice
+from . import approvals, connections, contexts, tfservice
 from .security import (create_token, current_user, encrypt_json, hash_password,
                        require_admin, verify_password)
 
@@ -39,15 +39,24 @@ def register(b: RegisterIn, request: Request, db: Session = Depends(get_db)):
         raise authcore.auth_error(422, "workspace_name_too_long", field="org_name")
     if db.query(models.User).filter_by(email=email).first():
         raise authcore.auth_error(409, "account_exists")
-    org = models.Org(name=org_name)
+    org = models.Org(name=org_name, is_personal=True)
     db.add(org)
     db.flush()
-    u = models.User(email=email, password_hash=hash_password(password), org_id=org.id, role="admin")
+    u = models.User(email=email, password_hash=hash_password(password), org_id=org.id, role="admin",
+                    email_verified=False, account_type="personal", personal_org_id=org.id,
+                    onboarding_step="verify")
     db.add(u)
     db.flush()
+    org.owner_user_id = u.id
+    db.add(models.Membership(user_id=u.id, org_id=org.id, role="owner"))
     models.audit(db, org.id, u.id, "org.created")
     db.commit()
-    return {"token": create_token(u.id), "created": True}
+    from .org_api import issue_verification
+    verification = issue_verification(db, u, request)
+    return {"token": create_token(u.id, org.id), "created": True, "verification": verification,
+            "email_verified": False, "onboarding_step": u.onboarding_step,
+            "message": "Check your email for a verification link. You can chat with Dora now; connecting a cloud "
+                       "account needs a verified email."}
 
 
 # A real bcrypt hash of a random value: checking against it when the email is unknown keeps the response time the
@@ -69,7 +78,8 @@ def login(b: LoginIn, request: Request, db: Session = Depends(get_db)):
         raise authcore.auth_error(401, "invalid_credentials")
     models.audit(db, u.org_id, u.id, "login")
     db.commit()
-    return {"token": create_token(u.id)}
+    return {"token": create_token(u.id, u.org_id), "email_verified": bool(u.email_verified),
+            "onboarding_step": u.onboarding_step, "account_type": u.account_type}
 
 
 @router.get("/me")
@@ -77,7 +87,10 @@ def me(u: models.User = Depends(current_user), db: Session = Depends(get_db)):
     org = db.get(models.Org, u.org_id)
     name = u.name or u.email.split("@")[0].replace(".", " ").replace("_", " ").title()
     return {"id": u.id, "email": u.email, "role": u.role, "org": org.name, "name": name,
-            "default_account_id": u.default_account_id, "default_region": u.default_region}
+            "default_account_id": u.default_account_id, "default_region": u.default_region,
+            "org_id": u.org_id, "is_personal": bool(org.is_personal), "account_type": u.account_type,
+            "email_verified": bool(u.email_verified), "onboarding_step": u.onboarding_step,
+            "deletion_requested": bool(u.deletion_requested_at)}
 
 
 # ---------- team ----------
@@ -143,7 +156,10 @@ class ShareIn(BaseModel):
 @router.put("/accounts/{aid}/share")
 def share_account(aid: int, b: ShareIn, u: models.User = Depends(current_user), db: Session = Depends(get_db)):
     a = db.get(models.CloudAccount, aid)
-    if not a or a.org_id != u.org_id or (a.owner_user_id != u.id and not (u.role == "admin" and a.owner_user_id is None)):
+    if not a or a.org_id != u.org_id:
+        raise HTTPException(404, "not found")
+    contexts.require(db, u, "connect_cloud", org=a.org_id)
+    if not connections._owner_allowed(db, u, a):
         raise HTTPException(404, "not found")
     a.shared = b.shared
     models.audit(db, u.org_id, u.id, "account.shared" if b.shared else "account.unshared", account_id=a.id)
@@ -152,9 +168,13 @@ def share_account(aid: int, b: ShareIn, u: models.User = Depends(current_user), 
 
 
 @router.post("/accounts")
-def connect(b: AccountIn, u: models.User = Depends(require_admin), db: Session = Depends(get_db)):
+def connect(b: AccountIn, u: models.User = Depends(current_user), db: Session = Depends(get_db)):
     if b.provider not in ("aws", "azure", "gcp"):
         raise HTTPException(422, "provider must be aws, azure or gcp")
+    contexts.require(db, u, "connect_cloud", org=u.org_id)
+    if not contexts.provider_allowed(db, u.org_id, b.provider):
+        raise HTTPException(403, {"code": "provider_not_allowed",
+                                  "message": "This organization does not allow that cloud provider."})
     try:
         if b.provider == "aws":
             creds = {"access_key_id": b.access_key_id.strip(), "secret_access_key": b.secret_access_key.strip(),
@@ -171,7 +191,11 @@ def connect(b: AccountIn, u: models.User = Depends(require_admin), db: Session =
         raise HTTPException(400, f"{b.provider} rejected these credentials: {type(e).__name__}: {str(e)[:200]}")
     a = models.CloudAccount(org_id=u.org_id, provider=b.provider, name=b.name, region=region,
                             provider_account_id=pid, creds_enc=encrypt_json(creds),
-                            owner_user_id=u.id, shared=bool(b.shared))
+                            owner_user_id=u.id, shared=bool(b.shared), connection_state="connected",
+                            verified_at=models.now(), verified_identity={"provider": b.provider, "account": pid},
+                            permission_meta={"verification": connections._all_unverified(
+                                b.provider, [], "identity_only", "credentials_only_legacy_endpoint",
+                                "This endpoint proves the credentials work; it does not verify a selected permission set.")})
     db.add(a)
     db.flush()
     models.audit(db, u.org_id, u.id, "account.connected", account_id=a.id, provider=b.provider, provider_account_id=pid)
@@ -180,9 +204,12 @@ def connect(b: AccountIn, u: models.User = Depends(require_admin), db: Session =
 
 
 @router.delete("/accounts/{aid}")
-def revoke(aid: int, u: models.User = Depends(require_admin), db: Session = Depends(get_db)):
+def revoke(aid: int, u: models.User = Depends(current_user), db: Session = Depends(get_db)):
     a = db.get(models.CloudAccount, aid)
     if not a or a.org_id != u.org_id:
+        raise HTTPException(404, "not found")
+    contexts.require(db, u, "connect_cloud", org=a.org_id)
+    if not connections._owner_allowed(db, u, a):
         raise HTTPException(404, "not found")
     if u.default_account_id == a.id:
         u.default_account_id = None
@@ -207,6 +234,8 @@ def _plan(p):
             "needs_confirm": p.needs_confirm, "plan_hash": p.plan_hash, "kind": p.kind, "tf": p.tf, "status": p.status,
             "approved_by": p.approved_by, "created": p.created.isoformat(),
             "provider": p.provider, "region": p.region, "retry_of": p.retry_of, "conversation_id": p.conversation_id,
+            "stage": (p.tf or {}).get("stage"),
+            "timings": (p.tf or {}).get("timings") or None,
             "confirm_phrase": f"APPROVE {p.id}" if p.needs_confirm else None}
 
 
@@ -234,7 +263,7 @@ class ApproveIn(BaseModel):
 
 
 @router.post("/plans/{pid}/approve")
-def approve(pid: int, b: ApproveIn, u: models.User = Depends(require_admin), db: Session = Depends(get_db)):
+def approve(pid: int, b: ApproveIn, u: models.User = Depends(current_user), db: Session = Depends(get_db)):
     try:
         return {"job_id": approvals.approve(db, u, pid, b.plan_hash, b.confirm, via="web")}
     except approvals.ApprovalError as e:
@@ -242,7 +271,7 @@ def approve(pid: int, b: ApproveIn, u: models.User = Depends(require_admin), db:
 
 
 @router.post("/plans/{pid}/reject")
-def reject(pid: int, u: models.User = Depends(require_admin), db: Session = Depends(get_db)):
+def reject(pid: int, u: models.User = Depends(current_user), db: Session = Depends(get_db)):
     try:
         approvals.reject(db, u, pid, via="web")
     except approvals.ApprovalError as e:
@@ -251,15 +280,31 @@ def reject(pid: int, u: models.User = Depends(require_admin), db: Session = Depe
 
 
 # ---------- jobs ----------
+STAGES = {"preflight": "Checking permissions", "init": "Initializing", "plan": "Planning",
+          "plan_save": "Preparing approval", "approval_wait": "Awaiting approval", "init_apply": "Initializing",
+          "apply": "Applying", "verify": "Verifying", "proposed": "Awaiting approval",
+          "completed": "Completed", "finished": "Completed", "failed": "Failed"}
+
+
 def _job(j):
+    # The last stage marker the worker wrote, so the UI can say what is happening without inventing percentages.
+    stage = next((e.get("msg", "").split(":", 1)[0] for e in reversed(j.log or []) if e.get("level") == "timing"), None)
+    elapsed = None
+    if j.started:
+        elapsed = int((models.as_utc(j.finished or models.now()) - models.as_utc(j.started)).total_seconds())
     return {"id": j.id, "plan_id": j.plan_id, "status": j.status, "log": j.log,
             "verification": j.verification, "attempts": j.attempts, "started": j.started and j.started.isoformat(),
-            "finished": j.finished and j.finished.isoformat()}
+            "finished": j.finished and j.finished.isoformat(), "stage": stage,
+            "stage_label": STAGES.get(stage) if stage else None, "elapsed_seconds": elapsed}
 
 
 @router.get("/plans/{pid}/job")
 def plan_job(pid: int, u: models.User = Depends(current_user), db: Session = Depends(get_db)):
-    _get_plan(db, u, pid)
+    p = _get_plan(db, u, pid)
+    e = contexts.effective(db, u, p.org_id, p.workspace_id)
+    if "view_audit" not in e["permissions"] and p.created_by != u.id:
+        raise HTTPException(403, {"code": "forbidden",
+                                  "message": "Execution logs contain technical detail that your role cannot read."})
     j = db.query(models.Job).filter_by(plan_id=pid).order_by(models.Job.id.desc()).first()
     if not j:
         raise HTTPException(404, "no job yet")
@@ -267,8 +312,9 @@ def plan_job(pid: int, u: models.User = Depends(current_user), db: Session = Dep
 
 
 @router.post("/plans/{pid}/cancel")
-def cancel(pid: int, u: models.User = Depends(require_admin), db: Session = Depends(get_db)):
-    _get_plan(db, u, pid)
+def cancel(pid: int, u: models.User = Depends(current_user), db: Session = Depends(get_db)):
+    p = _get_plan(db, u, pid)
+    contexts.require(db, u, "approve", org=p.org_id, workspace_id=p.workspace_id)
     j = db.query(models.Job).filter_by(plan_id=pid).order_by(models.Job.id.desc()).first()
     if not j or j.status not in ("queued", "running"):
         raise HTTPException(409, "no running job")
@@ -280,9 +326,18 @@ def cancel(pid: int, u: models.User = Depends(require_admin), db: Session = Depe
 
 @router.get("/audit")
 def audit_log(u: models.User = Depends(current_user), db: Session = Depends(get_db)):
+    from .org_api import SENSITIVE_DETAIL_KEYS
+    e = contexts.require(db, u, "view", org=u.org_id)
+    can_full = "view_audit" in e["permissions"]
     rows = db.query(models.Audit).filter_by(org_id=u.org_id).order_by(models.Audit.id.desc()).limit(100).all()
-    return [{"id": a.id, "user_id": a.user_id, "event": a.event, "detail": a.detail, "ts": a.ts.isoformat()}
-            for a in rows]
+    out = []
+    for a in rows:
+        detail = dict(a.detail or {})
+        if not can_full:
+            detail = {k: v for k, v in detail.items() if k not in SENSITIVE_DETAIL_KEYS}
+        out.append({"id": a.id, "user_id": a.user_id if can_full else None, "event": a.event, "detail": detail,
+                    "ts": a.ts.isoformat()})
+    return out
 
 
 # ---------- terraform ----------
@@ -300,6 +355,9 @@ def tf_propose(b: TfProposeIn, u: models.User = Depends(current_user), db: Sessi
     a = db.get(models.CloudAccount, b.account_id)
     if not a or a.org_id != u.org_id or a.status != "active":
         raise HTTPException(404, "account not found")
+    contexts.require(db, u, "use_cloud", org=u.org_id)
+    if not bindings.can_use(u, a):
+        raise HTTPException(404, {"code": "account_not_usable", "message": "That cloud account is not available to you."})
     try:
         p = tfservice.propose(db, u, a, b.workspace, b.files, b.mode, b.title, b.summary)
     except ValueError as e:

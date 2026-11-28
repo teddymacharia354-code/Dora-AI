@@ -5,7 +5,7 @@ import re
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
-from . import bindings, memory, models, secretscan, storage, tfservice
+from . import bindings, contexts, memory, models, secretscan, storage, tfservice
 from .api import _plan
 from .config import settings
 from .db import get_db
@@ -17,8 +17,9 @@ router = APIRouter(prefix="/api")
 
 
 def _conv(db, u, cid) -> models.Conversation:
+    # Contexts are isolated: a chat from another organization (or personal space) is not readable here.
     c = db.get(models.Conversation, cid)
-    if not c or c.user_id != u.id:
+    if not c or c.user_id != u.id or c.org_id != u.org_id:
         raise HTTPException(404, "chat not found")
     return c
 
@@ -38,13 +39,15 @@ def _chat_row(db, u, c):
 def chats(q: str = "", limit: int = 30, offset: int = 0, u: models.User = Depends(current_user),
           db: Session = Depends(get_db)):
     C = models.Conversation
-    qry = db.query(C).filter(C.user_id == u.id, C.archived.is_(False), C.title.isnot(None))  # untitled = empty draft chats
+    qry = db.query(C).filter(C.user_id == u.id, C.org_id == u.org_id, C.archived.is_(False),
+                             C.title.isnot(None))  # untitled = empty draft chats
     if q.strip():
         qry = qry.filter(C.title.ilike(like_pattern(q.strip()[:100]), escape="\\"))
     qry = qry.order_by(C.updated.desc(), C.id.desc())
     total = qry.count()
     rows = qry.offset(max(0, offset)).limit(min(max(1, limit), 100)).all()
-    pinned = [] if offset else db.query(C).filter(C.user_id == u.id, C.archived.is_(False), C.title.isnot(None), C.pinned.is_(True)) \
+    pinned = [] if offset else db.query(C).filter(C.user_id == u.id, C.org_id == u.org_id, C.archived.is_(False),
+                                                 C.title.isnot(None), C.pinned.is_(True)) \
         .order_by(C.updated.desc()).limit(20).all()
     return {"total": total, "pinned": [_chat_row(db, u, c) for c in pinned],
             "chats": [_chat_row(db, u, c) for c in rows if not (c.pinned and not offset and not q.strip())]}
@@ -60,7 +63,8 @@ class NewChatIn(BaseModel):
 @router.post("/chats")
 def new_chat(b: NewChatIn, u: models.User = Depends(current_user), db: Session = Depends(get_db)):
     # reuse the user's latest empty draft chat instead of piling up empty rows
-    c = None if b.force_new else (db.query(models.Conversation).filter_by(user_id=u.id, archived=False, channel="web")
+    c = None if b.force_new else (db.query(models.Conversation)
+         .filter_by(user_id=u.id, org_id=u.org_id, archived=False, channel="web")
          .filter(models.Conversation.title.is_(None)).order_by(models.Conversation.id.desc()).first())
     if c is not None and db.query(models.Message.id).filter_by(conversation_id=c.id).first() is None:
         c.account_id = c.region = None  # a fresh chat starts from the user's default again
@@ -310,6 +314,10 @@ def plan_retry(pid: int, u: models.User = Depends(current_user), db: Session = D
     p = db.get(models.Plan, pid)
     if not p or p.org_id != u.org_id:
         raise HTTPException(404, "plan not found")
+    contexts.require(db, u, "use_cloud", org=p.org_id, workspace_id=p.workspace_id)
+    acct = db.get(models.CloudAccount, p.account_id) if p.account_id else None
+    if not acct or not bindings.can_use(u, acct):
+        raise HTTPException(404, {"code": "account_not_usable", "message": "That cloud account is not available to you."})
     if p.status not in ("blocked", "failed", "partial"):
         raise HTTPException(409, f"plan is {p.status}; nothing to retry")
     try:

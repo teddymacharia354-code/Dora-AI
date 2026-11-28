@@ -1,3 +1,95 @@
+# Dora complete product experience (November 2026 specification)
+
+Implements the attached product specification end to end on top of v5.3. New surface: `/console`; the existing
+conversation app at `/` is unchanged apart from a console and Terms link in the user menu.
+
+## Contexts and organizations
+- Personal context and organizations as first-class contexts (`Org.is_personal`, `Membership`); the session token
+  carries the active context and the API resolves it per request, so isolation needs no per-endpoint filter.
+- Roles owner/admin/developer/viewer, workspace roles, teams, workspaces (production flagged), policy engine
+  (organization baseline narrowed per workspace), invitations (expiry, resend, revoke, address match), audit log,
+  billing without a fake integration, account deletion with a 30-day cancellable period.
+
+## Cloud connections
+- 15 fixed service categories per provider, 66 AWS managed policies, 46 GCP predefined roles, 34 Azure built-in
+  roles, bundles, risk levels and elevated flags (`app/catalogs.py`).
+- Fast / Secure / Organization methods with real per-provider setup payloads and verification (AWS STS + IAM,
+  GCP service-account/testIamPermissions, Azure ARM). A connection is `connecting` until verification succeeds.
+- Elevated selections require a Terms acceptance bound to the permission configuration hash (`app/terms.py`).
+- Disconnect, revoke and account deletion are distinct; each states what remains in the cloud account.
+
+## Cloud worlds and chat
+- `/api/worlds*`: per-provider chat lists, explicit account/region switching, cross-cloud intent guard,
+  approval-gated plans, attachments scoped to the context.
+- Server-side AI provider chain with ordered fallback and an honest local helper when no key is configured
+  (`app/ai_providers.py`, `app/cloud_chat.py`).
+
+## Schema and tests
+- Migration `0008_complete_product_experience` (additive).
+- `tests/test_console.py` covers catalogs, summaries, Terms, contexts, invitation lifecycle, elevated permissions,
+  world guards, the cross-cloud guard and policy enforcement.
+
+## Conservative hardening, performance and benchmarks (November 27, 2026)
+- **Workspace policy is enforced where connections are created and verified.** A workspace-level
+  `allowed_providers` (or any workspace policy override) now applies to `/api/connections` and to verification, so a
+  narrowing workspace policy cannot be bypassed by creating the draft under the organization baseline. Workspace
+  viewers are refused by the existing role check.
+- **Chat and account stay consistent across workspaces.** `bindings.resolve()` returns no account when a chat's bound
+  account does not belong to its workspace (source `workspace_mismatch`) instead of silently falling back to another
+  account; `switch`/`find_account` only consider accounts of the chat's workspace; moving a chat to another workspace
+  without a compatible account is a 409; the context endpoint only offers accounts of that workspace; and planning
+  (`deploy`) re-checks `use_cloud` in the workspace, so a workspace viewer can chat but cannot propose a plan.
+- **AI provider failures are bounded and honest.** Each attempt has its own timeout (`DORA_AI_ATTEMPT_TIMEOUT`, 20 s
+  by default) inside the turn budget, so one hung provider no longer consumes the whole request before fallback.
+  Malformed JSON bodies, empty answers, missing candidates, invalid tool-argument JSON and non-object arguments are
+  classified and either fall back or are reported - never executed as `{}`. The chat loop refuses a third identical
+  tool call, never runs a tool whose arguments failed to parse, and says plainly when it stopped after the step limit.
+- **Latency is measured where the work happens.** Chat turns record context, provider and per-tool durations (numbers
+  only) in the audit log; Terraform jobs record `preflight`, `init`, `plan`, `plan_save`, `approval_wait`,
+  `init_apply`, `apply`, `verify` and `job_total` on the plan. Approval waiting is reported separately from execution.
+  The console shows the worker's real stage (Initializing, Planning, Awaiting approval, Applying, Verifying) instead
+  of an invented percentage.
+- **Deletion is complete.** The retention worker now also removes plans, jobs and Terraform artifacts (saved plans,
+  generated files, outputs), resources, snapshots, channel codes and the S3 objects behind attachments, plans,
+  generated files, outputs and snapshots; personal-context cloud connections are deleted, organization connections
+  are retained but no longer attributed to the person, and audit rows are kept with the user id removed. Each account
+  is purged in its own transaction, so one failure cannot block the others.
+- **Migration 0008 is safer.** Boolean defaults use dialect-correct `true`/`false` (the previous `"0"`/`"1"` text
+  defaults are invalid on PostgreSQL), and `downgrade()` drops the indexes it created before dropping their columns,
+  which previously failed on SQLite batch migrations.
+- **Catalog corrections:** `AmazonEKSClusterPolicy` is described as a cluster-role policy (not EKS management), and
+  GCP `roles/secretmanager.admin` / `roles/cloudkms.admin` are labelled `admin` because they can change IAM policy
+  on secrets and keys.
+- **Benchmarks:** `benchmarks/bench_chat.py` measures the real server chat pipeline (simulated model latency) and
+  `benchmarks/bench_infra.py` drives the real plan -> approval -> apply -> verify pipeline with a local fake OpenTofu
+  binary (no cloud credentials, no real infrastructure). Neither is part of CI.
+- **Real OpenTofu timings (opt-in):** `python benchmarks/bench_infra.py --real-aws --aws-test-account <12-digit id>`
+  uses the real `tofu` binary and AWS provider to create one disposable, `force_destroy` S3 bucket in a dedicated test
+  account, records real init/plan/apply/verify stage timings, then destroys it. It refuses to run without the explicit
+  test-account flag, a matching STS identity and explicitly configured environment credentials, and cleanup is
+  attempted even when a measured phase fails.
+
+## Authorization audit and verification honesty
+- Fixed: workspace roles were normalized with the organization roles, so a workspace `lead` became `viewer` and lost
+  `approve`, `use_cloud`, `connect_cloud`, `manage_files` and `manage_memory`. Workspace roles now use their own
+  vocabulary (`norm_workspace_role`), and plan approval no longer requires an organization admin, so a workspace lead
+  can actually approve.
+- Endpoint enforcement (previously calculated but not applied everywhere): connection setup could be edited by any
+  member, private connections could be verified/revoked by other members, templates were downloadable by any member,
+  chat reads crossed contexts, `tf/propose` ignored account sharing, the legacy `/api/audit` skipped redaction, and
+  job logs were readable by viewers. Each now checks the effective permission and account ownership.
+- Workspace scoping: creating a connection in a workspace requires `connect_cloud` *in that workspace*, workspace
+  viewers cannot create one, and chats/accounts cannot be mixed across workspaces.
+- Context isolation: chat reads and lists (v3, hybrid and cloud worlds) require the active context, so changing
+  context never exposes another organization's chats.
+- Verification now reports identity and permissions separately: `permission_verification` carries `identity_verified`,
+  `permissions_verified`, `level`, `checked`, `unverified`, `reason` and `note`. AWS reports whether role policies
+  could be inspected, GCP reports which roles were probed and which have no probe, and Azure reports role-assignment
+  presence without claiming the assignment targets this principal. The console shows the distinction on each card
+  and in the permissions dialog instead of calling everything "Verified".
+
+---
+
 # Dora v5.3: sign-in hardening and Firebase Hosting
 
 Same design, layout and features. Details: `docs/AUTHENTICATION.md`, `docs/DEPLOYMENT.md`.
