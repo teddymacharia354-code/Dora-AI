@@ -302,11 +302,94 @@ def plan_view(pid: int, u: models.User = Depends(current_user), db: Session = De
     j = db.query(models.Job).filter_by(plan_id=p.id).order_by(models.Job.id.desc()).first()
     art = db.get(models.TfArtifact, p.id) if p.kind == "terraform" else None
     t = p.tf or {}
+    from . import approvals
+    rows = (db.query(models.PlanApproval).filter_by(plan_id=p.id)
+            .order_by(models.PlanApproval.id).all()) if a else []
     return {**_plan(p), "account_name": a.name if a else None,
             "job": None if not j else {"id": j.id, "status": j.status, "verification": j.verification,
                                        "log_tail": [l["msg"] for l in (j.log or [])[-6:]]},
             "assets": sorted((art.assets or {}).keys()) if art else [],
-            "outputs": t.get("outputs") or {}, "permission_fix": t.get("permission_fix")}
+            "outputs": t.get("outputs") or {}, "permission_fix": t.get("permission_fix"),
+            "approvals": [{"user_id": r.user_id, "decision": r.decision,
+                           "created": r.created.isoformat() if r.created else None} for r in rows],
+            "requirements": approvals.checks(db, p)}
+
+
+# ---------------- Terraform state: backups, export, restore ----------------
+def _state_ws(db, u, wid: int) -> models.TfWorkspace:
+    from . import bindings, statebackup
+    ws = statebackup.find_workspace(db, u, wid)
+    if not ws:
+        raise HTTPException(404, "project not found")
+    acct = db.get(models.CloudAccount, ws.account_id) if ws.account_id else None
+    if acct and not bindings.can_use(u, acct):
+        raise HTTPException(404, "project not found")
+    return ws
+
+
+@router.get("/projects/{wid}/backups")
+def state_backups(wid: int, u: models.User = Depends(current_user), db: Session = Depends(get_db)):
+    from . import statebackup
+    ws = _state_ws(db, u, wid)
+    contexts.require(db, u, "view", org=ws.org_id)
+    return {"workspace": ws.name, "serial": ws.state_serial, "backups": statebackup.rows(db, ws.id)}
+
+
+@router.post("/projects/{wid}/backups")
+def state_backup_now(wid: int, u: models.User = Depends(current_user), db: Session = Depends(get_db)):
+    from . import statebackup
+    ws = _state_ws(db, u, wid)
+    contexts.require(db, u, "use_cloud", org=ws.org_id)
+    row = statebackup.backup(db, ws, "manual")
+    if not row:
+        raise HTTPException(409, "this project has no state to back up yet")
+    return {"ok": True, "id": row.id, "serial": row.serial, "sha256": row.sha256}
+
+
+@router.get("/projects/{wid}/state")
+def state_export(wid: int, u: models.User = Depends(current_user), db: Session = Depends(get_db)):
+    """Download the real Terraform state so the customer is never locked in to Dora."""
+    from . import statebackup
+    ws = _state_ws(db, u, wid)
+    contexts.require(db, u, "use_cloud", org=ws.org_id)
+    try:
+        payload = statebackup.export_payload(ws)
+    except ValueError as e:
+        raise HTTPException(409, str(e))
+    models.audit(db, ws.org_id, u.id, "tf.state_exported", workspace_id=ws.id, serial=ws.state_serial)
+    db.commit()
+    return payload
+
+
+class StateImportIn(BaseModel):
+    state: dict | None = None
+    format: str | None = None
+
+
+@router.put("/projects/{wid}/state")
+def state_import(wid: int, b: StateImportIn, u: models.User = Depends(current_user),
+                 db: Session = Depends(get_db)):
+    from . import statebackup
+    ws = _state_ws(db, u, wid)
+    contexts.require(db, u, "approve", org=ws.org_id)
+    try:
+        return statebackup.import_payload(db, ws, b.model_dump())
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+
+
+@router.post("/projects/{wid}/backups/{bid}/restore")
+def state_restore(wid: int, bid: int, u: models.User = Depends(current_user), db: Session = Depends(get_db)):
+    from . import statebackup
+    ws = _state_ws(db, u, wid)
+    contexts.require(db, u, "approve", org=ws.org_id)
+    try:
+        out = statebackup.restore(db, ws, bid)
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+    models.audit(db, ws.org_id, u.id, "tf.state_restore_requested", workspace_id=ws.id, backup_id=bid)
+    db.commit()
+    return out
 
 
 @router.post("/plans/{pid}/retry")

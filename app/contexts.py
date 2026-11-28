@@ -12,7 +12,7 @@ import re
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
-from . import models
+from . import models, windows
 
 ROLES = ("owner", "admin", "developer", "viewer")
 LEGACY_ROLE = {"member": "developer"}  # old rows used admin|member
@@ -51,6 +51,14 @@ POLICY_DEFAULTS = {
     "invite_default_role": "developer",
     "require_workspace_for_cloud_chat": False,
     "allow_data_plane_permissions": True,
+    # ---- trust controls (plans) ----
+    "allowed_actions": [],                 # cloud action globs a plan may use; empty = unrestricted
+    "cost_budget_usd": 0,                  # monthly budget per plan; 0 = no limit
+    "production_approvals_required": 1,    # distinct approvers for production workspaces
+    "segregation_of_duties": False,        # the person who proposed a plan cannot approve it
+    "change_window": dict(windows.DEFAULT),
+    "automation_enabled": True,            # organizations may switch Automation off entirely
+    "automation_max_per_workspace": 30,
 }
 
 POLICY_LABELS = {
@@ -72,6 +80,20 @@ POLICY_LABELS = {
                                          "Cloud chats must be created inside a workspace."),
     "allow_data_plane_permissions": ("Allow data-plane permissions", "boolean",
                                      "Azure data-plane roles (for example blob data) can be selected."),
+    "allowed_actions": ("Allowed cloud actions (comma separated globs)", "csv",
+                        "When set, Dora refuses any plan that needs a cloud action outside this list."),
+    "cost_budget_usd": ("Monthly cost budget per plan (USD)", "number",
+                        "0 means no limit. A plan above the budget needs an explicit over-budget confirmation."),
+    "production_approvals_required": ("Approvers required for production", "number",
+                                      "How many different people must approve a plan in a production workspace."),
+    "segregation_of_duties": ("Proposer cannot approve their own plan", "boolean",
+                              "When on, a plan needs approval from someone other than the person who proposed it."),
+    "change_window": ("Change window for production", "json",
+                      "When enabled, production plans can only be approved inside these days and hours."),
+    "automation_enabled": ("Allow Automation", "boolean",
+                          "When off, no automation can be created, activated or run in this context."),
+    "automation_max_per_workspace": ("Maximum automations per workspace", "number",
+                                     "A hard cap so one workspace cannot exhaust the worker."),
 }
 
 

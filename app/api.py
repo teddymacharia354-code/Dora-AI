@@ -236,6 +236,11 @@ def _plan(p):
             "provider": p.provider, "region": p.region, "retry_of": p.retry_of, "conversation_id": p.conversation_id,
             "stage": (p.tf or {}).get("stage"),
             "timings": (p.tf or {}).get("timings") or None,
+            # Plan comprehension, grounded cost and least privilege: derived from the saved plan, never from a model.
+            "changes": (p.tf or {}).get("changes"),
+            "cost": (p.tf or {}).get("cost"),
+            "least_privilege": (p.tf or {}).get("least_privilege"),
+            "origin": (p.tf or {}).get("origin"),
             "confirm_phrase": f"APPROVE {p.id}" if p.needs_confirm else None}
 
 
@@ -265,9 +270,15 @@ class ApproveIn(BaseModel):
 @router.post("/plans/{pid}/approve")
 def approve(pid: int, b: ApproveIn, u: models.User = Depends(current_user), db: Session = Depends(get_db)):
     try:
-        return {"job_id": approvals.approve(db, u, pid, b.plan_hash, b.confirm, via="web")}
+        return approvals.approve(db, u, pid, b.plan_hash, b.confirm, via="web")
     except approvals.ApprovalError as e:
         raise HTTPException(e.status, e.msg)
+
+
+@router.get("/plans/{pid}/requirements")
+def plan_requirements(pid: int, u: models.User = Depends(current_user), db: Session = Depends(get_db)):
+    """What this plan needs before it can run: approvers, change window, budget phrase."""
+    return approvals.checks(db, _get_plan(db, u, pid))
 
 
 @router.post("/plans/{pid}/reject")

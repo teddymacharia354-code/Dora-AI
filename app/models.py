@@ -442,5 +442,139 @@ class Integration(Base):
     updated: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
 
+class TfStateBackup(Base):
+    """A rolling copy of a workspace's Terraform state, so infrastructure stays manageable even if the live state row
+    is lost. Stored in object storage when configured, otherwise as an encrypted column (never plaintext)."""
+    __tablename__ = "tf_state_backups"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    org_id: Mapped[int] = mapped_column(Integer, index=True)
+    workspace_id: Mapped[int] = mapped_column(Integer, index=True)
+    serial: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    sha256: Mapped[str] = mapped_column(String(64), index=True)
+    reason: Mapped[str] = mapped_column(String(20), default="apply", server_default="apply")
+    size: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    key: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    data_enc: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class PlanApproval(Base):
+    """One person's decision on a plan. Plans that need several approvers keep every decision here; the plan row
+    only stores the final approver."""
+    __tablename__ = "plan_approvals"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    plan_id: Mapped[int] = mapped_column(ForeignKey("plans.id"), index=True)
+    user_id: Mapped[int] = mapped_column(Integer, index=True)
+    decision: Mapped[str] = mapped_column(String(20), default="approved")  # approved | rejected
+    note: Mapped[str] = mapped_column(Text, default="", server_default="")
+    created: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class AutomationTemplate(Base):
+    """A versioned, backend-executable automation definition. Templates are data: the engine runs the same
+    definition a user-built automation would use."""
+    __tablename__ = "automation_templates"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    key: Mapped[str] = mapped_column(String(60), unique=True, index=True)
+    version: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
+    category: Mapped[str] = mapped_column(String(40), index=True)
+    title: Mapped[str] = mapped_column(String(120))
+    description: Mapped[str] = mapped_column(Text, default="", server_default="")
+    provider: Mapped[str] = mapped_column(String(20), default="aws", server_default="aws")
+    definition: Mapped[dict] = mapped_column(JSON, default=dict)
+    read_only: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")
+    can_plan: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    requires_approval: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    sort: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    updated: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class Automation(Base):
+    __tablename__ = "automations"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    org_id: Mapped[int] = mapped_column(ForeignKey("orgs.id"), index=True)
+    workspace_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    account_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    created_by: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    name: Mapped[str] = mapped_column(String(120))
+    description: Mapped[str] = mapped_column(Text, default="", server_default="")
+    # draft | active | paused | needs_attention | failed | archived
+    status: Mapped[str] = mapped_column(String(20), default="draft", index=True)
+    # 1 read-only, 2 plan-only, 3 approval-gated execution. Never above 3 without a product decision.
+    permission_level: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
+    definition: Mapped[dict] = mapped_column(JSON, default=dict)
+    version: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
+    next_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
+    last_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_success_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    consecutive_failures: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    active_run_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    created: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    updated: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class AutomationVersion(Base):
+    __tablename__ = "automation_versions"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    automation_id: Mapped[int] = mapped_column(ForeignKey("automations.id"), index=True)
+    version: Mapped[int] = mapped_column(Integer)
+    definition: Mapped[dict] = mapped_column(JSON, default=dict)
+    created_by: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    created: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class AutomationRun(Base):
+    __tablename__ = "automation_runs"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    automation_id: Mapped[int] = mapped_column(ForeignKey("automations.id"), index=True)
+    org_id: Mapped[int] = mapped_column(ForeignKey("orgs.id"), index=True)
+    workspace_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    account_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    version: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
+    trigger: Mapped[str] = mapped_column(String(20), default="schedule", server_default="schedule")
+    # queued | running | waiting_approval | completed | failed | cancelled | skipped
+    status: Mapped[str] = mapped_column(String(20), default="queued", index=True)
+    started: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    finished: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    attempts: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    locked_by: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    locked_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    cancel_requested: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    summary: Mapped[str] = mapped_column(Text, default="", server_default="")
+    report: Mapped[str] = mapped_column(Text, default="", server_default="")
+    findings: Mapped[list] = mapped_column(JSON, default=list)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    plan_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    notifications: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    created: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class AutomationStep(Base):
+    __tablename__ = "automation_steps"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    run_id: Mapped[int] = mapped_column(ForeignKey("automation_runs.id"), index=True)
+    idx: Mapped[int] = mapped_column(Integer, default=0)
+    type: Mapped[str] = mapped_column(String(40))
+    title: Mapped[str] = mapped_column(String(160), default="", server_default="")
+    status: Mapped[str] = mapped_column(String(20), default="pending")  # pending|running|completed|failed|skipped
+    output: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    started: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    finished: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class Notification(Base):
+    __tablename__ = "notifications"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    org_id: Mapped[int] = mapped_column(Integer, index=True)
+    user_id: Mapped[int] = mapped_column(Integer, index=True)
+    kind: Mapped[str] = mapped_column(String(40))
+    title: Mapped[str] = mapped_column(String(160))
+    body: Mapped[str] = mapped_column(Text, default="", server_default="")
+    meta: Mapped[dict] = mapped_column(JSON, default=dict)
+    read: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    created: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
 def audit(db, org_id, user_id, event, **detail):
     db.add(Audit(org_id=org_id, user_id=user_id, event=event, detail=detail))
