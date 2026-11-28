@@ -63,6 +63,11 @@ conversation app at `/` is unchanged apart from a console and Terms link in the 
 - **Benchmarks:** `benchmarks/bench_chat.py` measures the real server chat pipeline (simulated model latency) and
   `benchmarks/bench_infra.py` drives the real plan -> approval -> apply -> verify pipeline with a local fake OpenTofu
   binary (no cloud credentials, no real infrastructure). Neither is part of CI.
+- **Real OpenTofu timings (opt-in):** `python benchmarks/bench_infra.py --real-aws --aws-test-account <12-digit id>`
+  uses the real `tofu` binary and AWS provider to create one disposable, `force_destroy` S3 bucket in a dedicated test
+  account, records real init/plan/apply/verify stage timings, then destroys it. It refuses to run without the explicit
+  test-account flag, a matching STS identity and explicitly configured environment credentials, and cleanup is
+  attempted even when a measured phase fails.
 
 ## Authorization audit and verification honesty
 - Fixed: workspace roles were normalized with the organization roles, so a workspace `lead` became `viewer` and lost

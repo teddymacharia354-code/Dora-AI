@@ -237,3 +237,27 @@ python benchmarks/bench_infra.py    # plan -> approval -> apply -> verify, local
 Both print p50/p95 or stage timings and exit non-zero if the pipeline breaks. They use no cloud credentials and never
 create real infrastructure, so their provider timings are simulated; server, database, tool and subprocess timings are
 real. Set `BENCH_REPEATS` to change the number of chat repetitions.
+
+### Real OpenTofu timings against a disposable AWS test account
+
+The infrastructure benchmark can measure real OpenTofu stages instead of the fake binary. It is opt-in and refuses to
+run unless a disposable test account is named explicitly and verified:
+
+```bash
+export AWS_ACCESS_KEY_ID=... AWS_SECRET_ACCESS_KEY=...   # AWS_SESSION_TOKEN for temporary credentials
+python benchmarks/bench_infra.py --real-aws --aws-test-account 123456789012 --aws-region us-east-1
+```
+
+- `--aws-test-account` is mandatory with `--real-aws`; the script exits non-zero if it is missing, is not a 12-digit
+  account id, or if the credentials do not belong to exactly that account (checked with STS before anything runs).
+- Credentials must be set explicitly in the environment; profiles and instance roles are not used, and nothing is
+  printed.
+- It creates one `dora-bench-<account>-<timestamp>` S3 bucket with `force_destroy = true`, records the real
+  init/plan/apply/verify timings, then plans and applies a destroy. Cleanup runs even if a measured phase fails, with a
+  direct bucket deletion as a fallback.
+- Point it only at a dedicated, disposable AWS account: the account you name is the account that gets modified.
+- Run it with the real `tofu` binary installed (or set `TERRAFORM_BIN`). The first run also downloads the AWS provider
+  unless `TF_PLUGIN_CACHE_DIR` points at an existing cache.
+
+`python -m pytest -q tests/test_benchmarks.py` covers the guards without any credentials: missing test-account flag,
+invalid account id, missing explicit credentials, and the default simulated mode.
