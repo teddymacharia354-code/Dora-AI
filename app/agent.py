@@ -75,8 +75,9 @@ TOOLS = [
                     "gcp: identity,buckets,instances,firewalls.",
      "parameters": {"type": "object", "properties": {
          "account_id": {"type": "integer"},
-         "what": {"type": "string", "enum": ["identity", "s3", "ec2", "security_groups", "resource_groups",
-                                             "storage_accounts", "vms", "nsgs", "buckets", "instances", "firewalls"]}},
+         "what": {"type": "string", "enum": ["identity", "s3", "ec2", "security_groups", "rds", "backups",
+                                             "resource_groups", "storage_accounts", "vms", "nsgs", "buckets",
+                                             "instances", "firewalls"]}},
          "required": ["account_id", "what"]}},
     {"name": "terraform_workspaces",
      "description": "List this customer's projects (workspaces) with region and last applied files (internal; never show HCL).",

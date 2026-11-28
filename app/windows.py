@@ -7,6 +7,7 @@ window? It is pure, so it is easy to test and impossible to bypass from the fron
 from datetime import datetime, time as dtime
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+WEEKDAY_NAMES = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
 DEFAULT = {"enabled": False, "days": [1, 2, 3, 4, 5], "start": "09:00", "end": "17:00", "timezone": "UTC"}
 
 
@@ -54,7 +55,7 @@ def check(cfg: dict | None, when: datetime | None = None) -> tuple[bool, str]:
 
 
 def _days(days: list[int]) -> str:
-    names = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+    names = list(WEEKDAY_NAMES)
     return ", ".join(names[d - 1] for d in sorted(days))
 
 

@@ -67,4 +67,34 @@ def inspect(creds: dict, what: str) -> dict:
                                   "protocol": p.get("IpProtocol"),
                                   "from": p.get("FromPort"), "to": p.get("ToPort")})
         return {"world_open_ingress_rules": risky[:100]}
+    if what == "rds":
+        c = s.client("rds")
+        out = []
+        for db in c.describe_db_instances().get("DBInstances", [])[:50]:
+            out.append({"id": db.get("DBInstanceIdentifier"), "engine": db.get("Engine"),
+                        "class": db.get("DBInstanceClass"), "status": db.get("DBInstanceStatus"),
+                        "multi_az": bool(db.get("MultiAZ")),
+                        "backup_retention_days": db.get("BackupRetentionPeriod"),
+                        "latest_restorable": (db.get("LatestRestorableTime").isoformat()
+                                              if db.get("LatestRestorableTime") else None),
+                        "storage_encrypted": bool(db.get("StorageEncrypted")),
+                        "publicly_accessible": bool(db.get("PubliclyAccessible")),
+                        "allocated_storage_gb": db.get("AllocatedStorage")})
+        return {"databases": out}
+    if what == "backups":
+        c = s.client("backup")
+        vaults = []
+        for v in c.list_backup_vaults().get("BackupVaultList", [])[:20]:
+            name = v.get("BackupVaultName")
+            row = {"vault": name, "recovery_points": v.get("NumberOfRecoveryPoints")}
+            try:
+                pts = c.list_recovery_points_by_backup_vault(BackupVaultName=name, MaxResults=5)
+                row["latest"] = [{"resource": p.get("ResourceType"), "status": p.get("Status"),
+                                  "created": p.get("CreationDate").isoformat() if p.get("CreationDate") else None}
+                                 for p in pts.get("RecoveryPoints", [])]
+            except ClientError as e:
+                row["latest"] = []
+                row["note"] = f"cannot list recovery points: {e.response['Error']['Code']}"
+            vaults.append(row)
+        return {"vaults": vaults}
     raise ValueError(f"unsupported inspect target: {what}")

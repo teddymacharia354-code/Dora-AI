@@ -13,6 +13,7 @@ from .v3_api import router as v3_router
 from .hybrid_api import router as hybrid_router
 from .org_api import router as org_router, terms_router
 from .connect_api import router as connect_router
+from .automation_api import router as automation_router
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 from . import errors
@@ -30,6 +31,9 @@ async def lifespan(app):
     if not ins.has_table("workspace_snapshots"):
         # Additive migration 0007. Dora still runs; server-side snapshot storage reports snapshot_store_unavailable.
         print("[dora] WARNING: run `alembic upgrade head` to enable server-side snapshot storage (0007)", flush=True)
+    if not ins.has_table("automations"):
+        # Additive migration 0009: the console keeps working, the Automation pages report that it is not enabled.
+        print("[dora] WARNING: run `alembic upgrade head` to enable Automation (0009)", flush=True)
     yield
 
 
@@ -50,6 +54,7 @@ app.include_router(hybrid_router)
 app.include_router(org_router)
 app.include_router(terms_router)
 app.include_router(connect_router)
+app.include_router(automation_router)
 _STATIC = os.path.join(os.path.dirname(__file__), "static")
 
 

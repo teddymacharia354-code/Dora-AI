@@ -315,3 +315,13 @@ and the UI says so — it is never presented as a model answer. `GET /api/ai/sta
 Key endpoints: `/api/catalogs/{provider}`, `/api/connections*`, `/api/connected-clouds`, `/api/worlds*`,
 `/api/contexts*`, `/api/terms*`, `/api/orgs/{id}/*` (members, invitations, teams, workspaces, policies, billing,
 audit), `/api/me/*`, `/api/files`, `/api/invitations`.
+
+## Automation
+
+**Automation** in the console lets you assign Dora an ongoing responsibility: a health check every morning, a weekly
+cost review, backup verification, public-exposure monitoring, or an automation you describe in your own words. Each one
+is a stored, typed workflow with a schedule, one cloud account, a permission level (read-only by default) and a
+lifecycle. It runs on Dora's own scheduler and worker — not in your browser — and a run keeps going after you close the
+page. Anything that would change infrastructure becomes an ordinary plan with the same approval, cost and permission
+checks as a chat request; there is no automation that applies changes by itself. Requires `alembic upgrade head` and a
+running worker (`python -m app.worker`). Architecture, safety model, API and limitations: [docs/AUTOMATION.md](docs/AUTOMATION.md).

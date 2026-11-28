@@ -142,6 +142,7 @@ function renderWorldBar() {
 
 const PERSONAL_NAV = [
   ["chats", "#/chats", "Cloud chats"],
+  ["automation", "#/automation", "Automation"],
   ["clouds", "#/clouds", "Connected clouds"],
   ["integrations", "#/integrations", "Integrations"],
   ["files", "#/files", "Files"],
@@ -154,6 +155,7 @@ const ORG_NAV = [
   ["members", "#/members", "Members"],
   ["teams", "#/teams", "Teams"],
   ["workspaces", "#/workspaces", "Workspaces"],
+  ["automation", "#/automation", "Automation"],
   ["clouds", "#/clouds", "Connected clouds"],
   ["policies", "#/policies", "Policies"],
   ["billing", "#/billing", "Billing"],
@@ -247,6 +249,7 @@ const ROUTES = {
   chats: pageChats,
   world: pageWorld,
   connect: pageConnect,
+  automation: (a, b) => window.DoraAutomation.page(a, b),
 };
 
 async function route() {

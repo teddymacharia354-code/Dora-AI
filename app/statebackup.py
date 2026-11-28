@@ -118,7 +118,8 @@ def import_payload(db, ws, payload: dict) -> dict:
     """Accept a previously exported document (or real terraform.tfstate) after checking its shape."""
     if not isinstance(payload, dict):
         raise ValueError("send an exported Dora state document or a terraform.tfstate object")
-    state = payload.get("state") if payload.get("format") == STATE_FORMAT else payload
+    shared = payload.get("state")
+    state = shared if isinstance(shared, dict) else payload
     if not isinstance(state, dict) or "version" not in state:
         raise ValueError("that is not Terraform state (no version field)")
     if ws.busy_job_id:
