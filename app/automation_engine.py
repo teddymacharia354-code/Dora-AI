@@ -8,8 +8,10 @@ change infrastructure becomes an ordinary Dora plan, which still needs human app
 existing Terraform worker.
 
 Ownership is fenced. A workbook only writes while a conditional UPDATE proves it still owns the run, and a long step
-renews the lease from a heartbeat thread. If a worker dies, its lease expires and another worker recovers the run
-atomically; the dead worker cannot come back and commit over the new owner's work. Recovery keeps completed steps and
+renews the lease from a heartbeat thread. A renewal that fails is logged, and repeated failures count as ownership
+loss: a worker that can no longer prove it holds the run discards its step instead of quietly outliving its lease.
+If a worker dies, its lease expires and another worker recovers the run atomically; the dead worker cannot come back
+and commit over the new owner's work. Recovery keeps completed steps and
 retries the one that was in flight (its result was never committed), so inspections, notifications and plans are not
 duplicated.
 """
@@ -30,6 +32,7 @@ from .security import decrypt_json
 RUN_LEASE_SECONDS = int(__import__("os").getenv("AUTOMATION_RUN_LEASE_SECONDS", "300"))
 MAX_ATTEMPTS_CAP = 5
 MAX_RECOVERIES = 5
+HEARTBEAT_FAILURE_LIMIT = 2  # consecutive failed lease renewals that mean the worker must stop trusting its lease
 
 PROVIDER_MODULE = {"aws": aws, "azure": azure_cloud, "gcp": gcp_cloud}
 TERMINAL_STATUSES = ("completed", "failed", "cancelled", "skipped")
@@ -260,25 +263,51 @@ def heartbeat(db, run_id: int, worker_id: str, lease: int = RUN_LEASE_SECONDS) -
     return ok
 
 
+def _heartbeat_interval(lease: int) -> float:
+    return max(1.0, min(30.0, lease / 3.0))
+
+
 class _Heartbeat:
-    """Renews a run's lease while a step is running, and records the moment ownership is lost."""
+    """Renews a run's lease while a step is running, and records the moment ownership is lost.
+
+    A transient database error does not kill the step: the next beat retries. It is not silent either. The first
+    failure is logged (once per step, so a broken database does not flood the log) and a run of
+    ``HEARTBEAT_FAILURE_LIMIT`` consecutive failures counts as ownership loss: the worker can no longer prove it holds
+    the lease, so it must not commit the step's result. Only the exception class is logged; driver messages can echo
+    connection strings and credentials.
+    """
 
     def __init__(self, run_id: int, worker_id: str, lease: int):
         self.run_id, self.worker_id, self.lease = run_id, worker_id, lease
         self.lost = threading.Event()
+        self.failures = 0  # consecutive failed renewals
+        self.error: str | None = None  # exception class of the last failure
+        self._logged = False
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
 
     def _beat(self):
-        interval = max(1.0, min(30.0, self.lease / 3.0))
+        interval = _heartbeat_interval(self.lease)
         while not self._stop.wait(interval):
             db = SessionLocal()
             try:
                 if not heartbeat(db, self.run_id, self.worker_id, self.lease):
+                    print(f"[automation] lost the lease on run {self.run_id}; discarding this step", flush=True)
                     self.lost.set()
                     return
-            except Exception:  # a transient database error must not kill the step; the next beat retries
-                pass
+                self.failures, self.error = 0, None
+            except Exception as e:  # a transient database error must not kill the step; the next beat retries
+                self.failures += 1
+                self.error = type(e).__name__
+                if not self._logged:
+                    self._logged = True
+                    print(f"[automation] heartbeat failed for run {self.run_id} ({self.error}); the step keeps "
+                          f"running and the next beat retries", flush=True)
+                if self.failures >= HEARTBEAT_FAILURE_LIMIT:
+                    print(f"[automation] treating run {self.run_id} as lost after {self.failures} consecutive "
+                          f"heartbeat failures", flush=True)
+                    self.lost.set()
+                    return
             finally:
                 db.close()
 

@@ -61,8 +61,10 @@ Automation (definition, version, next_run_at)
   its result instead of overwriting the new owner's work (this also covers notification deduplication and the
   "is there already a plan for this run" check).
 * **Heartbeats.** Long steps renew the lease from a heartbeat thread (every min(30 s, lease/3)); when the heartbeat
-  finds the run was taken over, the step's result is discarded. Losing ownership also drops `locked_by` ownership on
-  the run, so the replacement resumes at the pending step.
+  finds the run was taken over, the step's result is discarded.   A renewal that fails is logged once per step (only the exception class: driver messages can echo connection
+  strings) and the next beat retries; two consecutive failures count as ownership loss, so a worker that cannot prove
+  it holds the lease stops and discards its step instead of outliving the lease silently. Losing ownership also drops
+  `locked_by` ownership on the run, so the replacement resumes at the pending step.
 * **Execution** is step-by-step and commits after every step. A restart resumes at the next `pending` step; completed
   steps are not re-run. Cancellation is checked before each step.
 * **Retries** are bounded: `retry.max_attempts` (1-5) with `backoff_seconds`, enforced through the same lease field.
@@ -244,7 +246,8 @@ Relevant environment variables:
 * scheduler: one run created, `next_run_at` advanced, no overlapping run on the second pass;
 * lease recovery: an expired `running` lease is reclaimed atomically, the in-flight step goes back to `pending`, the
   completed step is kept and its provider call is not repeated, the dead worker cannot write, heartbeat renews the
-  lease and refuses after takeover, a repeatedly abandoned run is failed and the automation's reference is cleared,
+  lease and refuses after takeover, a failing heartbeat is logged once per step and repeated failures make the worker
+  discard its step, a repeatedly abandoned run is failed and the automation's reference is cleared,
   and `tick` repairs orphaned/terminal `active_run_id` references;
 * retries and recovery do not repeat a completed notification; a recovered notify step does not post twice;
 * execution: inspect + analyze + report, step persistence, report content, completed notification;

@@ -6,6 +6,7 @@ reconciliation and HTTP authorization are the production code paths.
 """
 import os
 import tempfile
+import time
 from datetime import datetime, timedelta, timezone
 
 os.environ.setdefault("JWT_SECRET", "x" * 40)
@@ -409,6 +410,54 @@ def test_heartbeat_renews_the_lease_and_refuses_after_takeover(client):
         db.commit()
         assert automation_engine.claim(db, "w2") == rid
         assert automation_engine.heartbeat(db, rid, "w1", lease=600) is False
+
+
+def test_failing_heartbeats_are_logged_and_become_ownership_loss(client, monkeypatch, capsys):
+    token = register(client)
+    a, _ = make(client, token)
+    rid = client.post(f"/api/automations/{a['id']}/run", headers=auth(token)).json()["run"]["id"]
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("could not connect: postgresql://dora:hunter2@db.internal/dora")
+    monkeypatch.setattr(automation_engine, "heartbeat", boom)
+    monkeypatch.setattr(automation_engine, "_heartbeat_interval", lambda lease: 0.01)
+    with SessionLocal() as db:
+        assert automation_engine.claim(db, "w", lease=300) == rid
+        beat = automation_engine._Heartbeat(rid, "w", 300)
+        with beat:
+            deadline = time.time() + 5
+            while not beat.lost.is_set() and time.time() < deadline:
+                time.sleep(0.01)
+        assert beat.lost.is_set()
+        assert beat.failures >= automation_engine.HEARTBEAT_FAILURE_LIMIT
+        assert beat.error == "RuntimeError"
+        # Losing confidence in the lease never rewrites the run: recovery still owns the row.
+        run = db.get(models.AutomationRun, rid)
+        db.refresh(run)
+        assert run.status == "running" and run.locked_by == "w"
+    out = capsys.readouterr().out
+    assert out.count("heartbeat failed") == 1  # once per step, not once per beat
+    assert "hunter2" not in out  # the driver message is never echoed
+
+
+def test_step_result_is_discarded_when_heartbeats_keep_failing(client, monkeypatch):
+    token = register(client)
+    a, _ = make(client, token)
+    rid = client.post(f"/api/automations/{a['id']}/run", headers=auth(token)).json()["run"]["id"]
+    monkeypatch.setattr(automation_engine, "heartbeat",
+                        lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("database is unreachable")))
+    monkeypatch.setattr(automation_engine, "_heartbeat_interval", lambda lease: 0.01)
+    monkeypatch.setattr(automation_engine, "_inspect",
+                        lambda db, run, spec, acct: (time.sleep(0.15), {"instances": []})[1])
+    with SessionLocal() as db:
+        assert automation_engine.claim(db, "w", lease=300) == rid
+        assert automation_engine.execute(db, rid, "w") == "lost"
+        step = db.query(models.AutomationStep).filter_by(run_id=rid, idx=0).first()
+        assert step.status == "running" and step.output is None  # rolled back, not committed as completed
+        run = db.get(models.AutomationRun, rid)
+        db.refresh(run)
+        assert run.status == "running" and run.locked_by == "w"
+        assert db.get(models.Automation, a["id"]).active_run_id == rid  # still owned until the lease expires
 
 
 def test_run_abandoned_by_too_many_workers_is_failed(client):

@@ -319,7 +319,9 @@ Additive on top of the product experience. Migration `0009_automation_and_trust`
   timeouts, one active run per automation, per-workspace automation cap and per-automation daily run cap.
 - **Lease recovery and fencing** (migration `0010`): a run left `running` by a crashed worker is reclaimed atomically
   once its lease expires (`recovered` counter, audited), the in-flight step is retried while completed steps are kept,
-  long steps renew the lease from a heartbeat thread, and every worker write is fenced by a conditional ownership
+  long steps renew the lease from a heartbeat thread (a failed renewal is logged once per step and two consecutive
+  failures count as ownership loss, so the step is discarded rather than silently outliving the lease), and every
+  worker write is fenced by a conditional ownership
   update so a worker that lost its lease cannot overwrite the replacement's work. Runs abandoned more than five times
   fail instead of looping, and the scheduler repairs `active_run_id` references that point at deleted or finished
   runs, so an automation is never blocked by a stale reference.
