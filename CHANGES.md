@@ -317,6 +317,12 @@ Additive on top of the product experience. Migration `0009_automation_and_trust`
   approval, executor and verification path.
 - Durable scheduling inside the existing worker (DB-backed claims + leases, no in-memory timers), bounded retries and
   timeouts, one active run per automation, per-workspace automation cap and per-automation daily run cap.
+- **Lease recovery and fencing** (migration `0010`): a run left `running` by a crashed worker is reclaimed atomically
+  once its lease expires (`recovered` counter, audited), the in-flight step is retried while completed steps are kept,
+  long steps renew the lease from a heartbeat thread, and every worker write is fenced by a conditional ownership
+  update so a worker that lost its lease cannot overwrite the replacement's work. Runs abandoned more than five times
+  fail instead of looping, and the scheduler repairs `active_run_id` references that point at deleted or finished
+  runs, so an automation is never blocked by a stale reference.
 - Ten backend-executable templates (health, security, exposure, inventory, cost, backups, idle resources, weekly
   report, configuration review, remediation plan). Descriptions state what is not available (billing API, cloud event
   streams, metrics) instead of implying it.

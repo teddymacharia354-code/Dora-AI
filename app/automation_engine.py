@@ -1,17 +1,24 @@
 """The automation engine: durable scheduler, run queue and workflow execution.
 
 Design in one paragraph: automations live in the database, a scheduler claims due ones with an atomic conditional
-update, runs are claimed with a lease (so several workers are safe and a crashed worker's run is recovered), and each
-run executes typed steps, persisting progress after every step. Nothing depends on a browser, a chat or a model
-staying alive. AI is used only *inside* steps, through ``automation_ai``; the step types themselves are fixed and
-validated by ``automation_spec``, and anything that would change infrastructure becomes an ordinary Dora plan, which
-still needs human approval and then runs through the existing Terraform worker.
+update, runs are claimed with a lease, and each run executes typed steps, persisting progress after every step.
+Nothing depends on a browser, a chat or a model staying alive. AI is used only *inside* steps, through
+``automation_ai``; the step types themselves are fixed and validated by ``automation_spec``, and anything that would
+change infrastructure becomes an ordinary Dora plan, which still needs human approval and then runs through the
+existing Terraform worker.
+
+Ownership is fenced. A workbook only writes while a conditional UPDATE proves it still owns the run, and a long step
+renews the lease from a heartbeat thread. If a worker dies, its lease expires and another worker recovers the run
+atomically; the dead worker cannot come back and commit over the new owner's work. Recovery keeps completed steps and
+retries the one that was in flight (its result was never committed), so inspections, notifications and plans are not
+duplicated.
 """
 import json
+import threading
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
-from sqlalchemy import func, or_, select, update
+from sqlalchemy import and_, func, or_, select, update
 
 from . import (automation_ai, automation_spec, aws, azure_cloud, cloudauth, gcp_cloud, leastprivilege, models,
                permissions, tfservice)
@@ -22,8 +29,10 @@ from .security import decrypt_json
 
 RUN_LEASE_SECONDS = int(__import__("os").getenv("AUTOMATION_RUN_LEASE_SECONDS", "300"))
 MAX_ATTEMPTS_CAP = 5
+MAX_RECOVERIES = 5
 
 PROVIDER_MODULE = {"aws": aws, "azure": azure_cloud, "gcp": gcp_cloud}
+TERMINAL_STATUSES = ("completed", "failed", "cancelled", "skipped")
 
 
 # ---------------------------------------------------------------- notifications
@@ -42,17 +51,34 @@ def _wants(definition: dict, event: str) -> bool:
 
 
 # ---------------------------------------------------------------- scheduler
+def _repair_active_refs(db, t: datetime) -> int:
+    """Clear references that can no longer be running, so an automation is never blocked forever.
+
+    A crash can leave ``active_run_id`` pointing at a run that finished (normally impossible: the run and the
+    automation are updated in one transaction) or at a run that no longer exists (manual deletion, restore).
+    """
+    repaired = 0
+    for a in db.query(models.Automation).filter(models.Automation.active_run_id.isnot(None)).limit(200):
+        rid = a.active_run_id
+        if rid in (0, -1):
+            # Reserved but the run row was never created; give the crash window ten minutes before releasing it.
+            if a.updated is None or models.as_utc(a.updated) < t - timedelta(minutes=10):
+                a.active_run_id, a.updated = None, t
+                repaired += 1
+            continue
+        run = db.get(models.AutomationRun, rid)
+        if run is None or run.status in TERMINAL_STATUSES:
+            a.active_run_id, a.updated = None, t
+            repaired += 1
+    db.commit()
+    return repaired
+
+
 def tick(db, now: datetime | None = None) -> dict:
     """One scheduler pass. Safe to run on several workers at once (conditional updates)."""
     t = now or models.now()
-    created, reconciled, stale = 0, 0, 0
-    # Recover a claim that crashed between "reserve" and "create the run".
-    for a in (db.query(models.Automation)
-              .filter(models.Automation.active_run_id.isnot(None), models.Automation.status == "active").limit(200)):
-        if a.active_run_id in (0, -1) and (a.updated is None or models.as_utc(a.updated) < t - timedelta(minutes=10)):
-            a.active_run_id, a.updated = None, t
-            stale += 1
-    db.commit()
+    created, reconciled = 0, 0
+    repaired = _repair_active_refs(db, t)
 
     for a in (db.query(models.Automation)
               .filter(models.Automation.status == "active", models.Automation.next_run_at.isnot(None),
@@ -106,7 +132,7 @@ def tick(db, now: datetime | None = None) -> dict:
         else:
             continue  # still proposed/approved/executing
         reconciled += 1
-    return {"created": created, "reconciled": reconciled, "recovered_claims": stale}
+    return {"created": created, "reconciled": reconciled, "repaired_refs": repaired}
 
 
 def _finish(db, run, status: str, *, summary: str = "", error: str | None = None):
@@ -137,16 +163,50 @@ def _finish(db, run, status: str, *, summary: str = "", error: str | None = None
 
 # ---------------------------------------------------------------- run queue
 def claim(db, worker_id: str, lease: int = RUN_LEASE_SECONDS) -> int | None:
+    """Claim the next run, including one abandoned by a worker that died.
+
+    A queued run is claimed normally. A run left in ``running`` whose lease expired is recovered: ownership moves to
+    this worker in a single conditional UPDATE, so two workers can never both recover it. Its in-flight step goes back
+    to ``pending`` (a step's output is only committed when it completes) and completed steps are untouched, so no
+    inspection, notification or plan is repeated. A run recovered too many times is failed instead of looping.
+    """
     t = models.now()
-    claimable = or_(models.AutomationRun.locked_until.is_(None), models.AutomationRun.locked_until < t)
-    ids = db.execute(select(models.AutomationRun.id)
-                     .where(models.AutomationRun.status == "queued", claimable)
-                     .order_by(models.AutomationRun.id).limit(5)).scalars().all()
+    expired = or_(models.AutomationRun.locked_until.is_(None), models.AutomationRun.locked_until < t)
+    ids = db.execute(select(models.AutomationRun.id).where(or_(
+        and_(models.AutomationRun.status == "queued", expired),
+        and_(models.AutomationRun.status == "running", expired))).order_by(models.AutomationRun.id).limit(5)
+    ).scalars().all()
     for rid in ids:
+        row = db.execute(select(models.AutomationRun.status, models.AutomationRun.recovered)
+                         .where(models.AutomationRun.id == rid)).first()
+        if row is None:
+            continue
+        status, recovered = row
+        if status == "running":
+            if (recovered or 0) + 1 > MAX_RECOVERIES:
+                _abandon(db, rid, t)
+                continue
+            r = db.execute(update(models.AutomationRun)
+                           .where(models.AutomationRun.id == rid, models.AutomationRun.status == "running", expired)
+                           .values(locked_by=worker_id[:80], locked_until=t + timedelta(seconds=lease),
+                                   heartbeat_at=t, recovered=models.AutomationRun.recovered + 1))
+            if r.rowcount != 1:
+                db.rollback()  # another worker won the race; try the next candidate
+                continue
+            db.execute(update(models.AutomationStep)
+                       .where(models.AutomationStep.run_id == rid, models.AutomationStep.status == "running")
+                       .values(status="pending", error=None))
+            db.commit()
+            run = db.get(models.AutomationRun, rid)
+            models.audit(db, run.org_id, None, "automation.run_recovered", automation_id=run.automation_id,
+                         run_id=rid, worker=worker_id[:80])
+            db.commit()
+            print(f"[automation] recovered run {rid} from an expired lease", flush=True)
+            return rid
         r = db.execute(update(models.AutomationRun)
-                       .where(models.AutomationRun.id == rid, models.AutomationRun.status == "queued", claimable)
+                       .where(models.AutomationRun.id == rid, models.AutomationRun.status == "queued", expired)
                        .values(status="running", locked_by=worker_id[:80],
-                               locked_until=t + timedelta(seconds=lease),
+                               locked_until=t + timedelta(seconds=lease), heartbeat_at=t,
                                started=func.coalesce(models.AutomationRun.started, t),
                                attempts=models.AutomationRun.attempts + 1))
         db.commit()
@@ -155,13 +215,81 @@ def claim(db, worker_id: str, lease: int = RUN_LEASE_SECONDS) -> int | None:
     return None
 
 
-def heartbeat(db, run_id: int, worker_id: str, lease: int = RUN_LEASE_SECONDS) -> bool:
-    r = db.execute(update(models.AutomationRun)
-                   .where(models.AutomationRun.id == run_id, models.AutomationRun.locked_by == worker_id,
-                          models.AutomationRun.status == "running")
-                   .values(locked_until=models.now() + timedelta(seconds=lease)))
+def _abandon(db, run_id: int, t: datetime):
+    """A run that keeps killing its workers is failed instead of being recovered forever."""
+    run = db.get(models.AutomationRun, run_id)
+    if run is None:
+        return
+    run.status, run.finished, run.locked_by, run.locked_until = "failed", t, None, None
+    run.error = "this run was abandoned by its worker several times, so Dora stopped retrying it"
+    run.summary = "Failed: the worker running this automation stopped repeatedly."
+    auto = db.get(models.Automation, run.automation_id)
+    if auto:
+        auto.active_run_id = None
+        auto.consecutive_failures = (auto.consecutive_failures or 0) + 1
+        auto.updated = t
+        if auto.consecutive_failures >= 3:
+            auto.status = "needs_attention"
+        definition = auto.definition or {}
+        if _wants(definition, "failed"):
+            notify(db, run.org_id, auto.created_by, "automation.failed", f"{auto.name}: failed",
+                   run.error, {"automation_id": auto.id, "run_id": run.id})
+            run.notifications = (run.notifications or 0) + 1
+    models.audit(db, run.org_id, None, "automation.run_failed", automation_id=run.automation_id, run_id=run.id,
+                 reason="repeated worker loss")
     db.commit()
+
+
+def _fence(db, run_id: int, worker_id: str, lease: int = RUN_LEASE_SECONDS) -> bool:
+    """Renew the lease and assert ownership inside the caller's transaction.
+
+    The UPDATE only matches while this worker owns a running run. A worker whose lease was taken over therefore cannot
+    commit anything: the statement affects no rows and the caller must abandon its work without writing.
+    """
+    t = models.now()
+    r = db.execute(update(models.AutomationRun)
+                   .where(models.AutomationRun.id == run_id, models.AutomationRun.locked_by == worker_id[:80],
+                          models.AutomationRun.status == "running")
+                   .values(locked_until=t + timedelta(seconds=lease), heartbeat_at=t))
     return r.rowcount == 1
+
+
+def heartbeat(db, run_id: int, worker_id: str, lease: int = RUN_LEASE_SECONDS) -> bool:
+    ok = _fence(db, run_id, worker_id, lease)
+    db.commit()
+    return ok
+
+
+class _Heartbeat:
+    """Renews a run's lease while a step is running, and records the moment ownership is lost."""
+
+    def __init__(self, run_id: int, worker_id: str, lease: int):
+        self.run_id, self.worker_id, self.lease = run_id, worker_id, lease
+        self.lost = threading.Event()
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+
+    def _beat(self):
+        interval = max(1.0, min(30.0, self.lease / 3.0))
+        while not self._stop.wait(interval):
+            db = SessionLocal()
+            try:
+                if not heartbeat(db, self.run_id, self.worker_id, self.lease):
+                    self.lost.set()
+                    return
+            except Exception:  # a transient database error must not kill the step; the next beat retries
+                pass
+            finally:
+                db.close()
+
+    def __enter__(self):
+        self._thread = threading.Thread(target=self._beat, daemon=True)
+        self._thread.start()
+        return self
+
+    def __exit__(self, *exc):
+        self._stop.set()
+        return False
 
 
 # ---------------------------------------------------------------- execution
@@ -255,8 +383,31 @@ def _analyze(db, run, step, definition, acct) -> dict:
     return automation_ai.investigate(facts, step.get("focus") or "", provider=acct.provider)
 
 
+def _existing_plan(db, run):
+    """The plan this run already produced, if a previous attempt created one before losing its lease."""
+    if run.plan_id:
+        plan = db.get(models.Plan, run.plan_id)
+        if plan:
+            return plan
+    rows = (db.query(models.Plan)
+            .filter(models.Plan.workspace_id == run.workspace_id)
+            .order_by(models.Plan.id.desc()).limit(50))
+    for plan in rows:
+        tf = plan.tf if isinstance(plan.tf, dict) else {}
+        if (tf.get("origin") or {}).get("run_id") == run.id:
+            return plan
+    return None
+
+
 def _plan(db, run, step, definition, acct) -> dict:
     """Turn an investigation into an ordinary Dora plan, which still needs a human approval."""
+    existing = _existing_plan(db, run)
+    if existing:
+        # A retry or a recovered run must not produce a second plan for the same run.
+        run.plan_id = existing.id
+        db.commit()
+        return {"plan_id": existing.id, "title": existing.title, "status": existing.status, "deduplicated": True,
+                "note": "This plan was already prepared by an earlier attempt of this run."}
     user = db.get(models.User, db.get(models.Automation, run.automation_id).created_by)
     if not user:
         raise RuntimeError("the person who created this automation no longer exists, so a plan cannot be attributed")
@@ -283,6 +434,17 @@ def _plan(db, run, step, definition, acct) -> dict:
         run.notifications = (run.notifications or 0) + 1
     return {"plan_id": plan.id, "title": plan.title, "status": "planning",
             "note": "The plan is being prepared in the background; a human must approve it before anything is applied."}
+
+
+def _notice_exists(db, run, step) -> bool:
+    """A notify step that ran before an attempt failed must not post the same notice again."""
+    auto = db.get(models.Automation, run.automation_id)
+    user_id = auto.created_by if auto else None
+    rows = (db.query(models.Notification)
+            .filter(models.Notification.org_id == run.org_id, models.Notification.kind == "automation.notice",
+                    models.Notification.user_id == (user_id or 0))
+            .order_by(models.Notification.id.desc()).limit(50))
+    return any((n.meta or {}).get("run_id") == run.id and (n.meta or {}).get("step_idx") == step.idx for n in rows)
 
 
 def run_region(db, run) -> str | None:
@@ -354,10 +516,20 @@ def _render_inspect(result) -> list[str]:
     return out
 
 
-def execute(db, run_id: int, worker_id: str = "worker"):
-    """Run one automation run. Returns the final status. Progress is committed after every step."""
+class _StepFailed(Exception):
+    def __init__(self, step, message):
+        super().__init__(message)
+        self.step, self.message = step, message
+
+
+def execute(db, run_id: int, worker_id: str = "worker", lease: int = RUN_LEASE_SECONDS):
+    """Run one automation run. Returns the final status, or ``"lost"`` if another worker took the run over.
+
+    Progress is committed after every step and every write is preceded by an ownership check, so a worker that lost
+    its lease can never overwrite what the replacement worker did.
+    """
     run = db.get(models.AutomationRun, run_id)
-    if not run or run.status != "running":
+    if not run or run.status != "running" or run.locked_by != worker_id[:80]:
         return None
     auto = db.get(models.Automation, run.automation_id)
     if not auto:
@@ -373,37 +545,57 @@ def execute(db, run_id: int, worker_id: str = "worker"):
         acct = _account(db, run)
         for step in steps:
             db.refresh(run)
+            if run.locked_by != worker_id[:80] or run.status != "running":
+                db.rollback()
+                return "lost"
             if run.cancel_requested:
+                if not _fence(db, run.id, worker_id, lease):
+                    db.rollback()
+                    return "lost"
                 return _cancel(db, run, "Cancelled before the next step.")
             if models.now() > deadline:
                 raise TimeoutError("this run exceeded its time limit")
             if step.status in ("completed", "skipped"):
                 continue
+            if not _fence(db, run.id, worker_id, lease):
+                db.rollback()
+                return "lost"
             step.status, step.started, step.error = "running", models.now(), None
             db.commit()
             spec = (definition.get("steps") or [])[step.idx] if step.idx < len(definition.get("steps") or []) else {}
             try:
-                if step.type == "inspect":
-                    out = _inspect(db, run, spec, acct)
-                elif step.type == "analyze":
-                    out = _analyze(db, run, spec, definition, acct)
-                elif step.type == "propose_plan":
-                    out = _plan(db, run, spec, definition, acct)
-                elif step.type == "notify":
-                    user_id = auto.created_by
-                    notify(db, run.org_id, user_id, "automation.notice",
-                           spec.get("message") or f"{auto.name}: {step.title or 'notification'}",
-                           "", {"automation_id": auto.id, "run_id": run.id})
-                    run.notifications = (run.notifications or 0) + 1
-                    out = {"notified": bool(user_id)}
-                elif step.type == "report":
-                    text, summary = _render_report(auto, run, definition, acct, steps)
-                    out = {"report_chars": len(text), "summary": summary}
-                else:
-                    raise RuntimeError(f"unsupported step type {step.type}")
+                with _Heartbeat(run.id, worker_id, lease) as beat:
+                    if step.type == "inspect":
+                        out = _inspect(db, run, spec, acct)
+                    elif step.type == "analyze":
+                        out = _analyze(db, run, spec, definition, acct)
+                    elif step.type == "propose_plan":
+                        out = _plan(db, run, spec, definition, acct)
+                    elif step.type == "notify":
+                        user_id = auto.created_by
+                        if _notice_exists(db, run, step):
+                            out = {"notified": bool(user_id), "deduplicated": True}
+                        else:
+                            notify(db, run.org_id, user_id, "automation.notice",
+                                   spec.get("message") or f"{auto.name}: {step.title or 'notification'}",
+                                   "", {"automation_id": auto.id, "run_id": run.id, "step_idx": step.idx})
+                            run.notifications = (run.notifications or 0) + 1
+                            out = {"notified": bool(user_id)}
+                    elif step.type == "report":
+                        text, summary = _render_report(auto, run, definition, acct, steps)
+                        out = {"report_chars": len(text), "summary": summary}
+                    else:
+                        raise RuntimeError(f"unsupported step type {step.type}")
+                owned = (not beat.lost.is_set()) and _fence(db, run.id, worker_id, lease)
+                if not owned:
+                    db.rollback()
+                    return "lost"
                 step.output, step.status, step.finished = out, "completed", models.now()
                 db.commit()
             except Exception as e:  # one step failed: record it, then decide retry or fail the run
+                if not _fence(db, run.id, worker_id, lease):
+                    db.rollback()
+                    return "lost"
                 message = _safe_error(e)
                 fix = _notify_fix(db, run, acct, f"{e}", definition)
                 step.status, step.error, step.finished = "failed", message, models.now()
@@ -412,29 +604,33 @@ def execute(db, run_id: int, worker_id: str = "worker"):
                 db.commit()
                 raise _StepFailed(step, message)
         if run.plan_id:
+            if not _fence(db, run.id, worker_id, lease):
+                db.rollback()
+                return "lost"
             db.refresh(run)
             run.status, run.finished = "waiting_approval", None
             db.commit()
             models.audit(db, run.org_id, None, "automation.run_waiting_approval", automation_id=auto.id, run_id=run.id,
                          plan_id=run.plan_id)
             return "waiting_approval"
+        if not _fence(db, run.id, worker_id, lease):
+            db.rollback()
+            return "lost"
         _finish(db, run, "completed")
         return "completed"
     except _StepFailed as f:
-        return _handle_failure(db, run, auto, definition, retry, f.message, f.step)
+        return _handle_failure(db, run, auto, definition, retry, f.message, f.step, worker_id, lease)
     except TimeoutError as e:
-        return _handle_failure(db, run, auto, definition, retry, str(e), None)
+        return _handle_failure(db, run, auto, definition, retry, str(e), None, worker_id, lease)
     except Exception as e:
-        return _handle_failure(db, run, auto, definition, retry, _safe_error(e), None)
+        return _handle_failure(db, run, auto, definition, retry, _safe_error(e), None, worker_id, lease)
 
 
-class _StepFailed(Exception):
-    def __init__(self, step, message):
-        super().__init__(message)
-        self.step, self.message = step, message
-
-
-def _handle_failure(db, run, auto, definition, retry, message: str, step) -> str:
+def _handle_failure(db, run, auto, definition, retry, message: str, step, worker_id: str,
+                    lease: int = RUN_LEASE_SECONDS) -> str:
+    if not _fence(db, run.id, worker_id, lease):
+        db.rollback()
+        return "lost"
     attempts = max(1, int(run.attempts or 1))
     max_attempts = min(MAX_ATTEMPTS_CAP, max(1, int(retry.get("max_attempts") or 1)))
     if attempts < max_attempts:
@@ -464,7 +660,6 @@ def _cancel(db, run, reason: str) -> str:
 def loop(stop, worker_id: str = "automation-worker"):
     """Scheduler + run processor. Started as a daemon thread by app/worker.py."""
     import time
-    heal_every, last_heal = 60.0, 0.0
     while not stop.is_set():
         db = SessionLocal()
         try:

@@ -546,6 +546,9 @@ class AutomationRun(Base):
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
     plan_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     notifications: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # how many times an expired lease was recovered by another worker (bounded, see automation_engine.MAX_RECOVERIES)
+    recovered: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     created: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
 

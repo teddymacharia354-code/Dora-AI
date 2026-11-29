@@ -50,7 +50,19 @@ Automation (definition, version, next_run_at)
   then moves the row with a conditional `UPDATE` that also advances `next_run_at`. Two schedulers cannot create two
   runs: only one update matches. `max_runs_per_day` (per automation) and a per-workspace automation cap bound load.
 * **Run queue** (`claim`): `UPDATE ... WHERE status='queued' AND (locked_until IS NULL OR locked_until < now)` sets
-  `running`, a 300 s lease and increments `attempts`. A crashed worker's lease expires and the run is picked up again.
+  `running`, a 300 s lease and increments `attempts`.
+* **Crash recovery.** A run left in `running` whose lease expired is claimed again by the next worker, in a single
+  conditional `UPDATE` (so two workers cannot both recover it; `recovered` is incremented and audited as
+  `automation.run_recovered`). The step that was in flight is put back to `pending` — its output is only committed when
+  the step completes — while completed steps are left untouched, so inspections, notifications and plans are never
+  repeated. A run recovered more than five times is failed instead of looping forever.
+* **Fencing.** Every write a worker makes is preceded, in the same transaction, by a conditional `UPDATE` that only
+  matches while this worker still owns a running run. A worker whose lease was taken over matches nothing and abandons
+  its result instead of overwriting the new owner's work (this also covers notification deduplication and the
+  "is there already a plan for this run" check).
+* **Heartbeats.** Long steps renew the lease from a heartbeat thread (every min(30 s, lease/3)); when the heartbeat
+  finds the run was taken over, the step's result is discarded. Losing ownership also drops `locked_by` ownership on
+  the run, so the replacement resumes at the pending step.
 * **Execution** is step-by-step and commits after every step. A restart resumes at the next `pending` step; completed
   steps are not re-run. Cancellation is checked before each step.
 * **Retries** are bounded: `retry.max_attempts` (1-5) with `backoff_seconds`, enforced through the same lease field.
@@ -230,6 +242,11 @@ Relevant environment variables:
 * one run at a time, manual-run refusal for drafts, cancellation;
 * schedule math including timezone conversion, weekly/monthly/interval/once;
 * scheduler: one run created, `next_run_at` advanced, no overlapping run on the second pass;
+* lease recovery: an expired `running` lease is reclaimed atomically, the in-flight step goes back to `pending`, the
+  completed step is kept and its provider call is not repeated, the dead worker cannot write, heartbeat renews the
+  lease and refuses after takeover, a repeatedly abandoned run is failed and the automation's reference is cleared,
+  and `tick` repairs orphaned/terminal `active_run_id` references;
+* retries and recovery do not repeat a completed notification; a recovered notify step does not post twice;
 * execution: inspect + analyze + report, step persistence, report content, completed notification;
 * failure: failed step, permission fix card, no credential leakage in step error/report/run error;
 * retry: requeued with backoff, second attempt claimed and completed with `attempts == 2`;

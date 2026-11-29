@@ -357,6 +357,158 @@ def test_retry_requeues_then_succeeds(client, monkeypatch):
         assert run.status == "completed" and run.attempts == 2
 
 
+# ---------------------------------------------------------------- lease recovery
+
+def test_expired_lease_is_recovered_and_completed_steps_are_kept(client, monkeypatch):
+    token = register(client)
+    a, _ = make(client, token)
+    calls = {"n": 0}
+
+    def counting(creds, what):
+        calls["n"] += 1
+        return {"instances": [{"id": "i-new"}]}
+    monkeypatch.setattr(automation_engine.aws, "inspect", counting)
+    rid = client.post(f"/api/automations/{a['id']}/run", headers=auth(token)).json()["run"]["id"]
+    with SessionLocal() as db:
+        assert automation_engine.claim(db, "dead-worker") == rid
+        run = db.get(models.AutomationRun, rid)
+        steps = automation_engine._ensure_steps(db, run, automation_engine._definition(db, run))
+        # The worker finished the inspection, died while running the report, and never came back.
+        steps[0].status, steps[0].output = "completed", {"target": "ec2", "result": {"instances": [{"id": "i-kept"}]}}
+        steps[1].status = "running"
+        run.locked_until = models.now() - timedelta(seconds=1)
+        db.commit()
+    with SessionLocal() as db:
+        assert automation_engine.claim(db, "w2") == rid  # recovered, not stuck
+        run = db.get(models.AutomationRun, rid)
+        assert run.status == "running" and run.locked_by == "w2" and run.recovered == 1
+        assert db.query(models.AutomationStep).filter_by(run_id=rid, idx=0).first().status == "completed"
+        assert db.query(models.AutomationStep).filter_by(run_id=rid, idx=1).first().status == "pending"
+        # The dead worker cannot write anything, even if it wakes up.
+        assert automation_engine.execute(db, rid, "dead-worker") is None
+        db.refresh(run)
+        assert run.locked_by == "w2" and run.status == "running"
+        assert automation_engine.execute(db, rid, "w2") == "completed"
+        assert calls["n"] == 0  # the completed inspection was not repeated
+        assert db.get(models.Automation, a["id"]).active_run_id is None
+        assert "i-kept" in db.get(models.AutomationRun, rid).report
+
+
+def test_heartbeat_renews_the_lease_and_refuses_after_takeover(client):
+    token = register(client)
+    a, _ = make(client, token)
+    rid = client.post(f"/api/automations/{a['id']}/run", headers=auth(token)).json()["run"]["id"]
+    with SessionLocal() as db:
+        assert automation_engine.claim(db, "w1", lease=60) == rid
+        before = db.get(models.AutomationRun, rid).locked_until
+        assert automation_engine.heartbeat(db, rid, "w1", lease=600)
+        after = db.get(models.AutomationRun, rid)
+        assert models.as_utc(after.locked_until) > models.as_utc(before)
+        assert after.heartbeat_at is not None
+        after.locked_until = models.now() - timedelta(seconds=1)
+        db.commit()
+        assert automation_engine.claim(db, "w2") == rid
+        assert automation_engine.heartbeat(db, rid, "w1", lease=600) is False
+
+
+def test_run_abandoned_by_too_many_workers_is_failed(client):
+    token = register(client)
+    a, _ = make(client, token)
+    rid = client.post(f"/api/automations/{a['id']}/run", headers=auth(token)).json()["run"]["id"]
+    with SessionLocal() as db:
+        run = db.get(models.AutomationRun, rid)
+        run.status, run.locked_by, run.attempts = "running", "dead", 1
+        run.recovered = automation_engine.MAX_RECOVERIES
+        run.locked_until = models.now() - timedelta(seconds=1)
+        db.commit()
+        assert automation_engine.claim(db, "w3") is None
+        db.refresh(run)
+        assert run.status == "failed" and run.locked_by is None and "abandoned" in (run.error or "")
+        assert db.get(models.Automation, a["id"]).active_run_id is None
+
+
+def test_tick_repairs_an_orphaned_active_run_reference(client):
+    token = register(client)
+    a, _ = make(client, token)
+    with SessionLocal() as db:
+        auto = db.get(models.Automation, a["id"])
+        auto.active_run_id = 10 ** 6  # the run row no longer exists
+        db.commit()
+        automation_engine.tick(db)
+        assert db.get(models.Automation, a["id"]).active_run_id is None
+        run = models.AutomationRun(automation_id=a["id"], org_id=auto.org_id, workspace_id=auto.workspace_id,
+                                   account_id=auto.account_id, version=auto.version, status="completed", findings=[])
+        db.add(run)
+        db.commit()
+        auto.active_run_id = run.id  # terminal run still referenced
+        db.commit()
+        automation_engine.tick(db)
+        assert db.get(models.Automation, a["id"]).active_run_id is None
+
+
+def test_recovered_notify_step_does_not_repeat_the_notice(client):
+    token = register(client)
+    a, _ = make(client, token, {"steps": [{"type": "notify", "title": "Note", "message": "check ran"},
+                                         {"type": "report"}]})
+    rid = client.post(f"/api/automations/{a['id']}/run", headers=auth(token)).json()["run"]["id"]
+    with SessionLocal() as db:
+        assert automation_engine.claim(db, "w") == rid
+        run = db.get(models.AutomationRun, rid)
+        auto = db.get(models.Automation, run.automation_id)
+        automation_engine.notify(db, run.org_id, auto.created_by, "automation.notice", "Note", "",
+                                 {"automation_id": auto.id, "run_id": rid, "step_idx": 0})
+        db.commit()
+        assert automation_engine.execute(db, rid, "w") == "completed"
+        assert db.query(models.Notification).filter_by(kind="automation.notice").count() == 1
+
+
+def test_retry_does_not_repeat_a_completed_notification(client, monkeypatch):
+    token = register(client)
+    a, _ = make(client, token, {"steps": [{"type": "notify", "title": "Note", "message": "check ran"},
+                                         {"type": "inspect", "target": "ec2"}, {"type": "report"}],
+                                "retry": {"max_attempts": 2, "backoff_seconds": 0}})
+    calls = {"n": 0}
+
+    def flaky(creds, what):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise RuntimeError("temporary provider fault")
+        return {"instances": []}
+    monkeypatch.setattr(automation_engine.aws, "inspect", flaky)
+    rid = client.post(f"/api/automations/{a['id']}/run", headers=auth(token)).json()["run"]["id"]
+    with SessionLocal() as db:
+        assert automation_engine.claim(db, "w") == rid
+        assert automation_engine.execute(db, rid, "w") == "queued"
+        run = db.get(models.AutomationRun, rid)
+        run.locked_until = models.now() - timedelta(seconds=1)
+        db.commit()
+        assert automation_engine.claim(db, "w2") == rid
+        assert automation_engine.execute(db, rid, "w2") == "completed"
+        assert db.query(models.Notification).filter_by(kind="automation.notice").count() == 1
+
+
+def test_a_recovered_plan_step_reuses_the_plan_it_already_created(client, monkeypatch):
+    token = register(client)
+    a, _ = make(client, token)
+    rid = client.post(f"/api/automations/{a['id']}/run", headers=auth(token)).json()["run"]["id"]
+    with SessionLocal() as db:
+        run = db.get(models.AutomationRun, rid)
+        user = db.query(models.User).order_by(models.User.id).first()
+        plan = models.Plan(org_id=run.org_id, account_id=run.account_id, created_by=user.id, title="Existing plan",
+                           actions=[], plan_hash="h" * 64, kind="terraform", workspace_id=run.workspace_id,
+                           tf={"origin": {"automation_id": run.automation_id, "run_id": rid}})
+        db.add(plan)
+        db.commit()
+        monkeypatch.setattr(automation_ai, "plan_files",
+                            lambda *args, **kw: (_ for _ in ()).throw(AssertionError("must not draft a second plan")))
+        acct = db.get(models.CloudAccount, run.account_id)
+        out = automation_engine._plan(db, run, {"type": "propose_plan", "intent": "make it private",
+                                               "workspace": "auto"},
+                                      automation_engine._definition(db, run), acct)
+        assert out["deduplicated"] is True and out["plan_id"] == plan.id
+        assert db.get(models.AutomationRun, rid).plan_id == plan.id
+
+
 # ---------------------------------------------------------------- API read surface
 def test_run_detail_exposes_steps_and_report(client):
     token = register(client)
