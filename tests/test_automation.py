@@ -93,6 +93,62 @@ def test_automations_are_isolated_between_organizations(client):
     assert client.get("/api/automations", headers=auth(b_token)).json()["items"] == []
 
 
+def test_list_is_limited_to_workspaces_the_member_can_see(client):
+    owner_token = register(client, "visibility-owner@example.com")
+    acct_id, org_id, owner_id = account_for(owner_token)
+    with SessionLocal() as db:
+        owner = db.get(models.User, owner_id)
+        alpha = models.Workspace(org_id=org_id, name="Alpha", slug="alpha", created_by=owner.id)
+        beta = models.Workspace(org_id=org_id, name="Beta", slug="beta", created_by=owner.id)
+        db.add_all([alpha, beta])
+        db.flush()
+        dev = models.User(email="visibility-dev@example.com", password_hash="x", org_id=org_id,
+                          role="developer", email_verified=True)
+        db.add(dev)
+        db.flush()
+        db.add(models.Membership(user_id=dev.id, org_id=org_id, role="developer"))
+        # Both workspaces have explicit members, so the developer (only in Alpha) cannot see Beta.
+        db.add_all([models.WorkspaceMember(workspace_id=alpha.id, user_id=dev.id, role="lead"),
+                    models.WorkspaceMember(workspace_id=beta.id, user_id=owner.id, role="lead")])
+        made = {}
+        for ws, name in ((alpha.id, "Alpha audit"), (beta.id, "Beta audit"), (None, "Org-wide audit")):
+            auto = models.Automation(org_id=org_id, workspace_id=ws, account_id=acct_id, created_by=owner.id,
+                                     name=name, description="", permission_level=1, definition=definition(),
+                                     version=1, status="active")
+            db.add(auto)
+            db.flush()
+            run = models.AutomationRun(automation_id=auto.id, org_id=org_id, workspace_id=ws,
+                                       account_id=acct_id, version=1, trigger="manual", status="failed",
+                                       summary=f"{name} summary", error=f"{name} error", findings=[])
+            db.add(run)
+            db.flush()
+            made[name] = {"automation": auto.id, "run": run.id}
+        db.commit()
+        alpha_id, beta_id, dev_id = alpha.id, beta.id, dev.id
+    dev_token = create_token(dev_id, org_id)
+    out = client.get("/api/automations", headers=auth(dev_token)).json()
+    assert {i["name"] for i in out["items"]} == {"Alpha audit", "Org-wide audit"}
+    assert out["stats"]["total"] == 2
+    assert out["stats"]["failed_runs_7d"] == 2  # Alpha and the org-wide automation only
+    assert {r["automation_name"] for r in out["recent_runs"]} == {"Alpha audit", "Org-wide audit"}
+    blob = str(out)
+    assert "Beta audit" not in blob and "Beta audit error" not in blob
+    # An explicitly requested invisible workspace is refused, not silently filtered.
+    assert client.get(f"/api/automations?workspace_id={beta_id}", headers=auth(dev_token)).status_code == 404
+    # Detail endpoints carry the same visibility rule, so a workspace id or run id cannot be used to bypass the list.
+    assert client.get(f"/api/automations/{made['Beta audit']['automation']}",
+                      headers=auth(dev_token)).status_code == 404
+    assert client.get(f"/api/automations/{made['Beta audit']['automation']}/runs",
+                      headers=auth(dev_token)).status_code == 404
+    assert client.get(f"/api/automation-runs/{made['Beta audit']['run']}",
+                      headers=auth(dev_token)).status_code == 404
+    assert client.get(f"/api/automation-runs/{made['Alpha audit']['run']}",
+                      headers=auth(dev_token)).status_code == 200
+    narrowed = client.get(f"/api/automations?workspace_id={alpha_id}", headers=auth(dev_token)).json()
+    assert [i["name"] for i in narrowed["items"]] == ["Alpha audit"]
+    assert narrowed["stats"]["failed_runs_7d"] == 1
+
+
 def test_workspace_policy_can_switch_automation_off(client):
     token = register(client)
     acct_id, org_id, _ = account_for(token)
@@ -218,6 +274,22 @@ def test_run_cancel_is_persisted(client):
         # Work that will never run is not left looking pending in the console.
         statuses = {s.status for s in db.query(models.AutomationStep).filter_by(run_id=run["id"]).all()}
         assert statuses == {"skipped"}
+
+
+def test_cancelled_run_keeps_the_attempt_error_separate_from_the_cancel_reason(client):
+    token = register(client)
+    a, _ = make(client, token)
+    run = client.post(f"/api/automations/{a['id']}/run", headers=auth(token)).json()["run"]
+    with SessionLocal() as db:  # the first attempt reached the provider, failed, and the run is queued for a retry
+        row = db.get(models.AutomationRun, run["id"])
+        row.error = "InvalidClientTokenId: the security token included in the request is invalid"
+        db.commit()
+    assert client.post(f"/api/automation-runs/{run['id']}/cancel", headers=auth(token)).status_code == 200
+    detail = client.get(f"/api/automation-runs/{run['id']}", headers=auth(token)).json()
+    assert detail["status"] == "cancelled" and detail["summary"] == "Cancelled by you."
+    # The provider error is preserved, but labelled as an earlier attempt instead of reading as the cancel reason.
+    assert "InvalidClientTokenId" in detail["attempt_error"]
+    assert detail["attempt_error"] != detail["summary"]
 
 
 # ---------------------------------------------------------------- scheduling
@@ -420,6 +492,24 @@ def test_heartbeat_renews_the_lease_and_refuses_after_takeover(client):
         db.commit()
         assert automation_engine.claim(db, "w2") == rid
         assert automation_engine.heartbeat(db, rid, "w1", lease=600) is False
+
+
+def test_late_heartbeat_cannot_revive_an_expired_lease(client):
+    token = register(client)
+    a, _ = make(client, token)
+    rid = client.post(f"/api/automations/{a['id']}/run", headers=auth(token)).json()["run"]["id"]
+    with SessionLocal() as db:
+        assert automation_engine.claim(db, "w1", lease=60) == rid
+        run = db.get(models.AutomationRun, rid)
+        expired = models.now() - timedelta(seconds=1)
+        run.locked_until = expired
+        db.commit()
+        # No other worker has claimed the run yet. The lease is still over, so this worker may not renew it: recovery
+        # (not the late owner) decides what happens to the run next.
+        assert automation_engine.heartbeat(db, rid, "w1", lease=600) is False
+        db.refresh(run)
+        assert models.as_utc(run.locked_until) == models.as_utc(expired)
+        assert run.status == "running" and run.locked_by == "w1"
 
 
 def test_failing_heartbeats_are_logged_and_become_ownership_loss(client, monkeypatch, capsys):

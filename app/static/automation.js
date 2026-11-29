@@ -325,7 +325,10 @@
       <div class="sm mut">${esc((r.automation && r.automation.name) || "Automation #" + r.automation_id)} · ${esc(r.trigger)}
         · version ${r.version} · ${esc(when(r.started || r.created))}${r.duration_seconds != null ? " · " + r.duration_seconds + "s" : ""}</div>
       ${r.summary ? `<div class="card tight"><b>Summary</b><div class="sm">${esc(r.summary)}</div></div>` : ""}
-      ${r.error ? `<div class="badbox sm">${esc(r.error)}</div>` : ""}
+      ${r.error && r.status !== "cancelled" ? `<div class="badbox sm">${esc(r.error)}</div>` : ""}
+      ${r.attempt_error ? `<div class="warnbox sm"><b>Earlier attempt failed</b>
+        <div class="sm mut">This error is from the attempt before the run was cancelled; it is not the reason the run
+          was cancelled.</div><div class="sm" style="margin-top:4px">${esc(r.attempt_error)}</div></div>` : ""}
       <div class="row" style="gap:6px;margin:8px 0">
         <a class="btn sm2" href="#/automation/a/${r.automation_id}">Automation</a>
         ${r.plan_id ? `<a class="btn sm2" href="#/plans?plan=${r.plan_id}">Related plan</a>` : ""}

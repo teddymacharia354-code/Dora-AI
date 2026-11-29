@@ -248,14 +248,19 @@ def _abandon(db, run_id: int, t: datetime):
 def _fence(db, run_id: int, worker_id: str, lease: int = RUN_LEASE_SECONDS) -> bool:
     """Renew the lease and assert ownership inside the caller's transaction.
 
-    The UPDATE only matches while this worker owns a running run. A worker whose lease was taken over therefore cannot
-    commit anything: the statement affects no rows and the caller must abandon its work without writing.
+    The UPDATE only matches while this worker owns a running run whose lease has not expired. A worker whose lease
+    was taken over therefore cannot commit anything, and neither can a worker whose lease simply ran out before any
+    replacement claimed the run: an expired lease is never revived by a late heartbeat. The statement affects no rows
+    and the caller must abandon its work without writing.
     """
     t = models.now()
+    # "fetch" keeps the session's copy in sync using the database's own comparison: the default Python-side row
+    # evaluator cannot compare an aware bound datetime with the naive datetimes SQLite returns.
     r = db.execute(update(models.AutomationRun)
                    .where(models.AutomationRun.id == run_id, models.AutomationRun.locked_by == worker_id[:80],
-                          models.AutomationRun.status == "running")
-                   .values(locked_until=t + timedelta(seconds=lease), heartbeat_at=t))
+                          models.AutomationRun.status == "running", models.AutomationRun.locked_until > t)
+                   .values(locked_until=t + timedelta(seconds=lease), heartbeat_at=t)
+                   .execution_options(synchronize_session="fetch"))
     return r.rowcount == 1
 
 

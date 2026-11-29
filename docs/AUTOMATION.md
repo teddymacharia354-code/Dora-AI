@@ -57,9 +57,10 @@ Automation (definition, version, next_run_at)
   the step completes — while completed steps are left untouched, so inspections, notifications and plans are never
   repeated. A run recovered more than five times is failed instead of looping forever.
 * **Fencing.** Every write a worker makes is preceded, in the same transaction, by a conditional `UPDATE` that only
-  matches while this worker still owns a running run. A worker whose lease was taken over matches nothing and abandons
-  its result instead of overwriting the new owner's work (this also covers notification deduplication and the
-  "is there already a plan for this run" check).
+  matches while this worker still owns a running run **and that lease has not expired**. A worker whose lease was
+  taken over matches nothing and abandons its result instead of overwriting the new owner's work (this also covers
+  notification deduplication and the "is there already a plan for this run" check). A late heartbeat cannot revive an
+  expired lease either: once time has run out, only recovery decides which worker owns the run.
 * **Heartbeats.** Long steps renew the lease from a heartbeat thread (every min(30 s, lease/3)); when the heartbeat
   finds the run was taken over, the step's result is discarded. A renewal that fails is logged once per step (only the
   exception class: driver messages can echo connection strings) and the next beat retries; two consecutive failures
@@ -140,7 +141,11 @@ prompts), and never decides authorization: every step is dispatched by the engin
   account still exists, belongs to the same organization, is `active`, and that the member may use it
   (`bindings.get_account`). A run can never touch another account.
 * **Workspace authorization** is enforced per request with `contexts.require` (`view` to read, `use_cloud` to create,
-  edit, run, pause, delete, `approve` for level 3).
+  edit, run, pause, delete, `approve` for level 3) plus `contexts.workspace`, because a role alone does not say which
+  workspaces a member may enter. Every automation and run path applies that visibility check, including detail, run
+  history and run detail, so an id cannot be used to bypass the list. The list limits automations, recent runs and
+  failure statistics to visible workspaces, and an explicitly requested `workspace_id` the member cannot see is
+  refused with 404 rather than silently filtered.
 * **Organization policy** `automation_enabled` switches the whole feature off per organization/workspace;
   `allowed_actions` narrows which cloud actions any plan (including one drafted by an automation) may use.
 * **Plans are ordinary plans.** They carry the same digest binding (`hash_v=2`), the same approval endpoint, the same
@@ -211,7 +216,8 @@ Plans created by automations appear in the existing Plans surface; their `tf.ori
 * `#/automation/new`: template library by category + "Create with Dora";
 * `#/automation/t/<key>`: configure a template;
 * `#/automation/a/<id>`: detail, workflow, schedule, level, runs, edit/duplicate/pause/resume/run/delete;
-* `#/automation/run/<id>`: step timeline, findings, report, related plan, cancel.
+* `#/automation/run/<id>`: step timeline, findings, report, related plan, cancel. A cancelled run keeps the error of
+  an earlier failed attempt in a separate, labelled box; it is never shown as the reason the run was cancelled.
 
 Every action calls the API; there is no client-side scheduling and no optimistic "active" state.
 
@@ -240,9 +246,11 @@ Relevant environment variables:
 
 ## 10. Tests actually run
 
-`tests/test_automation.py` (21 tests) and `tests/test_trust.py` (11 tests), plus the existing 255. They cover:
+`tests/test_automation.py` (34 tests) and `tests/test_trust.py` (11 tests), plus the existing 255. They cover:
 
 * authentication, cross-organization isolation, organization policy off, invalid definitions, missing account;
+* workspace visibility on the list endpoint: invisible automations, their runs and their statistics are absent, and
+  requesting an invisible `workspace_id` returns 404;
 * template validity (every shipped template is executed through the validator);
 * lifecycle: draft → activate → pause → resume → run → duplicate → delete, version bump on edit;
 * one run at a time, manual-run refusal for drafts, cancellation;
@@ -250,15 +258,17 @@ Relevant environment variables:
 * scheduler: one run created, `next_run_at` advanced, no overlapping run on the second pass;
 * lease recovery: an expired `running` lease is reclaimed atomically, the in-flight step goes back to `pending`, the
   completed step is kept and its provider call is not repeated, the dead worker cannot write, heartbeat renews the
-  lease and refuses after takeover, a failing heartbeat is logged once per step and repeated failures make the worker
-  discard its step, a repeatedly abandoned run is failed and the automation's reference is cleared,
-  and `tick` repairs orphaned/terminal `active_run_id` references;
+  lease and refuses after takeover, a late heartbeat cannot revive an expired lease before anyone claims it, a failing
+  heartbeat is logged once per step and repeated failures make the worker discard its step, a repeatedly abandoned
+  run is failed and the automation's reference is cleared, and `tick` repairs orphaned/terminal `active_run_id`
+  references;
 * retries and recovery do not repeat a completed notification; a recovered notify step does not post twice;
 * execution: inspect + analyze + report, step persistence, report content, completed notification;
 * failure: failed step, permission fix card, no credential leakage in step error/report/run error;
 * retry: requeued with backoff, second attempt claimed and completed with `attempts == 2`;
-* cancellation marks the steps it will never run as `skipped`, and a retried step is `pending` with no stale
-  start/finish timestamps;
+* cancellation marks the steps it will never run as `skipped`, a retried step is `pending` with no stale
+  start/finish timestamps, and a cancelled run reports an earlier attempt's provider error separately from its
+  cancellation reason;
 * plan step: `waiting_approval` with a real `Plan` row carrying `tf.origin`, then reconciliation to `completed` when the
   plan completes.
 

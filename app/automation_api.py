@@ -21,10 +21,22 @@ MAX_PER_WORKSPACE_DEFAULT = 30
 
 
 # ---------------------------------------------------------------- helpers
+def _require_visible(db, u, org: int, workspace_id: int | None):
+    """Refuse a record whose workspace this member cannot see.
+
+    ``contexts.require(..., "view")`` only knows the member's role; it does not know which workspaces the member may
+    enter, and a developer who is not a member of a workspace with explicit members still carries ``view`` there.
+    Every automation path therefore checks workspace visibility explicitly.
+    """
+    if workspace_id:
+        contexts.workspace(db, u, int(workspace_id), org=org)
+
+
 def _auto(db, u, aid: int) -> models.Automation:
     a = db.get(models.Automation, int(aid))
     if not a or a.org_id != u.org_id:
         raise HTTPException(404, {"code": "automation_not_found", "message": "That automation is not available."})
+    _require_visible(db, u, a.org_id, a.workspace_id)
     return a
 
 
@@ -96,7 +108,10 @@ def _run_row(r: models.AutomationRun, with_steps: bool = False, db: Session | No
            "finished": r.finished.isoformat() if r.finished else None,
            "duration_seconds": (int((models.as_utc(r.finished) - models.as_utc(r.started)).total_seconds())
                                 if r.started and r.finished else None),
-           "summary": r.summary, "error": r.error, "findings": r.findings, "plan_id": r.plan_id,
+           "summary": r.summary, "error": r.error,
+           # A cancelled run may keep the error of the attempt that failed before it. It is not the reason the run
+           # was cancelled, so the console must be able to show it separately.
+           "attempt_error": r.error if r.status == "cancelled" else None, "findings": r.findings, "plan_id": r.plan_id,
            "notifications": r.notifications, "attempts": r.attempts,
            "created": r.created.isoformat() if r.created else None}
     if with_steps and db is not None:
@@ -156,6 +171,7 @@ class DesignIn(BaseModel):
 
 @router.post("/automations/design")
 def design(b: DesignIn, u: models.User = Depends(current_user), db: Session = Depends(get_db)):
+    _require_visible(db, u, u.org_id, b.workspace_id)
     _enabled(db, u.org_id, b.workspace_id)
     contexts.require(db, u, "use_cloud", org=u.org_id, workspace_id=b.workspace_id)
     acct = _account(db, u, b.account_id)
@@ -197,28 +213,50 @@ def _limit_check(db, org: int, workspace_id):
                                              "delete one, or ask an owner to raise the limit."})
 
 
+def _visible_workspaces(db, u) -> set[int]:
+    """Workspace IDs in the caller's organization that the caller may see.
+
+    A developer may belong to only some of an organization's workspaces. The detail endpoints already refuse records
+    from workspaces they cannot enter; the list endpoint has to apply the same rule, otherwise names, schedules, run
+    errors, findings and activity counts leak out of inaccessible workspaces.
+    """
+    rows = db.query(models.Workspace).filter(models.Workspace.org_id == u.org_id).all()
+    return {w.id for w in rows if contexts.can_see_workspace(db, u, w)}
+
+
 @router.get("/automations")
 def list_automations(workspace_id: int | None = None, u: models.User = Depends(current_user),
                      db: Session = Depends(get_db)):
     contexts.require(db, u, "view", org=u.org_id)
-    rows = (db.query(models.Automation)
-            .filter(models.Automation.org_id == u.org_id, models.Automation.status != "archived")
-            .order_by(models.Automation.id.desc()).all())
+    query = (db.query(models.Automation)
+             .filter(models.Automation.org_id == u.org_id, models.Automation.status != "archived"))
     if workspace_id is not None:
-        rows = [a for a in rows if a.workspace_id == workspace_id]
+        # An explicitly requested workspace must be one this member may see; refuse rather than silently filtering.
+        contexts.workspace(db, u, int(workspace_id), org=u.org_id)
+        rows = query.filter(models.Automation.workspace_id == workspace_id).order_by(
+            models.Automation.id.desc()).all()
+    else:
+        visible = _visible_workspaces(db, u)
+        rows = [a for a in query.order_by(models.Automation.id.desc()).all()
+                if a.workspace_id is None or a.workspace_id in visible]
     items = [_row(a, db) for a in rows]
+    # Recent runs and failure statistics come only from the automations this member may see, so an inaccessible
+    # workspace cannot leak its run summaries, errors or findings through the dashboard.
+    runs = db.query(models.AutomationRun).filter(models.AutomationRun.org_id == u.org_id,
+                                                 models.AutomationRun.automation_id.in_([i["id"] for i in items]))
+    if not items:
+        runs = runs.filter(False)
     active = sum(1 for i in items if i["status"] == "active")
     paused = sum(1 for i in items if i["status"] == "paused")
     attention = sum(1 for i in items if i["status"] in ("needs_attention", "failed"))
-    recent = (db.query(models.AutomationRun).filter(models.AutomationRun.org_id == u.org_id)
-              .order_by(models.AutomationRun.id.desc()).limit(8).all())
+    recent = runs.order_by(models.AutomationRun.id.desc()).limit(8).all()
     upcoming = sorted([i for i in items if i["next_run_at"] and i["status"] == "active"],
                       key=lambda i: i["next_run_at"])[:5]
     return {"items": items,
             "stats": {"total": len(items), "active": active, "paused": paused, "attention": attention,
                       "draft": sum(1 for i in items if i["status"] == "draft"),
-                      "failed_runs_7d": db.query(models.AutomationRun).filter(
-                          models.AutomationRun.org_id == u.org_id, models.AutomationRun.status == "failed",
+                      "failed_runs_7d": runs.filter(
+                          models.AutomationRun.status == "failed",
                           models.AutomationRun.created >= models.now() - timedelta(days=7)).count()},
             "recent_runs": [dict(_run_row(r), automation_name=next((i["name"] for i in items
                                                                     if i["id"] == r.automation_id), ""))
@@ -473,6 +511,7 @@ def run_detail(rid: int, u: models.User = Depends(current_user), db: Session = D
     r = db.get(models.AutomationRun, int(rid))
     if not r or r.org_id != u.org_id:
         raise HTTPException(404, {"code": "run_not_found", "message": "That run is not available."})
+    _require_visible(db, u, r.org_id, r.workspace_id)
     contexts.require(db, u, "view", org=r.org_id, workspace_id=r.workspace_id)
     a = db.get(models.Automation, r.automation_id)
     return {**_run_row(r, with_steps=True, db=db),
@@ -484,6 +523,7 @@ def cancel_run(rid: int, u: models.User = Depends(current_user), db: Session = D
     r = db.get(models.AutomationRun, int(rid))
     if not r or r.org_id != u.org_id:
         raise HTTPException(404, {"code": "run_not_found", "message": "That run is not available."})
+    _require_visible(db, u, r.org_id, r.workspace_id)
     contexts.require(db, u, "use_cloud", org=r.org_id, workspace_id=r.workspace_id)
     if r.status not in ("queued", "running", "waiting_approval"):
         raise HTTPException(409, {"code": "not_cancellable", "message": f"This run is already {r.status}."})

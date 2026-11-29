@@ -321,15 +321,19 @@ Additive on top of the product experience. Migration `0009_automation_and_trust`
   once its lease expires (`recovered` counter, audited), the in-flight step is retried while completed steps are kept,
   long steps renew the lease from a heartbeat thread (a failed renewal is logged once per step and two consecutive
   failures count as ownership loss, so the step is discarded rather than silently outliving the lease), and every
-  worker write is fenced by a conditional ownership
-  update so a worker that lost its lease cannot overwrite the replacement's work. Runs abandoned more than five times
+  worker write is fenced by a conditional ownership update that also requires the lease to still be valid, so neither
+  a worker that lost its lease nor a late heartbeat can overwrite the replacement's work or revive an expired lease. Runs abandoned more than five times
   fail instead of looping, and the scheduler repairs `active_run_id` references that point at deleted or finished
   runs, so an automation is never blocked by a stale reference.
 - Ten backend-executable templates (health, security, exposure, inventory, cost, backups, idle resources, weekly
   report, configuration review, remediation plan). Descriptions state what is not available (billing API, cloud event
   streams, metrics) instead of implying it.
 - In-app notifications, full run history with per-step outputs and reports, and automation plans linked back to the
-  run that produced them.
+  run that produced them. A cancelled run shows an earlier attempt's error in a separate, labelled box instead of
+  presenting it as the cancellation reason.
+- The automation list endpoint applies workspace visibility to automations, recent runs and failure statistics, and
+  refuses an explicitly requested workspace the member cannot see, so a developer's dashboard cannot expose another
+  workspace's automations or run errors.
 - New AWS read-only inspection targets: `rds` and `backups` (backup retention, latest restorable time, AWS Backup
   vaults and recovery points).
 - `alembic upgrade head` is required; the worker (`python -m app.worker`) now also runs the automation
