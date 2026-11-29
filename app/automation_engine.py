@@ -196,9 +196,11 @@ def claim(db, worker_id: str, lease: int = RUN_LEASE_SECONDS) -> int | None:
             if r.rowcount != 1:
                 db.rollback()  # another worker won the race; try the next candidate
                 continue
+            # The in-flight step never committed its result, so it runs again from a clean state: no start or finish
+            # time is left behind for a step that has not started.
             db.execute(update(models.AutomationStep)
                        .where(models.AutomationStep.run_id == rid, models.AutomationStep.status == "running")
-                       .values(status="pending", error=None))
+                       .values(status="pending", error=None, started=None, finished=None))
             db.commit()
             run = db.get(models.AutomationRun, rid)
             models.audit(db, run.org_id, None, "automation.run_recovered", automation_id=run.automation_id,
@@ -667,20 +669,33 @@ def _handle_failure(db, run, auto, definition, retry, message: str, step, worker
         run.status, run.error, run.summary = "queued", message[:2000], f"Attempt {attempts} failed; retrying."
         run.locked_by, run.locked_until = None, models.now() + timedelta(seconds=backoff)
         if step is not None:
-            step.status = "pending"  # retried from this step
-            step.error = None
+            step.status, step.error = "pending", None  # retried from this step
+            step.started, step.finished = None, None
         db.commit()
         models.audit(db, run.org_id, None, "automation.run_retry", automation_id=auto.id, run_id=run.id,
                      attempt=attempts, error=message[:200])
         return "queued"
     run.status, run.error = "failed", message[:2000]
     run.summary = f"Failed: {message[:400]}"
+    skip_remaining(db, run.id)
     _finish(db, run, "failed", error=message)
     return "failed"
 
 
+def skip_remaining(db, run_id: int):
+    """Mark steps that will never run as ``skipped``.
+
+    A cancelled or failed run has no pending work left. Leaving those rows ``pending`` would tell the console the run
+    may still continue, which is not true.
+    """
+    db.execute(update(models.AutomationStep)
+               .where(models.AutomationStep.run_id == run_id, models.AutomationStep.status == "pending")
+               .values(status="skipped"))
+
+
 def _cancel(db, run, reason: str) -> str:
     run.status, run.finished, run.summary = "cancelled", models.now(), reason
+    skip_remaining(db, run.id)
     _finish(db, run, "cancelled", summary=reason)
     return "cancelled"
 

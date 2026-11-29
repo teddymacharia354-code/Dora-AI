@@ -205,12 +205,19 @@ def test_run_cancel_is_persisted(client):
     token = register(client)
     a, _ = make(client, token)
     run = client.post(f"/api/automations/{a['id']}/run", headers=auth(token)).json()["run"]
+    with SessionLocal() as db:  # the step rows a claimed run would already have
+        row = db.get(models.AutomationRun, run["id"])
+        automation_engine._ensure_steps(db, row, automation_engine._definition(db, row))
+        db.commit()
     r = client.post(f"/api/automation-runs/{run['id']}/cancel", headers=auth(token))
     assert r.status_code == 200 and r.json()["status"] == "cancelled"
     with SessionLocal() as db:
         auto = db.get(models.Automation, a["id"])
         assert auto.active_run_id is None
         assert db.get(models.AutomationRun, run["id"]).cancel_requested is True
+        # Work that will never run is not left looking pending in the console.
+        statuses = {s.status for s in db.query(models.AutomationStep).filter_by(run_id=run["id"]).all()}
+        assert statuses == {"skipped"}
 
 
 # ---------------------------------------------------------------- scheduling
@@ -353,6 +360,9 @@ def test_retry_requeues_then_succeeds(client, monkeypatch):
         run.locked_until = models.now() - timedelta(seconds=1)
         db.commit()
         assert automation_engine.claim(db, "w2") == run.id
+        retried = db.query(models.AutomationStep).filter_by(run_id=rid, idx=0).first()
+        # A step that is queued again has not started, so it carries no stale start/finish time.
+        assert retried.status == "pending" and retried.started is None and retried.finished is None
         automation_engine.execute(db, rid, "w2")
         db.refresh(run)
         assert run.status == "completed" and run.attempts == 2

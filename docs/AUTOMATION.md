@@ -68,7 +68,9 @@ Automation (definition, version, next_run_at)
   and the in-flight step untouched, so the row stays owned by the previous worker until its lease expires; the recovery
   claim then hands the run to a new worker and puts that step back to `pending`.
 * **Execution** is step-by-step and commits after every step. A restart resumes at the next `pending` step; completed
-  steps are not re-run. Cancellation is checked before each step.
+  steps are not re-run. Cancellation is checked before each step, and steps that will never run are marked `skipped`
+  (a cancelled or failed run shows no work as still pending). A step that is queued again after a retry or a recovery
+  is reset to `pending` with no start or finish time, because it has not started.
 * **Retries** are bounded: `retry.max_attempts` (1-5) with `backoff_seconds`, enforced through the same lease field.
   A failed attempt keeps completed steps and retries from the failed one. Exhausted retries mark the run failed; three
   consecutive failed runs move the automation to `needs_attention` and notify its owner.
@@ -255,6 +257,8 @@ Relevant environment variables:
 * execution: inspect + analyze + report, step persistence, report content, completed notification;
 * failure: failed step, permission fix card, no credential leakage in step error/report/run error;
 * retry: requeued with backoff, second attempt claimed and completed with `attempts == 2`;
+* cancellation marks the steps it will never run as `skipped`, and a retried step is `pending` with no stale
+  start/finish timestamps;
 * plan step: `waiting_approval` with a real `Plan` row carrying `tf.origin`, then reconciliation to `completed` when the
   plan completes.
 

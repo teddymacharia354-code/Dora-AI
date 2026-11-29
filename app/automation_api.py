@@ -490,6 +490,7 @@ def cancel_run(rid: int, u: models.User = Depends(current_user), db: Session = D
     r.cancel_requested = True
     if r.status in ("queued", "waiting_approval"):
         r.status, r.finished, r.summary = "cancelled", models.now(), "Cancelled by you."
+        automation_engine.skip_remaining(db, r.id)
         a = db.get(models.Automation, r.automation_id)
         if a:
             a.active_run_id = None

@@ -168,12 +168,12 @@
         <div class="row" style="gap:8px;flex-wrap:wrap">
           <div style="flex:1;min-width:160px"><label class="fl">Frequency</label><select class="f" id="fkind">
             ${["daily", "weekly", "monthly", "interval", "once"].map((k) => `<option value="${k}" ${sched.kind === k ? "selected" : ""}>${k}</option>`).join("")}</select></div>
-          <div style="flex:1;min-width:130px"><label class="fl">Time (local to timezone)</label><input class="f" id="ftime" type="time" value="${esc(sched.time || "08:00")}"></div>
+          <div style="flex:1;min-width:130px" id="ftw"><label class="fl">Time (local to timezone)</label><input class="f" id="ftime" type="time" value="${esc(sched.time || "08:00")}"></div>
           <div style="flex:0 0 200px"><label class="fl">Timezone</label><input class="f" id="ftz" value="${esc(tz)}"></div>
-          <div style="flex:0 0 120px"><label class="fl">Weekday</label><input class="f" id="fwd" type="number" min="1" max="7" value="${sched.weekday || 1}"></div>
-          <div style="flex:0 0 120px"><label class="fl">Day of month</label><input class="f" id="fday" type="number" min="1" max="28" value="${sched.day || 1}"></div>
-          <div style="flex:0 0 140px"><label class="fl">Every N minutes</label><input class="f" id="fmin" type="number" min="15" max="10080" value="${sched.minutes || 60}"></div>
-          <div style="flex:0 0 240px"><label class="fl">One-time date and time (ISO)</label><input class="f" id="fat" value="${esc(sched.at || "")}" placeholder="2026-12-01T08:00"></div>
+          <div style="flex:0 0 120px" id="fwdw"><label class="fl">Weekday</label><input class="f" id="fwd" type="number" min="1" max="7" value="${sched.weekday || 1}"></div>
+          <div style="flex:0 0 120px" id="fdayw"><label class="fl">Day of month</label><input class="f" id="fday" type="number" min="1" max="28" value="${sched.day || 1}"></div>
+          <div style="flex:0 0 140px" id="fminw"><label class="fl">Every N minutes</label><input class="f" id="fmin" type="number" min="15" max="10080" value="${sched.minutes || 60}"></div>
+          <div style="flex:0 0 240px" id="fatw"><label class="fl">One-time date and time (ISO)</label><input class="f" id="fat" value="${esc(sched.at || "")}" placeholder="2026-12-01T08:00"></div>
         </div>
         <div class="sm mut">Schedules are computed in this timezone by the server and survive restarts and deployments.</div>
       </div>
@@ -200,6 +200,18 @@
       <div class="sm err" id="fmsg"></div></div>`;
 
     let current = d;
+    // Only the fields that belong to the chosen frequency are shown; the others are meaningless for it.
+    const syncSchedule = () => {
+      const kind = $("#fkind").value;
+      const show = (id, on) => { const el = $(id); if (el) el.style.display = on ? "" : "none"; };
+      show("#ftw", ["daily", "weekly", "monthly"].includes(kind));
+      show("#fwdw", kind === "weekly");
+      show("#fdayw", kind === "monthly");
+      show("#fminw", kind === "interval");
+      show("#fatw", kind === "once");
+    };
+    $("#fkind").onchange = syncSchedule;
+    syncSchedule();
     const build = () => {
       const kind = $("#fkind").value;
       const base = JSON.parse(JSON.stringify(current));
