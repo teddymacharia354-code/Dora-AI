@@ -142,6 +142,8 @@ def test_list_is_limited_to_workspaces_the_member_can_see(client):
                       headers=auth(dev_token)).status_code == 404
     assert client.get(f"/api/automation-runs/{made['Beta audit']['run']}",
                       headers=auth(dev_token)).status_code == 404
+    assert client.post(f"/api/automation-runs/{made['Beta audit']['run']}/cancel",
+                       headers=auth(dev_token)).status_code == 404
     assert client.get(f"/api/automation-runs/{made['Alpha audit']['run']}",
                       headers=auth(dev_token)).status_code == 200
     narrowed = client.get(f"/api/automations?workspace_id={alpha_id}", headers=auth(dev_token)).json()
