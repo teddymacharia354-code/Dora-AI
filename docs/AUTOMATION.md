@@ -148,6 +148,11 @@ prompts), and never decides authorization: every step is dispatched by the engin
   refused with 404 rather than silently filtered.
 * **Organization policy** `automation_enabled` switches the whole feature off per organization/workspace;
   `allowed_actions` narrows which cloud actions any plan (including one drafted by an automation) may use.
+* **Declared scope.** `scope.targets` is what the automation is allowed to read. A `propose_plan` step refuses to
+  prepare a plan when the run inspected a target outside that scope, or when nothing in scope was inspected. The check
+  runs at planning time against the definition version the run is executing, so editing or duplicating an automation
+  cannot widen what a plan is based on, and a definition with a plan step must declare a scope to validate. The
+  drafted OpenTofu is not parsed for resource types, which is why the plan still needs a human approval.
 * **Plans are ordinary plans.** They carry the same digest binding (`hash_v=2`), the same approval endpoint, the same
   cost budget, change window, multi-approver and segregation-of-duties controls, and the same executor verification.
 * **Revalidation.** `propose_bound` re-runs at plan creation *and* `terraform._setup` re-runs at execution; the saved
@@ -176,6 +181,12 @@ and run errors are truncated provider messages. The automation's credentials are
 
 Migration `0009_automation_and_trust` adds these plus `plan_approvals` and `tf_state_backups` (the trust layer). It is
 additive; `downgrade()` drops only what it created.
+
+Run history is pruned by the worker (`automation_engine.prune`, at most once per
+`AUTOMATION_PRUNE_INTERVAL_SECONDS`). It deletes terminal runs older than `AUTOMATION_RUN_RETENTION_DAYS` (default
+90) that are beyond the newest `AUTOMATION_RUNS_KEPT_PER_AUTOMATION` (default 100) of their automation. It never
+deletes a queued, running or waiting run, an automation's active run, or a run whose plan can still be approved or
+applied. Steps go with their run, and one audit entry per organization records the deletion.
 
 ---
 
@@ -239,6 +250,9 @@ Relevant environment variables:
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `AUTOMATION_RUN_LEASE_SECONDS` | `300` | lease for a claimed run before another worker may take it |
+| `AUTOMATION_RUN_RETENTION_DAYS` | `90` | a terminal run older than this is pruned |
+| `AUTOMATION_RUNS_KEPT_PER_AUTOMATION` | `100` | newest runs of an automation that are never pruned |
+| `AUTOMATION_PRUNE_INTERVAL_SECONDS` | `3600` | how often the worker runs the retention pass |
 | `JOB_POLL_SECONDS` | `2` | the automation loop's idle poll |
 | `DORA_AI_*` | — | same provider chain and timeouts as chat; without a provider, templates still run |
 
@@ -246,7 +260,7 @@ Relevant environment variables:
 
 ## 10. Tests actually run
 
-`tests/test_automation.py` (37 tests) and `tests/test_trust.py` (12 tests), plus the existing 255. They cover:
+`tests/test_automation.py` (40 tests) and `tests/test_trust.py` (12 tests), plus the existing 255. They cover:
 
 * authentication, cross-organization isolation, organization policy off, invalid definitions, missing account;
 * workspace visibility on the list endpoint: invisible automations, their runs and their statistics are absent, and
@@ -270,7 +284,11 @@ Relevant environment variables:
   start/finish timestamps, and a cancelled run reports an earlier attempt's provider error separately from its
   cancellation reason;
 * plan step: `waiting_approval` with a real `Plan` row carrying `tf.origin`, then reconciliation to `completed` when the
-  plan completes.
+  plan completes;
+* scope: a plan is refused when the run inspected outside the automation's declared scope, and a plan step without a
+  declared scope does not validate;
+* retention: old terminal runs and their steps are pruned, while recent runs, live runs and a run whose plan can still
+  be approved are kept, and the deletion is audited.
 
 They use a real SQLite database and the real engine. The only simulated parts are provider inspection and the AI
 functions (monkeypatched). **No test creates real cloud infrastructure**, and no real AI provider is called.
@@ -294,5 +312,7 @@ functions (monkeypatched). **No test creates real cloud infrastructure**, and no
   open source, and embedding it in a commercial SaaS would require a licensing decision. Dora's engine is small and
   specific to cloud engineering.
 * **Notifications are in-app only.** Email/Slack delivery is a future extension; the notification table is the seam.
+* **History retention is coarse.** Pruning deletes whole runs by age and count; the audit log keeps one entry per
+  prune, not a per-run tombstone, so a pruned run's step output is gone rather than archived elsewhere.
 * **No Prometheus/OTel metrics for automation yet.** Runs, steps, timings and failures are persisted and queryable via
   the API/audit log, but not exported as metrics.

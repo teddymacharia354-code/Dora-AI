@@ -16,6 +16,7 @@ retries the one that was in flight (its result was never committed), so inspecti
 duplicated.
 """
 import json
+import os
 import threading
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
@@ -29,7 +30,13 @@ from .db import SessionLocal
 from .planning import is_expired
 from .security import decrypt_json
 
-RUN_LEASE_SECONDS = int(__import__("os").getenv("AUTOMATION_RUN_LEASE_SECONDS", "300"))
+RUN_LEASE_SECONDS = int(os.getenv("AUTOMATION_RUN_LEASE_SECONDS", "300"))
+# History retention: old runs are pruned so the run and step tables cannot grow without bound.
+RUN_RETENTION_DAYS = int(os.getenv("AUTOMATION_RUN_RETENTION_DAYS", "90"))
+RUNS_KEPT_PER_AUTOMATION = int(os.getenv("AUTOMATION_RUNS_KEPT_PER_AUTOMATION", "100"))
+PRUNE_INTERVAL_SECONDS = int(os.getenv("AUTOMATION_PRUNE_INTERVAL_SECONDS", "3600"))
+# A plan in one of these states can still be approved or applied, so its run's history is kept as evidence.
+ACTIVE_PLAN_STATUSES = ("planning", "proposed", "approved", "executing")
 MAX_ATTEMPTS_CAP = 5
 MAX_RECOVERIES = 5
 HEARTBEAT_FAILURE_LIMIT = 2  # consecutive failed lease renewals that mean the worker must stop trusting its lease
@@ -136,6 +143,65 @@ def tick(db, now: datetime | None = None) -> dict:
             continue  # still proposed/approved/executing
         reconciled += 1
     return {"created": created, "reconciled": reconciled, "repaired_refs": repaired}
+
+
+def _plan_still_actionable(db, run) -> bool:
+    if not run.plan_id:
+        return False
+    plan = db.get(models.Plan, run.plan_id)
+    return bool(plan and plan.status in ACTIVE_PLAN_STATUSES)
+
+
+def prune(db, now: datetime | None = None, *, keep_days: int | None = None,
+          keep_per_automation: int | None = None) -> dict:
+    """Delete run history that is no longer useful, so the tables cannot grow forever.
+
+    A run is deleted only when all of these hold: it is in a terminal state, it was created before the retention
+    window, it is not one of the newest ``keep_per_automation`` runs of its automation, it is not the automation's
+    active run, and its plan is not still waiting to be approved or applied. Steps belong to their run, so they go
+    with it. One audit entry per organization records how much history was removed, which is what keeps the deletion
+    reviewable after the rows are gone.
+    """
+    t = now or models.now()
+    days = max(1, int(RUN_RETENTION_DAYS if keep_days is None else keep_days))
+    keep = max(0, int(RUNS_KEPT_PER_AUTOMATION if keep_per_automation is None else keep_per_automation))
+    cutoff = t - timedelta(days=days)
+    automation_ids = [aid for (aid,) in db.query(models.AutomationRun.automation_id).filter(
+        models.AutomationRun.status.in_(TERMINAL_STATUSES),
+        models.AutomationRun.created < cutoff).distinct()]
+    removed_runs = removed_steps = 0
+    by_org: dict[int, int] = {}
+    for aid in automation_ids:
+        auto = db.get(models.Automation, aid)
+        if auto is None:
+            continue
+        old = db.query(models.AutomationRun).filter(
+            models.AutomationRun.automation_id == aid,
+            models.AutomationRun.status.in_(TERMINAL_STATUSES),
+            models.AutomationRun.created < cutoff)
+        if keep:
+            # Everything older than the Nth newest run of this automation is eligible; the newest ones always stay.
+            newest_kept = db.execute(select(models.AutomationRun.id)
+                                     .where(models.AutomationRun.automation_id == aid)
+                                     .order_by(models.AutomationRun.id.desc())
+                                     .offset(keep - 1).limit(1)).scalar()
+            if newest_kept is not None:
+                old = old.filter(models.AutomationRun.id <= newest_kept)
+        ids = [r.id for r in old.all() if r.id != auto.active_run_id and not _plan_still_actionable(db, r)]
+        for i in range(0, len(ids), 400):
+            chunk = ids[i:i + 400]
+            removed_steps += (db.query(models.AutomationStep)
+                              .filter(models.AutomationStep.run_id.in_(chunk))
+                              .delete(synchronize_session=False) or 0)
+            removed_runs += (db.query(models.AutomationRun)
+                             .filter(models.AutomationRun.id.in_(chunk))
+                             .delete(synchronize_session=False) or 0)
+            by_org[auto.org_id] = by_org.get(auto.org_id, 0) + len(chunk)
+    for org_id, n in by_org.items():
+        models.audit(db, org_id, None, "automation.history_pruned", runs=n, kept_days=days,
+                     kept_per_automation=keep)
+    db.commit()
+    return {"runs": removed_runs, "steps": removed_steps}
 
 
 def _finish(db, run, status: str, *, summary: str = "", error: str | None = None):
@@ -435,6 +501,32 @@ def _existing_plan(db, run):
     return None
 
 
+def _assert_scope(db, run, definition):
+    """A plan may only be prepared from resources inside the automation's declared scope.
+
+    ``scope.targets`` is what the member allowed the automation to read. It is checked here rather than only at save
+    time because a run executes a stored definition version and definitions can be changed, duplicated or seeded from
+    a template: whatever the history of the definition, the version this run is executing decides what it may plan
+    on. The check covers the inspections a plan is based on; it does not parse the drafted OpenTofu for resource
+    types, which is why a plan still needs a human approval before anything is applied.
+    """
+    allowed = {str(t).lower() for t in (definition.get("scope") or {}).get("targets") or []}
+    if not allowed:
+        raise RuntimeError("this automation has no declared scope, so it cannot prepare a plan; add the resources "
+                           "it may read to its scope")
+    inspected = {str((s.output or {}).get("target") or "").lower()
+                 for s in db.query(models.AutomationStep)
+                 .filter_by(run_id=run.id, type="inspect", status="completed").all()}
+    inspected.discard("")
+    outside = sorted(inspected - allowed)
+    if outside:
+        raise RuntimeError(f"this run inspected {', '.join(outside)}, which is outside the automation's declared "
+                           f"scope ({', '.join(sorted(allowed))}); update its scope before preparing a plan")
+    if not inspected & allowed:
+        raise RuntimeError("this automation has not inspected anything in its declared scope, so there is nothing "
+                           "to base a plan on")
+
+
 def _plan(db, run, step, definition, acct) -> dict:
     """Turn an investigation into an ordinary Dora plan, which still needs a human approval."""
     existing = _existing_plan(db, run)
@@ -444,6 +536,9 @@ def _plan(db, run, step, definition, acct) -> dict:
         db.commit()
         return {"plan_id": existing.id, "title": existing.title, "status": existing.status, "deduplicated": True,
                 "note": "This plan was already prepared by an earlier attempt of this run."}
+    # A retry re-adopts the plan it already made; a new plan is only drafted from inspections inside the
+    # automation's declared scope.
+    _assert_scope(db, run, definition)
     user = db.get(models.User, db.get(models.Automation, run.automation_id).created_by)
     if not user:
         raise RuntimeError("the person who created this automation no longer exists, so a plan cannot be attributed")
@@ -728,12 +823,33 @@ def _cancel(db, run, reason: str) -> str:
 
 
 # ---------------------------------------------------------------- worker loop
+_next_prune = 0.0
+
+
+def _maybe_prune(db):
+    """Run the retention pass at most once per period. It must never stop scheduling."""
+    global _next_prune
+    import time
+    now = time.time()
+    if now < _next_prune:
+        return
+    _next_prune = now + max(60, PRUNE_INTERVAL_SECONDS)
+    try:
+        out = prune(db)
+        if out["runs"]:
+            print(f"[automation] pruned {out['runs']} old run(s) and {out['steps']} step(s)", flush=True)
+    except Exception as e:  # retention is housekeeping; a failure must not stop the scheduler
+        db.rollback()
+        print(f"[automation] history prune failed: {type(e).__name__}", flush=True)
+
+
 def loop(stop, worker_id: str = "automation-worker"):
     """Scheduler + run processor. Started as a daemon thread by app/worker.py."""
     import time
     while not stop.is_set():
         db = SessionLocal()
         try:
+            _maybe_prune(db)
             tick(db)
             rid = claim(db, worker_id)
         except Exception as e:

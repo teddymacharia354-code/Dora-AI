@@ -189,6 +189,9 @@ def test_template_library_is_backend_executable(client):
     {"steps": [{"type": "inspect", "target": "not_a_target"}, {"type": "report"}]},
     {"permission_level": 1, "steps": [{"type": "propose_plan", "workspace": "auto", "intent": "make it private"},
                                       {"type": "report"}]},
+    # a plan step with no declared scope has nothing to enforce at planning time
+    {"permission_level": 2, "scope": {"targets": []},
+     "steps": [{"type": "propose_plan", "workspace": "auto", "intent": "make it private"}, {"type": "report"}]},
     {"steps": [{"type": "inspect", "target": "ec2"}]},  # no report/notify/plan: produces nothing readable
     {"name": ""},
 ])
@@ -739,3 +742,71 @@ def test_run_detail_exposes_steps_and_report(client):
     assert detail.status_code == 200
     assert detail.json()["automation"]["id"] == a["id"]
     assert "steps" in detail.json()
+
+
+# ---------------------------------------------------------------- scope and retention
+def test_a_plan_is_refused_when_the_run_inspected_outside_its_scope(client, monkeypatch):
+    token = register(client, "scope@example.com")
+    a, _ = make(client, token, {
+        "permission_level": 2, "scope": {"targets": ["s3"]},
+        "retry": {"max_attempts": 1, "backoff_seconds": 0},
+        "steps": [{"type": "inspect", "target": "ec2"},
+                  {"type": "propose_plan", "workspace": "scope-plan", "intent": "tag the instance"},
+                  {"type": "report"}]})
+    monkeypatch.setattr(automation_engine.aws, "inspect", lambda creds, what: {"instances": []})
+    monkeypatch.setattr(automation_ai, "plan_files",
+                        lambda *args, **kw: (_ for _ in ()).throw(AssertionError("must not draft a plan")))
+    client.post(f"/api/automations/{a['id']}/run", headers=auth(token))
+    with SessionLocal() as db:
+        rid = automation_engine.claim(db, "scope-worker")
+        automation_engine.execute(db, rid, "scope-worker")
+        run = db.get(models.AutomationRun, rid)
+        db.refresh(run)
+        # The inspection it would plan from is outside what the automation was allowed to read, so no plan exists.
+        assert run.status == "failed" and "declared scope" in (run.error or "")
+        assert run.plan_id is None
+        assert db.query(models.Plan).filter_by(org_id=run.org_id).count() == 0
+
+
+def test_prune_removes_old_history_but_keeps_recent_live_and_approvable_runs(client):
+    token = register(client, "prune@example.com")
+    a, _ = make(client, token)
+    old = models.now() - timedelta(days=400)
+    with SessionLocal() as db:
+        auto = db.get(models.Automation, a["id"])
+
+        def add_run(status="completed"):
+            r = models.AutomationRun(automation_id=auto.id, org_id=auto.org_id, workspace_id=auto.workspace_id,
+                                     account_id=auto.account_id, version=1, trigger="manual", status=status,
+                                     summary="", findings=[])
+            db.add(r)
+            db.flush()
+            return r
+
+        approvable = add_run()  # old, but its plan can still be approved, so it is evidence and stays
+        plan = models.Plan(org_id=auto.org_id, account_id=auto.account_id, created_by=auto.created_by,
+                           title="Old plan", actions=[], plan_hash="h" * 64, kind="terraform",
+                           workspace_id=auto.workspace_id, status="proposed")
+        db.add(plan)
+        db.flush()
+        approvable.plan_id, approvable.created = plan.id, old
+        first, second = add_run(), add_run()
+        first.created = second.created = old
+        db.add(models.AutomationStep(run_id=first.id, idx=0, type="report", title="", status="completed"))
+        db.add(models.AutomationStep(run_id=approvable.id, idx=0, type="report", title="", status="completed"))
+        live = add_run(status="waiting_approval")  # still waiting for a human, so never pruned
+        live.created = old
+        recent = add_run()
+        db.commit()
+        ids = {name: row.id for name, row in {"approvable": approvable, "first": first, "second": second,
+                                             "live": live, "recent": recent}.items()}
+    with SessionLocal() as db:
+        assert automation_engine.prune(db, keep_days=90, keep_per_automation=2) == {"runs": 2, "steps": 1}
+        left = {i for (i,) in db.query(models.AutomationRun.id)
+                .filter(models.AutomationRun.automation_id == a["id"]).all()}
+        assert left == {ids["approvable"], ids["live"], ids["recent"]}
+        assert db.query(models.AutomationStep).filter_by(run_id=ids["first"]).count() == 0
+        assert db.query(models.AutomationStep).filter_by(run_id=ids["approvable"]).count() == 1
+        # The deletion is reviewable from the audit log, and a second pass has nothing left to delete.
+        assert db.query(models.Audit).filter_by(event="automation.history_pruned").count() == 1
+        assert automation_engine.prune(db, keep_days=90, keep_per_automation=2) == {"runs": 0, "steps": 0}

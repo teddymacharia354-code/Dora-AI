@@ -233,6 +233,9 @@ def validate_definition(raw: dict, *, provider: str | None = None, level: int | 
             steps.append(step)
     if any(s["type"] == "propose_plan" for s in steps) and lvl < 2:
         errors.append("a plan step needs at least level 2 (plan-only)")
+    if any(s["type"] == "propose_plan" for s in steps) and not targets:
+        # scope.targets is what the plan may be based on; without it there is nothing to enforce at planning time.
+        errors.append("a plan step needs a declared scope: choose the resources this automation may read")
     if not any(s["type"] in ("report", "notify", "propose_plan") for s in steps):
         errors.append("add a report, notification or plan step: otherwise the run produces nothing you can read")
     limits_raw = raw.get("limits") if isinstance(raw.get("limits"), dict) else {}

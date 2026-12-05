@@ -264,7 +264,7 @@ invalid account id, missing explicit credentials, and the default simulated mode
 
 ## Automation and trust layer
 
-`python -m pytest -q tests/test_automation.py tests/test_trust.py` runs 49 tests on a real SQLite database. The only
+`python -m pytest -q tests/test_automation.py tests/test_trust.py` runs 52 tests on a real SQLite database. The only
 simulated pieces are provider inspection and the AI functions (monkeypatched); scheduling, leases, execution,
 approvals and HTTP authorization are production code. No test creates cloud resources or calls a real AI provider.
 
