@@ -114,6 +114,9 @@ def main():
         signal.signal(sig, lambda *_: _stop.set())
     for fn in (channels.inbox_loop, channels.notify_loop):
         threading.Thread(target=fn, args=(_stop,), daemon=True).start()
+    # Automations have their own durable queue and scheduler; they never run inside a chat request.
+    from .automation_engine import loop as automation_loop
+    threading.Thread(target=automation_loop, args=(_stop, f"{WORKER_ID}-automation"), daemon=True).start()
     print(f"[worker {WORKER_ID}] started (lease={LEASE_SECONDS}s poll={POLL_SECONDS}s)", flush=True)
     last_purge = 0.0
     while not _stop.is_set():

@@ -1011,6 +1011,15 @@ def set_policy(org_id: int, b: PolicyIn, u: models.User = Depends(current_user),
         allowed = expected.split(":", 1)[1].split(",")
         if not isinstance(value, list) or any(v not in allowed for v in value) or not value:
             raise HTTPException(422, {"code": "invalid_value", "message": "Choose at least one allowed value."})
+    if expected == "number":
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or value < 0:
+            raise HTTPException(422, {"code": "invalid_value", "message": "That policy needs a number of 0 or more."})
+    if expected == "csv":
+        if not isinstance(value, list) or any(not isinstance(v, str) or not v.strip() or len(v) > 80 for v in value):
+            raise HTTPException(422, {"code": "invalid_value", "message": "Give a list of short text values."})
+    if expected == "json":
+        if not isinstance(value, dict) or len(str(value)) > 2000:
+            raise HTTPException(422, {"code": "invalid_value", "message": "That policy needs a JSON object."})
     if b.workspace_id:
         contexts.workspace(db, u, b.workspace_id, org=org.id)
     row = db.query(models.Policy).filter_by(org_id=org.id, workspace_id=b.workspace_id, key=b.key).first()

@@ -43,7 +43,7 @@ def propose(db, user, account, ws_name, files, mode="apply", title="", summary="
 import base64
 import hashlib
 import re as _re
-from . import secretscan, storage
+from . import contexts, leastprivilege, secretscan, storage
 from .planning import config_hash as _cfg_hash
 from .regions import label, normalize_region
 
@@ -95,7 +95,7 @@ def _scan_for_secrets(files: dict, assets: dict):
 
 
 def propose_bound(db, user, conv, binding: dict, ws_name, files, assets_in=None, mode="apply", title="", summary="",
-                  risks=None, est_cost=None, cost_assumptions="", required_permissions=None):
+                  risks=None, est_cost=None, cost_assumptions="", required_permissions=None, origin=None):
     """Create an IaC plan bound to exactly one user + org + provider + account + region (hash v2).
     `binding` comes from bindings.resolve/switch, NEVER from the model's arguments."""
     acct, region = binding["account"], binding["region"]
@@ -134,6 +134,12 @@ def propose_bound(db, user, conv, binding: dict, ws_name, files, assets_in=None,
                         models.Plan.kind == "terraform").order_by(models.Plan.id.desc()).first())
         meta = dict(last.assets or {}) if last else {}
     req = [p for p in (required_permissions or []) if isinstance(p, str) and _PERM_RE.match(p)][:200]
+    # Least privilege is derived from the configuration itself, not only from what the model remembered to declare.
+    derived = leastprivilege.derive_files(files or {}, req) if mode == "apply" else {"actions": [], "types": [],
+                                                                                    "underivable": [], "provider": acct.provider}
+    allow = contexts.policies(db, user.org_id, getattr(conv, "workspace_id", None)).get("allowed_actions") or []
+    leastprivilege.assert_allowed(derived["actions"], allow)
+    lp = {**derived, "review": leastprivilege.review(acct.provider, derived)}
     if not ws:
         ws = models.TfWorkspace(org_id=user.org_id, account_id=acct.id, name=ws_name, files={}, region=region)
         db.add(ws)
@@ -143,7 +149,8 @@ def propose_bound(db, user, conv, binding: dict, ws_name, files, assets_in=None,
         kind="terraform", workspace_id=ws.id, title=(title or f"{mode}: {ws_name}")[:200], summary=summary or "",
         actions=[], risks=list(risks or []), est_monthly_cost=est_cost, cost_assumptions=cost_assumptions or "",
         needs_confirm=(mode == "destroy"), plan_hash="pending", status="planning", provider=acct.provider,
-        region=region, hash_v=2, tf={"mode": mode, "required_permissions": req})
+        region=region, hash_v=2, tf={"mode": mode, "required_permissions": req, "least_privilege": lp,
+                                     **({"origin": origin} if origin else {})})
     db.add(plan)
     db.flush()
     db.add(models.TfArtifact(plan_id=plan.id, files=files, assets=meta or None,

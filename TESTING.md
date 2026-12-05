@@ -261,3 +261,29 @@ python benchmarks/bench_infra.py --real-aws --aws-test-account 123456789012 --aw
 
 `python -m pytest -q tests/test_benchmarks.py` covers the guards without any credentials: missing test-account flag,
 invalid account id, missing explicit credentials, and the default simulated mode.
+
+## Automation and trust layer
+
+`python -m pytest -q tests/test_automation.py tests/test_trust.py` runs 52 tests on a real SQLite database. The only
+simulated pieces are provider inspection and the AI functions (monkeypatched); scheduling, leases, execution,
+approvals and HTTP authorization are production code. No test creates cloud resources or calls a real AI provider.
+
+Manual end-to-end check (needs a worker and a configured AI provider for the AI parts):
+
+1. `alembic upgrade head`, then `python -m app.worker` in one terminal and the API in another.
+2. Console → Automation → New automation: pick **Weekly resource inventory** (no AI needed), choose the AWS account
+   and activate. The card shows the next run time computed in its timezone.
+3. **Run now**. Open the run: steps move from queued to running to completed, and the report lists the buckets,
+   instances and databases that were actually read. Nothing is changed.
+4. Try **Prepare a remediation plan** (level 2). The run ends `waiting_approval`; the plan appears in Plans with the
+   run recorded as its origin, and applying it still needs a normal approval.
+5. Try **Create with Dora**, review the generated steps, edit the name or schedule, then activate. With no AI provider
+   configured the endpoint answers "No AI provider is configured…" and templates still work.
+6. Pause the automation: `next_run_at` becomes empty and no new run starts. Resume restores the schedule.
+7. A second user in another organization cannot open the automation (404), and a workspace viewer cannot create or run
+   one (403).
+
+Trust layer: open a Terraform plan and check **Review details** — the change list, the dated cost estimate with its
+source, and the derived cloud actions. A plan above the workspace budget requires the exact over-budget phrase; a
+production plan obeys the change window and the required number of approvers. Project state can be downloaded and a
+backup restored from the project's backups endpoint (`GET /api/projects/{id}/backups`).

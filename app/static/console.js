@@ -142,6 +142,7 @@ function renderWorldBar() {
 
 const PERSONAL_NAV = [
   ["chats", "#/chats", "Cloud chats"],
+  ["automation", "#/automation", "Automation"],
   ["clouds", "#/clouds", "Connected clouds"],
   ["integrations", "#/integrations", "Integrations"],
   ["files", "#/files", "Files"],
@@ -154,6 +155,7 @@ const ORG_NAV = [
   ["members", "#/members", "Members"],
   ["teams", "#/teams", "Teams"],
   ["workspaces", "#/workspaces", "Workspaces"],
+  ["automation", "#/automation", "Automation"],
   ["clouds", "#/clouds", "Connected clouds"],
   ["policies", "#/policies", "Policies"],
   ["billing", "#/billing", "Billing"],
@@ -247,6 +249,7 @@ const ROUTES = {
   chats: pageChats,
   world: pageWorld,
   connect: pageConnect,
+  automation: (a, b) => window.DoraAutomation.page(a, b),
 };
 
 async function route() {
@@ -708,6 +711,12 @@ async function pagePolicies() {
       ${meta.type.split(":")[1].split(",").map((o) => `<option value="${o}" ${v === o ? "selected" : ""}>${esc(o)}</option>`).join("")}</select><div class="sm mut">${esc(meta.hint)}</div>`;
     if (meta.type.startsWith("list:")) return `<label class="fl">${esc(meta.label)}</label><div class="row" style="margin:6px 0">
       ${meta.type.split(":")[1].split(",").map((o) => `<label class="pill"><input type="checkbox" data-pl="${k}" value="${o}" ${(v || []).includes(o) ? "checked" : ""}> ${esc(o)}</label>`).join("")}</div>`;
+    if (meta.type === "number") return `<label class="fl">${esc(meta.label)}</label><input class="f" type="number" min="0" step="1" data-p="${k}" data-t="number" value="${Number(v) || 0}">
+      <div class="sm mut">${esc(meta.hint)}</div>`;
+    if (meta.type === "csv") return `<label class="fl">${esc(meta.label)}</label><input class="f" data-p="${k}" data-t="csv" value="${esc((v || []).join(", "))}" placeholder="s3:*, ec2:Describe*">
+      <div class="sm mut">${esc(meta.hint)}</div>`;
+    if (meta.type === "json") return `<label class="fl">${esc(meta.label)}</label><textarea class="f" rows="4" data-p="${k}" data-t="json">${esc(JSON.stringify(v || {}, null, 1))}</textarea>
+      <div class="sm mut">${esc(meta.hint)}</div>`;
     return "";
   };
   $("#cxview").innerHTML = `<div class="wrap"><h1>Policies</h1><p class="lead">Organization policies decide what members may do inside
@@ -726,7 +735,15 @@ async function pagePolicies() {
     try { await api("/orgs/" + org + "/policies", { method: "PUT", body: { key, value, workspace_id: wsParam ? +wsParam : null } }); toast("Policy saved"); route(); }
     catch (e) { $("#pmsg").textContent = errText(e); }
   };
-  $$("[data-p]").forEach((el) => (el.onchange = () => save(el.dataset.p, el.type === "checkbox" ? el.checked : el.value)));
+  $$("[data-p]").forEach((el) => (el.onchange = () => {
+    const t = el.dataset.t || (el.type === "checkbox" ? "bool" : "text");
+    let value;
+    if (t === "number") value = Number(el.value);
+    else if (t === "csv") value = el.value.split(",").map((x) => x.trim()).filter(Boolean);
+    else if (t === "json") { try { value = JSON.parse(el.value); } catch { $("#pmsg").textContent = "That is not valid JSON."; return; } }
+    else value = el.type === "checkbox" ? el.checked : el.value;
+    save(el.dataset.p, value);
+  }));
   $$("[data-pl]").forEach((el) => (el.onchange = () => {
     const key = el.dataset.pl;
     const vals = $$(`[data-pl="${key}"]`).filter((x) => x.checked).map((x) => x.value);
@@ -854,19 +871,62 @@ const STAGE_LABEL = { preflight: "Checking permissions", init: "Initializing", p
   apply: "Applying", verify: "Verifying", proposed: "Awaiting approval", completed: "Completed",
   finished: "Completed", failed: "Failed" };
 
+function costLine(p) {
+  const c = p.cost;
+  if (c && c.supported === false) return "No priced estimate for this provider";
+  if (c && typeof c.monthly_usd === "number") {
+    const range = c.range && c.range.high > c.range.low ? ` (roughly $${c.range.low}–$${c.range.high}/mo)` : "";
+    return `Estimated $${c.monthly_usd.toFixed(2)}/month${range} · ${esc(c.confidence)} confidence`;
+  }
+  if (typeof p.est_monthly_cost === "number") return `Estimated $${p.est_monthly_cost}/month`;
+  return "";
+}
+
+function changeRows(p) {
+  const d = p.changes;
+  if (!d || !(d.resources || []).length) return `<div class="sm mut">No per-resource changes were recorded for this plan.</div>`;
+  return `<div class="sm mut">${esc(d.plain_summary || "")}</div>
+    <table class="sm" style="width:100%;margin:8px 0"><tbody>${d.resources.slice(0, 60).map((r) => `<tr>
+      <td><span class="tag ${r.action === "delete" ? "bad" : r.action === "replace" ? "warn" : r.action === "create" ? "ok" : "ac"}">${esc(r.action)}</span></td>
+      <td>${esc(r.address)}</td><td class="mut">${r.downtime ? "brief downtime" : ""}${r.data_loss ? " · data loss" : ""}</td></tr>`).join("")}</tbody></table>
+    ${(d.warnings || []).length ? `<ul class="sm">${d.warnings.map((w) => `<li>${esc(w)}</li>`).join("")}</ul>` : ""}`;
+}
+
 function planCard(p, onDone) {
   const status = p.status || "proposed";
   const cls = status === "completed" ? "ok" : ["failed", "partial", "rejected", "expired", "cancelled"].includes(status) ? "bad" : status === "proposed" ? "warn" : "ac";
   // A real stage reported by the worker, never an invented percentage.
   const stage = STAGE_LABEL[p.stage] || "";
+  const change = p.changes || {};
   return `<div class="plan" data-plan="${p.id}"><div class="row"><b style="flex:1">${esc(p.title)}</b>
     <span class="tag ${cls}">${esc(stage && ["planning", "executing"].includes(status) ? stage : status)}</span></div>
     <div class="sm mut" style="margin:4px 0">${esc(p.summary || "")}</div>
-    ${(p.risks || []).length ? `<ul class="sm">${p.risks.map((r) => `<li>${esc(r)}</li>`).join("")}</ul>` : ""}
-    <div class="sm mut">${(p.actions || []).length} action(s) · ${esc(p.provider || "")} ${esc(p.region || "")}
-      ${p.est_monthly_cost ? " · est. $" + p.est_monthly_cost + "/month" : ""}</div>
+    ${change.plain_summary ? `<div class="sm" style="margin:4px 0"><b>What changes:</b> ${esc(change.plain_summary)}</div>` : ""}
+    ${(change.warnings || []).length ? `<div class="warnbox sm">${change.warnings.slice(0, 2).map(esc).join("<br>")}</div>` : ""}
+    ${(p.risks || []).length ? `<ul class="sm">${p.risks.slice(0, 4).map((r) => `<li>${esc(r)}</li>`).join("")}</ul>` : ""}
+    <div class="sm mut">${(p.actions || []).length} action(s) · ${esc(p.provider || "")} ${esc(p.region || "")}${costLine(p) ? " · " + costLine(p) : ""}</div>
     ${status === "proposed" ? `<div class="acts"><button class="btn sm2 ok" data-ap="${p.id}">Approve</button>
-      <button class="btn sm2" data-rj="${p.id}">Reject</button></div>` : ""}</div>`;
+      <button class="btn sm2" data-dt="${p.id}">Review details</button>
+      <button class="btn sm2" data-rj="${p.id}">Reject</button></div>` : `<div class="acts"><button class="btn sm2" data-dt="${p.id}">Details</button></div>`}</div>`;
+}
+
+function planDetails(p) {
+  const c = p.cost || {};
+  const lp = p.least_privilege || {};
+  modal(`<h3>${esc(p.title)}</h3>
+    <div class="sm mut">${esc(p.provider || "")} ${esc(p.region || "")} · ${(p.actions || []).length} action(s)</div>
+    <h3 style="margin-top:12px">What will change</h3>${changeRows(p)}
+    <h3 style="margin-top:12px">Cost</h3>
+    <div class="sm">${costLine(p) || "No estimate available."}</div>
+    ${(c.items || []).length ? `<ul class="sm">${c.items.map((i) => `<li>${esc(i.resource)}${i.detail ? " (" + esc(i.detail) + ")" : ""}: $${i.monthly_usd}/mo <span class="mut">(${esc(i.basis || "")})</span></li>`).join("")}</ul>` : ""}
+    ${(c.unpriced || []).length ? `<div class="warnbox sm">Not priced (not assumed free): ${esc((c.unpriced || []).join(", "))}</div>` : ""}
+    ${c.source ? `<div class="sm mut">${esc(c.source)}</div>` : ""}
+    ${(p.cost_assumptions || "").length ? `<div class="sm mut">${esc(p.cost_assumptions)}</div>` : ""}
+    <h3 style="margin-top:12px">What it is allowed to do</h3>
+    <div class="sm">${(lp.review && lp.review.actions || []).length ? `<div class="chips">${lp.review.actions.slice(0, 40).map((a) => `<span class="chip">${esc(a)}</span>`).join("")}</div>` : "No cloud action list was derived for this plan."}</div>
+    ${(lp.review && lp.review.destructive_actions || []).length ? `<div class="warnbox sm">Destructive actions: ${esc(lp.review.destructive_actions.join(", "))}</div>` : ""}
+    ${(lp.review && lp.review.underivable_types || []).length ? `<div class="warnbox sm">Could not derive permissions for: ${esc(lp.review.underivable_types.join(", "))}</div>` : ""}
+    <div class="row" style="margin-top:12px"><button class="btn" data-close>Close</button></div>`);
 }
 
 async function renderWorldChat(provider, id, main) {
@@ -934,19 +994,30 @@ async function renderWorldChat(provider, id, main) {
     } finally { btn.disabled = false; taEl.disabled = false; taEl.focus(); }
   }
 
+  $$("[data-dt]").forEach((b) => (b.onclick = async () => {
+    try { planDetails(await api("/plans/" + b.dataset.dt)); } catch (e) { toast(errText(e)); }
+  }));
   $$("[data-ap]").forEach((b) => (b.onclick = async () => {
     try {
-      const p = await api("/plans/" + b.dataset.ap);
+      const [p, req] = await Promise.all([api("/plans/" + b.dataset.ap), api("/plans/" + b.dataset.ap + "/requirements")]);
       const doApprove = async (confirm) => {
-        await api(`/plans/${p.id}/approve`, { method: "POST", body: { plan_hash: p.plan_hash, confirm: confirm || "" } });
-        toast("Approved. The approved plan is queued and runs in the background.");
+        const r = await api(`/plans/${p.id}/approve`, { method: "POST", body: { plan_hash: p.plan_hash, confirm: confirm || "" } });
+        toast(r.pending ? r.message : "Approved. The approved plan is queued and runs in the background.", r.pending ? 7000 : 3800);
         await renderWorldChat(provider, id, main);
       };
-      if (p.needs_confirm) {
-        modal(`<h3>Confirm a high-impact change</h3><p class="sm">This plan can stop or delete resources.
-          Type <b>${esc(p.confirm_phrase)}</b> to confirm.</p><input class="f" id="cf">
+      const needPhrase = p.needs_confirm || req.over_budget;
+      if (needPhrase) {
+        modal(`<h3>Confirm a high-impact change</h3>
+          <p class="sm">${req.over_budget ? `This plan is estimated at $${req.estimated_usd}/month, above the $${req.budget_usd} budget. ` : ""}This plan can stop, delete or replace resources.</p>
+          <p class="sm">Type <b>${esc(req.phrase)}</b> to confirm.</p><input class="f" id="cf">
           <div class="row"><button class="btn danger" id="cgo">Approve plan</button><button class="btn" data-close>Cancel</button></div>`, (m, close) => {
           $("#cgo", m).onclick = async () => { try { await doApprove($("#cf", m).value); close(); } catch (e) { toast(errText(e)); } };
+        });
+      } else if (req.approvers_required > 1) {
+        modal(`<h3>Production change</h3><p class="sm">This plan needs ${req.approvers_required} approvers;
+          ${req.approvers_so_far} so far. ${esc(req.change_window || "")}</p>
+          <div class="row"><button class="btn ok" id="cgo">Record my approval</button><button class="btn" data-close>Cancel</button></div>`, (m, close) => {
+          $("#cgo", m).onclick = async () => { try { await doApprove(""); close(); } catch (e) { toast(errText(e)); } };
         });
       } else await doApprove("");
     } catch (e) { toast(errText(e)); }

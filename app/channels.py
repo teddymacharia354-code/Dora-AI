@@ -263,8 +263,12 @@ def _approval_cmd(db, user, cmd, args, reply):
         prefix = (args[1] if len(args) > 1 else "").lower()
         if len(prefix) < 8 or not p.plan_hash.startswith(prefix):
             return reply(f"Digest mismatch. Review the plan and reply: approve {pid} {_short(p.plan_hash)}")
-        job_id = approvals.approve(db, user, pid, p.plan_hash, "", via="chat")
-        reply(f"Approved plan #{pid}. Job #{job_id} is queued. I'll message you when it finishes.")
+        out = approvals.approve(db, user, pid, p.plan_hash, "", via="chat")
+        if out.get("pending"):
+            reply(f"Recorded your approval for plan #{pid}. It needs {out.get('required')} approvers and has "
+                  f"{out.get('approvals')} so far; it runs once the last one approves in the Dora web app.")
+        else:
+            reply(f"Approved plan #{pid}. Job #{out.get('job_id')} is queued. I'll message you when it finishes.")
     except approvals.ApprovalError as e:
         reply(f"Cannot do that: {e.msg}")
 

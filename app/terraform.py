@@ -14,7 +14,7 @@ import time
 from sqlalchemy import or_, select, update
 import io
 import tarfile
-from . import bindings, permissions, storage, tfpolicy
+from . import bindings, leastprivilege, permissions, plandiff, pricing, storage, tfpolicy
 from .db import SessionLocal
 from .models import CloudAccount, Job, Memory, Plan, Resource, TfArtifact, TfWorkspace, audit, now
 from .planning import config_hash, plan_digest
@@ -105,6 +105,11 @@ def _save_state(db, ws_id, path, last_hash):
     db.refresh(ws)
     ws.state_enc, ws.state_serial, ws.updated = encrypt_bytes(data), serial, now()
     db.commit()
+    try:  # durable copy for restore/export; never fail the apply because a backup failed
+        from . import statebackup
+        statebackup.backup(db, ws, "apply")
+    except Exception as e:
+        print(f"[tf] state backup failed for workspace {ws_id}: {type(e).__name__}: {e}", flush=True)
     return h
 
 
@@ -377,7 +382,10 @@ def _do_plan(db, job, plan, workdir, lease_lost):
     rc, flags = _run(args, db, job, workdir, env, secrets, PLAN_TIMEOUT, lease_lost)
     _stage(db, job, plan, "plan", t)
     if rc == 0:
-        plan.status, job.status, job.finished = "completed", "completed", now()
+        # Same rule as below: a plan withdrawn while this job ran stays withdrawn instead of being completed.
+        if plan.status == "planning":
+            plan.status = "completed"
+        job.status, job.finished = "completed", now()
         _log(db, job, "info", "No changes: infrastructure already matches the configuration.")
         timings = dict((plan.tf or {}).get("timings") or {})
         if job.started:
@@ -395,12 +403,18 @@ def _do_plan(db, job, plan, workdir, lease_lost):
     rc, out, err = _capture(["show", "-json", "tfplan"], workdir, env, secrets)
     if rc != 0:
         raise RuntimeError(f"tofu show failed: {err}")
-    changes, counts, risks = tfpolicy.summarize_plan(json.loads(out))
+    pj = json.loads(out)
+    changes, counts, risks = tfpolicy.summarize_plan(pj)
+    # Human-readable diff, grounded cost and the plan's real permission set: all derived from the saved plan.
+    detail = plandiff.describe(pj)
+    cost = (pricing.estimate_from_plan(pj) if acct.provider == "aws" else pricing.unsupported(acct.provider))
+    derived = leastprivilege.derive_plan(pj, req)
+    lp = {**derived, "review": leastprivilege.review(acct.provider, derived)}
     plan_bytes = open(os.path.join(workdir, "tfplan"), "rb").read()
     lock = None
-    lp = os.path.join(workdir, ".terraform.lock.hcl")
-    if os.path.exists(lp):
-        lock = open(lp).read()
+    lock_path = os.path.join(workdir, ".terraform.lock.hcl")
+    if os.path.exists(lock_path):
+        lock = open(lock_path).read()
     enc = encrypt_bytes(plan_bytes)
     if storage.enabled():  # saved plans live in S3 (KMS); the blob is also Fernet-encrypted
         art.plan_key, art.plan_enc = storage.put(storage.new_key(plan.org_id, "plan"), enc.encode()), None
@@ -415,11 +429,20 @@ def _do_plan(db, job, plan, workdir, lease_lost):
     plan.summary = (plan.summary + "\n\n" if plan.summary else "") + (
         f"Plan: {counts['create']} to add, {counts['update']} to change, "
         f"{counts['delete']} to destroy, {counts['replace']} to replace.")
-    plan.needs_confirm = plan.needs_confirm or counts["delete"] > 0 or counts["replace"] > 0
+    plan.needs_confirm = (plan.needs_confirm or counts["delete"] > 0 or counts["replace"] > 0
+                          or bool(detail.get("irreversible")))
+    if cost.get("monthly_usd") is not None:
+        plan.est_monthly_cost = float(cost["monthly_usd"])
+        plan.cost_assumptions = " ".join(cost.get("notes") or [])[:2000]
     plan.tf = {**plan.tf, "config_hash": art.config_hash, "plan_sha256": hashlib.sha256(plan_bytes).hexdigest(),
-               "state_serial": ws.state_serial, "counts": counts, "gen_sha256": gen_sha}
+               "state_serial": ws.state_serial, "counts": counts, "gen_sha256": gen_sha,
+               "changes": detail, "cost": cost, "least_privilege": lp}
     plan.plan_hash = plan_digest(plan)
-    plan.status, job.status, job.finished = "proposed", "completed", now()
+    # A plan withdrawn while this job ran (the automation run was cancelled) must stay withdrawn: only a plan still
+    # waiting for the job may move to "proposed".
+    if plan.status == "planning":
+        plan.status = "proposed"
+    job.status, job.finished = "completed", now()
     timings = dict((plan.tf or {}).get("timings") or {})
     timings["plan_save"] = timings.get("plan_save", 0) + int((time.monotonic() - t) * 1000)
     timings["job_total"] = int((now() - job.started).total_seconds() * 1000) if job.started else None

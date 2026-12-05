@@ -285,3 +285,56 @@ digest required) all behave as before. GitHub repo integration is still NOT buil
 - **Azure/GCP region:** their accounts have no region, so the chat needs one (ask "use westeurope").
 - One exception to "one region": an aliased AWS provider in us-east-1 (CloudFront certificates).
 - Secrets: pasted files with secrets are blocked and never stored; secrets typed in chat are redacted before storage.
+
+# Automation and trust foundation (November 28, 2026)
+
+Additive on top of the product experience. Migration `0009_automation_and_trust`; nothing existing is removed.
+
+## Plan comprehension, grounded cost and least privilege
+- The saved plan now carries a per-resource diff (`tf.changes`): create/update/replace/delete, destroy-then-create
+  downtime, likely data loss, sensitive attribute names (never values) and a plain-language summary. Approval cards and
+  the plan detail view render it instead of prose alone.
+- Cost is derived from the plan with a dated us-east-1 list-price table (`app/pricing.py`), not typed by the model.
+  Usage-based services produce a range; unknown resource types are listed as unpriced instead of free; Azure/GCP get an
+  explicit "no bundled price table" answer.
+- Least privilege is derived from the configuration and the saved plan (`app/leastprivilege.py`), stored on the plan,
+  shown in review with a ready-to-paste IAM policy, and enforced against the organization's `allowed_actions`
+  allowlist at proposal time and again at apply time.
+- Approval controls: a monthly `cost_budget_usd` per plan (with an explicit over-budget phrase), a production
+  `change_window` (days/hours/timezone), `production_approvals_required` (distinct approvers, recorded in
+  `plan_approvals`), and optional `segregation_of_duties` (the proposer cannot approve). Every decision is audited.
+- Terraform state durability: rolling encrypted state backups (`tf_state_backups`, object storage when configured,
+  database fallback otherwise), download of the real `terraform.tfstate`, restore and validated import. A restore is
+  refused while the workspace is busy.
+
+## Automation
+- New persisted product area: `automation_templates`, `automations`, `automation_versions`, `automation_runs`,
+  `automation_steps`, `notifications`; scheduler and run worker in `app/automation_engine.py`; typed definition
+  validation in `app/automation_spec.py`; AI design/investigation in `app/automation_ai.py`; API in
+  `app/automation_api.py`; console surface in `app/static/automation.js`.
+- Levels 1 (read-only), 2 (plan-only) and 3 (approval-gated, needs the `approve` permission). No level can apply a
+  change itself: plan steps create an ordinary plan through `tfservice.propose_bound` and go through the existing
+  approval, executor and verification path.
+- Durable scheduling inside the existing worker (DB-backed claims + leases, no in-memory timers), bounded retries and
+  timeouts, one active run per automation, per-workspace automation cap and per-automation daily run cap.
+- **Lease recovery and fencing** (migration `0010`): a run left `running` by a crashed worker is reclaimed atomically
+  once its lease expires (`recovered` counter, audited), the in-flight step is retried while completed steps are kept,
+  long steps renew the lease from a heartbeat thread (a failed renewal is logged once per step and two consecutive
+  failures count as ownership loss, so the step is discarded rather than silently outliving the lease), and every
+  worker write is fenced by a conditional ownership update that also requires the lease to still be valid, so neither
+  a worker that lost its lease nor a late heartbeat can overwrite the replacement's work or revive an expired lease. Runs abandoned more than five times
+  fail instead of looping, and the scheduler repairs `active_run_id` references that point at deleted or finished
+  runs, so an automation is never blocked by a stale reference.
+- Ten backend-executable templates (health, security, exposure, inventory, cost, backups, idle resources, weekly
+  report, configuration review, remediation plan). Descriptions state what is not available (billing API, cloud event
+  streams, metrics) instead of implying it.
+- In-app notifications, full run history with per-step outputs and reports, and automation plans linked back to the
+  run that produced them. A cancelled run shows an earlier attempt's error in a separate, labelled box instead of
+  presenting it as the cancellation reason.
+- The automation list endpoint applies workspace visibility to automations, recent runs and failure statistics, and
+  refuses an explicitly requested workspace the member cannot see, so a developer's dashboard cannot expose another
+  workspace's automations or run errors.
+- New AWS read-only inspection targets: `rds` and `backups` (backup retention, latest restorable time, AWS Backup
+  vaults and recovery points).
+- `alembic upgrade head` is required; the worker (`python -m app.worker`) now also runs the automation
+  scheduler/worker thread. See `docs/AUTOMATION.md`.
