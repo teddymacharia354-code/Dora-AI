@@ -409,9 +409,9 @@ def _do_plan(db, job, plan, workdir, lease_lost):
     lp = {**derived, "review": leastprivilege.review(acct.provider, derived)}
     plan_bytes = open(os.path.join(workdir, "tfplan"), "rb").read()
     lock = None
-    lp = os.path.join(workdir, ".terraform.lock.hcl")
-    if os.path.exists(lp):
-        lock = open(lp).read()
+    lock_path = os.path.join(workdir, ".terraform.lock.hcl")
+    if os.path.exists(lock_path):
+        lock = open(lock_path).read()
     enc = encrypt_bytes(plan_bytes)
     if storage.enabled():  # saved plans live in S3 (KMS); the blob is also Fernet-encrypted
         art.plan_key, art.plan_enc = storage.put(storage.new_key(plan.org_id, "plan"), enc.encode()), None

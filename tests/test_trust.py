@@ -193,6 +193,24 @@ def test_cost_budget_needs_an_explicit_over_budget_phrase(db):
     assert out["pending"] is False and out["job_id"]
 
 
+def test_allowlist_is_rechecked_when_a_plan_is_approved(db):
+    org, ws, acct, users = _world(db)
+    _policy(db, org, "allowed_actions", ["s3:*"])
+    p = _plan(db, org, ws, acct, users[0], mode="apply",
+              least_privilege={"actions": ["ec2:RunInstances"], "types": ["aws_instance"]})
+    p.needs_confirm = False
+    db.commit()
+    # Proposed while s3-only was allowed would have been rejected earlier; a policy tightened after the plan was
+    # drafted must still block the approval.
+    with pytest.raises(approvals.ApprovalError) as e:
+        approvals.approve(db, users[0], p.id, p.plan_hash)
+    assert e.value.status == 409 and "ec2:RunInstances" in e.value.msg
+    row = db.query(models.Policy).filter_by(org_id=org.id, key="allowed_actions").first()
+    row.value = {"value": ["ec2:*"]}
+    db.commit()
+    assert approvals.approve(db, users[0], p.id, p.plan_hash)["job_id"]
+
+
 def test_segregation_of_duties_blocks_the_proposer(db):
     org, ws, acct, users = _world(db, users=2)
     _policy(db, org, "segregation_of_duties", True)

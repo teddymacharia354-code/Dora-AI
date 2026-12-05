@@ -246,7 +246,7 @@ Relevant environment variables:
 
 ## 10. Tests actually run
 
-`tests/test_automation.py` (34 tests) and `tests/test_trust.py` (11 tests), plus the existing 255. They cover:
+`tests/test_automation.py` (34 tests) and `tests/test_trust.py` (12 tests), plus the existing 255. They cover:
 
 * authentication, cross-organization isolation, organization policy off, invalid definitions, missing account;
 * workspace visibility on the list endpoint: invisible automations, their runs and their statistics are absent, and

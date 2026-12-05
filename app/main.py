@@ -34,7 +34,8 @@ async def lifespan(app):
     if not ins.has_table("automations"):
         # Additive migration 0009: the console keeps working, the Automation pages report that it is not enabled.
         print("[dora] WARNING: run `alembic upgrade head` to enable Automation (0009)", flush=True)
-    elif "recovered" not in {c["name"] for c in ins.get_columns("automation_runs")}:
+    elif ins.has_table("automation_runs") and "recovered" not in {
+            c["name"] for c in ins.get_columns("automation_runs")}:
         # Additive migration 0010: lease recovery and heartbeats for automation runs.
         print("[dora] WARNING: run `alembic upgrade head` to enable automation lease recovery (0010)", flush=True)
     yield

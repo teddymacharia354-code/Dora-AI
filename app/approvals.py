@@ -11,7 +11,7 @@ Every decision is recorded in ``plan_approvals``, so a multi-approver plan keeps
 carries only the final approver, which is what the executor checks.
 """
 from sqlalchemy import update
-from . import contexts, models, windows
+from . import contexts, leastprivilege, models, windows
 from .planning import is_expired, plan_digest
 
 
@@ -84,6 +84,16 @@ def approve(db, user, pid: int, plan_hash: str, confirm: str = "", via: str = "w
         raise ApprovalError(409, "plan expired; ask Dora to propose it again")
     if plan_hash != p.plan_hash or plan_digest(p) != p.plan_hash:
         raise ApprovalError(409, "plan changed since you reviewed it; reload and review again")
+
+    # The allowlist is checked when a plan is proposed and again here: an owner who tightens it after a plan was
+    # drafted must not end up with that plan approved and applied under the old, wider policy.
+    derived = (p.tf or {}).get("least_privilege")
+    if isinstance(derived, dict) and isinstance(derived.get("actions"), list):
+        allow = contexts.policies(db, p.org_id, p.workspace_id).get("allowed_actions") or []
+        try:
+            leastprivilege.assert_allowed(derived["actions"], allow)
+        except leastprivilege.PolicyError as e:
+            raise ApprovalError(409, str(e))
 
     info = checks(db, p)
     if not info["change_window_ok"]:
