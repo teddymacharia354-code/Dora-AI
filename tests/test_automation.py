@@ -16,7 +16,7 @@ os.environ.setdefault("DATABASE_URL", "sqlite:///" + os.path.join(tempfile.mkdte
 import pytest
 from fastapi.testclient import TestClient
 
-from app import automation_ai, automation_engine, automation_spec, models
+from app import automation_ai, automation_api, automation_engine, automation_spec, contexts, models
 from app.db import Base, SessionLocal, engine
 from app.main import app
 from app.security import create_token, encrypt_json
@@ -292,6 +292,76 @@ def test_cancelled_run_keeps_the_attempt_error_separate_from_the_cancel_reason(c
     # The provider error is preserved, but labelled as an earlier attempt instead of reading as the cancel reason.
     assert "InvalidClientTokenId" in detail["attempt_error"]
     assert detail["attempt_error"] != detail["summary"]
+
+
+def test_cancelling_a_run_waiting_for_approval_withdraws_its_plan(client, monkeypatch):
+    token = register(client, "cancel-plan@example.com")
+    a, _ = make(client, token, {
+        "permission_level": 2, "approval": {"mode": "plan_requires_approval"},
+        "steps": [{"type": "inspect", "target": "ec2"},
+                  {"type": "propose_plan", "workspace": "cancel-plan", "intent": "tag the instance"},
+                  {"type": "report"}]})
+    monkeypatch.setattr(automation_engine.aws, "inspect", lambda creds, what: {"instances": []})
+    monkeypatch.setattr(automation_ai, "plan_files", lambda intent, provider, region, facts: {
+        "files": {"main.tf": 'resource "aws_s3_bucket" "b" { bucket = "dora-cancel-plan-test" }'},
+        "title": "Cancel plan", "summary": "Creates a bucket.", "risks": [], "required_permissions": []})
+    client.post(f"/api/automations/{a['id']}/run", headers=auth(token))
+    with SessionLocal() as db:
+        rid = automation_engine.claim(db, "test-worker")
+        automation_engine.execute(db, rid, "test-worker")
+        run = db.get(models.AutomationRun, rid)
+        db.refresh(run)
+        assert run.status == "waiting_approval" and run.plan_id
+        plan = db.get(models.Plan, run.plan_id)
+        plan_id = plan.id
+        # The plan job has finished while the run waits for a human, so approval is the only thing left.
+        plan.status = "proposed"
+        db.commit()
+    r = client.post(f"/api/automation-runs/{rid}/cancel", headers=auth(token))
+    assert r.status_code == 200 and r.json()["status"] == "cancelled"
+    with SessionLocal() as db:
+        # The plan is no longer in the only state that can be approved, and the scheduler cannot bring the run back.
+        plan = db.get(models.Plan, plan_id)
+        assert plan.status == "expired" and plan.approved_hash is None
+        assert db.get(models.AutomationRun, rid).status == "cancelled"
+        assert db.get(models.Automation, a["id"]).active_run_id is None
+        automation_engine.tick(db)
+        assert db.get(models.Plan, plan_id).status == "expired"
+        assert db.get(models.AutomationRun, rid).status == "cancelled"
+
+
+def test_duplicate_refuses_a_provider_the_policy_no_longer_allows(client):
+    token = register(client, "dup-provider@example.com")
+    a, _ = make(client, token, activate=False)
+    with SessionLocal() as db:
+        user = db.query(models.User).order_by(models.User.id).first()
+        db.add(models.Policy(org_id=user.org_id, workspace_id=None, key="allowed_providers",
+                             value={"value": ["gcp"]}))
+        db.commit()
+    r = client.post(f"/api/automations/{a['id']}/duplicate", headers=auth(token))
+    assert r.status_code == 422
+    assert any("AWS" in e for e in r.json()["detail"]["errors"])
+
+
+def test_duplicate_checks_the_approve_permission_for_a_level_3_automation(client, monkeypatch):
+    token = register(client, "dup-level3@example.com")
+    a, _ = make(client, token, {"permission_level": 3, "approval": {"mode": "plan_requires_approval"},
+                               "steps": [{"type": "inspect", "target": "ec2"}, {"type": "report"}]})
+    # Someone who may approve can duplicate it.
+    assert client.post(f"/api/automations/{a['id']}/duplicate", headers=auth(token)).status_code == 200
+    asks = []
+    real = contexts.require
+
+    def require(db, user, perm, **kw):
+        asks.append(perm)
+        if perm == "approve":
+            raise contexts.ContextError(403, "forbidden",
+                                        "Duplicating a level 3 automation needs someone who may approve changes.")
+        return real(db, user, perm, **kw)
+
+    monkeypatch.setattr(automation_api.contexts, "require", require)
+    r = client.post(f"/api/automations/{a['id']}/duplicate", headers=auth(token))
+    assert r.status_code == 403 and "approve" in asks
 
 
 # ---------------------------------------------------------------- scheduling

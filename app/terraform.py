@@ -435,7 +435,11 @@ def _do_plan(db, job, plan, workdir, lease_lost):
                "state_serial": ws.state_serial, "counts": counts, "gen_sha256": gen_sha,
                "changes": detail, "cost": cost, "least_privilege": lp}
     plan.plan_hash = plan_digest(plan)
-    plan.status, job.status, job.finished = "proposed", "completed", now()
+    # A plan withdrawn while this job ran (the automation run was cancelled) must stay withdrawn: only a plan still
+    # waiting for the job may move to "proposed".
+    if plan.status == "planning":
+        plan.status = "proposed"
+    job.status, job.finished = "completed", now()
     timings = dict((plan.tf or {}).get("timings") or {})
     timings["plan_save"] = timings.get("plan_save", 0) + int((time.monotonic() - t) * 1000)
     timings["job_total"] = int((now() - job.started).total_seconds() * 1000) if job.started else None

@@ -698,7 +698,29 @@ def skip_remaining(db, run_id: int):
                .values(status="skipped"))
 
 
+def withdraw_plan(db, run) -> bool:
+    """Withdraw the plan of a run that will never be applied.
+
+    A run cancelled while it waits for approval must not leave an approvable plan behind: otherwise someone could still
+    approve and apply the change after the run that produced it was cancelled. Only a plan that is still waiting for
+    approval (``planning`` or ``proposed``) is withdrawn; an approved plan is left to the executor because that
+    approval was a separate human decision.
+    """
+    if not run.plan_id:
+        return False
+    plan = db.get(models.Plan, run.plan_id)
+    if not plan or plan.status not in ("planning", "proposed"):
+        return False
+    previous = plan.status
+    plan.status = "expired"
+    db.flush()
+    models.audit(db, run.org_id, None, "automation.plan_withdrawn", automation_id=run.automation_id,
+                 run_id=run.id, plan_id=plan.id, previous=previous)
+    return True
+
+
 def _cancel(db, run, reason: str) -> str:
+    withdraw_plan(db, run)
     run.status, run.finished, run.summary = "cancelled", models.now(), reason
     skip_remaining(db, run.id)
     _finish(db, run, "cancelled", summary=reason)

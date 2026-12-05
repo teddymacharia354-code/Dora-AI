@@ -467,10 +467,17 @@ def duplicate(aid: int, u: models.User = Depends(current_user), db: Session = De
     definition["name"] = (a.name + " (copy)")[:120]
     definition["workspace_id"] = a.workspace_id
     definition["account_id"] = a.account_id
-    clean, errors = automation_spec.validate_definition(definition, provider=definition.get("provider"))
+    # A copy is a new automation, so it goes through the same validation and permission checks as creating one: an
+    # organization that stopped allowing a provider, or a member who may not approve changes, cannot use an old
+    # automation as a way around those controls.
+    clean, errors, acct = _clean(db, u, definition, account_id=a.account_id, workspace_id=a.workspace_id)
     if errors:
-        raise HTTPException(422, {"code": "invalid_automation", "errors": errors})
-    copy = models.Automation(org_id=a.org_id, workspace_id=a.workspace_id, account_id=a.account_id,
+        raise HTTPException(422, {"code": "invalid_automation", "message": "This automation cannot be duplicated "
+                                  "as it is.", "errors": errors})
+    if clean.get("permission_level", 1) >= 3:
+        contexts.require(db, u, "approve", org=a.org_id, workspace_id=a.workspace_id,
+                         message="Duplicating a level 3 automation needs someone who may approve changes.")
+    copy = models.Automation(org_id=a.org_id, workspace_id=a.workspace_id, account_id=acct.id if acct else a.account_id,
                              created_by=u.id, name=clean["name"], description=clean["description"],
                              permission_level=clean["permission_level"], definition=clean, version=1,
                              status="draft")
@@ -529,6 +536,8 @@ def cancel_run(rid: int, u: models.User = Depends(current_user), db: Session = D
         raise HTTPException(409, {"code": "not_cancellable", "message": f"This run is already {r.status}."})
     r.cancel_requested = True
     if r.status in ("queued", "waiting_approval"):
+        # A cancelled run must not leave a plan behind that can still be approved and applied.
+        automation_engine.withdraw_plan(db, r)
         r.status, r.finished, r.summary = "cancelled", models.now(), "Cancelled by you."
         automation_engine.skip_remaining(db, r.id)
         a = db.get(models.Automation, r.automation_id)
