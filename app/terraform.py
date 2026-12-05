@@ -382,7 +382,10 @@ def _do_plan(db, job, plan, workdir, lease_lost):
     rc, flags = _run(args, db, job, workdir, env, secrets, PLAN_TIMEOUT, lease_lost)
     _stage(db, job, plan, "plan", t)
     if rc == 0:
-        plan.status, job.status, job.finished = "completed", "completed", now()
+        # Same rule as below: a plan withdrawn while this job ran stays withdrawn instead of being completed.
+        if plan.status == "planning":
+            plan.status = "completed"
+        job.status, job.finished = "completed", now()
         _log(db, job, "info", "No changes: infrastructure already matches the configuration.")
         timings = dict((plan.tf or {}).get("timings") or {})
         if job.started:

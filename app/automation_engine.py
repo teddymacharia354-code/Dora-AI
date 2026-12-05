@@ -166,9 +166,11 @@ def prune(db, now: datetime | None = None, *, keep_days: int | None = None,
     days = max(1, int(RUN_RETENTION_DAYS if keep_days is None else keep_days))
     keep = max(0, int(RUNS_KEPT_PER_AUTOMATION if keep_per_automation is None else keep_per_automation))
     cutoff = t - timedelta(days=days)
+    # Bounded per pass: a large first run after an upgrade must not become one enormous transaction. The next pass
+    # picks up where this one stopped, so the history still converges.
     automation_ids = [aid for (aid,) in db.query(models.AutomationRun.automation_id).filter(
         models.AutomationRun.status.in_(TERMINAL_STATUSES),
-        models.AutomationRun.created < cutoff).distinct()]
+        models.AutomationRun.created < cutoff).distinct().order_by(models.AutomationRun.automation_id).limit(200)]
     removed_runs = removed_steps = 0
     by_org: dict[int, int] = {}
     for aid in automation_ids:
@@ -187,16 +189,20 @@ def prune(db, now: datetime | None = None, *, keep_days: int | None = None,
                                      .offset(keep - 1).limit(1)).scalar()
             if newest_kept is not None:
                 old = old.filter(models.AutomationRun.id <= newest_kept)
-        ids = [r.id for r in old.all() if r.id != auto.active_run_id and not _plan_still_actionable(db, r)]
+        # Oldest first and bounded, so one automation with a huge backlog cannot become one enormous transaction.
+        ids = [r.id for r in old.order_by(models.AutomationRun.id).limit(1000).all()
+               if r.id != auto.active_run_id and not _plan_still_actionable(db, r)]
         for i in range(0, len(ids), 400):
             chunk = ids[i:i + 400]
             removed_steps += (db.query(models.AutomationStep)
                               .filter(models.AutomationStep.run_id.in_(chunk))
                               .delete(synchronize_session=False) or 0)
-            removed_runs += (db.query(models.AutomationRun)
-                             .filter(models.AutomationRun.id.in_(chunk))
-                             .delete(synchronize_session=False) or 0)
-            by_org[auto.org_id] = by_org.get(auto.org_id, 0) + len(chunk)
+            # Rows another worker pruned between the two statements are not counted twice.
+            deleted = (db.query(models.AutomationRun)
+                       .filter(models.AutomationRun.id.in_(chunk))
+                       .delete(synchronize_session=False) or 0)
+            removed_runs += deleted
+            by_org[auto.org_id] = by_org.get(auto.org_id, 0) + deleted
     for org_id, n in by_org.items():
         models.audit(db, org_id, None, "automation.history_pruned", runs=n, kept_days=days,
                      kept_per_automation=keep)
@@ -511,20 +517,20 @@ def _assert_scope(db, run, definition):
     types, which is why a plan still needs a human approval before anything is applied.
     """
     allowed = {str(t).lower() for t in (definition.get("scope") or {}).get("targets") or []}
-    if not allowed:
-        raise RuntimeError("this automation has no declared scope, so it cannot prepare a plan; add the resources "
-                           "it may read to its scope")
     inspected = {str((s.output or {}).get("target") or "").lower()
                  for s in db.query(models.AutomationStep)
                  .filter_by(run_id=run.id, type="inspect", status="completed").all()}
     inspected.discard("")
+    if not allowed:
+        # A plan drafted from facts the automation never declared a scope for cannot be checked against one.
+        if inspected:
+            raise RuntimeError("this automation has no declared scope, so a plan cannot be prepared from what it "
+                               "read; add the resources it may read to its scope")
+        return
     outside = sorted(inspected - allowed)
     if outside:
         raise RuntimeError(f"this run inspected {', '.join(outside)}, which is outside the automation's declared "
                            f"scope ({', '.join(sorted(allowed))}); update its scope before preparing a plan")
-    if not inspected & allowed:
-        raise RuntimeError("this automation has not inspected anything in its declared scope, so there is nothing "
-                           "to base a plan on")
 
 
 def _plan(db, run, step, definition, acct) -> dict:
