@@ -155,7 +155,7 @@ def _chats(db, u) -> list[dict]:
         b = bindings.describe(bindings.resolve(db, u, c))
         out.append({"id": c.id, "title": _clean(c.title or "New chat", 200), "summary": _clean(c.summary, 800),
                     "account": b.get("name") or "", "region": b.get("region") or "",
-                    "account_id": b.get("account_id"), "workspace_id": c.workspace_id,
+                    "account_id": b.get("account_id") if c.org_id == u.org_id else None, "workspace_id": c.workspace_id,
                     "recent": [{"role": m.role, "content": _clean(m.content, 400)} for m in reversed(msgs)]})
     return out
 

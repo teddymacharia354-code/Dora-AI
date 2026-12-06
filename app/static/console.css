@@ -115,3 +115,9 @@ pre{background:var(--sf);border:1px solid var(--bd);border-radius:9px;padding:10
 @media(max-width:900px){#cxside{position:fixed;z-index:60;top:0;bottom:0;left:0;transform:translateX(-104%);box-shadow:var(--shadow);transition:transform .2s}body.sideopen #cxside{transform:none}
 .chatside{width:210px}.wrap{padding:14px 13px 50px}}
 @media(max-width:640px){.chatside{display:none}.grid{grid-template-columns:1fr}}
+
+.dii-filters { flex-wrap: wrap; gap: .65rem; margin-block: .9rem; }
+.dii-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr); gap: 1rem; }
+.dii-resource { display: block; margin-block: .35rem; text-align: left; white-space: normal; overflow-wrap: anywhere; }
+.dii-paths, #dii-map { overflow-wrap: anywhere; }
+@media (max-width: 740px) { .dii-grid { grid-template-columns: 1fr; } }

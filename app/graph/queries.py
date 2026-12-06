@@ -1,6 +1,7 @@
 """Bounded dependency traversal with authorization on every hop."""
 
 from collections import deque
+from datetime import timedelta
 import time
 
 from fastapi import HTTPException
@@ -8,30 +9,38 @@ from sqlalchemy import select
 
 from .. import models
 from .access import scoped_account
+from .identity import native_account_key
 from .store import GraphStore, GraphUnavailable
 
 MAX_DEPTH = 4
 MAX_RESULTS = 50
 BUDGET_SECONDS = 2
+STALE_AFTER = timedelta(hours=24)
 OUTGOING = "(a)-[r]->(b)"
 INCOMING = "(a)<-[r]-(b)"
 DIRECTIONS = {"upstream": OUTGOING, "downstream": INCOMING}
 
 
-def observations(db, org_id, account_id, workspace_id):
+def observations(account):
     return select(models.GraphObservedResource).filter_by(
-        org_id=org_id, account_id=account_id, workspace_id=workspace_id,
+        org_id=account.org_id, account_id=account.id, workspace_id=account.workspace_id,
+        native_account_key=native_account_key(account.provider, account.provider_account_id),
     )
+
+
+def observation_freshness(observed_at):
+    return "stale" if models.now() - models.as_utc(observed_at) > STALE_AFTER else "recent_observation"
 
 
 def public_resource(row):
     return {"key": row.graph_key, "kind": row.type, "provider": row.provider, "region": row.region,
-            "identifier": row.identifier, "observed_at": models.as_utc(row.observed_at).isoformat()}
+            "identifier": row.identifier, "observed_at": models.as_utc(row.observed_at).isoformat(),
+            "freshness": observation_freshness(row.observed_at)}
 
 
 def inventory(db, user, account_id, workspace_id, *, after="", kind=None, limit=MAX_RESULTS):
-    scoped_account(db, user, account_id, workspace_id)
-    stmt = observations(db, user.org_id, account_id, workspace_id)
+    account = scoped_account(db, user, account_id, workspace_id)
+    stmt = observations(account)
     if kind:
         stmt = stmt.where(models.GraphObservedResource.type == kind)
     stmt = stmt.where(models.GraphObservedResource.graph_key > after)
@@ -42,11 +51,11 @@ def inventory(db, user, account_id, workspace_id, *, after="", kind=None, limit=
 
 def dependencies(db, user, account_id, workspace_id, key, *, direction="downstream", depth=2,
                  limit=MAX_RESULTS, store=None):
-    scoped_account(db, user, account_id, workspace_id)
+    account = scoped_account(db, user, account_id, workspace_id)
     if direction not in DIRECTIONS or type(depth) is not int or not 1 <= depth <= MAX_DEPTH \
             or type(limit) is not int or not 1 <= limit <= MAX_RESULTS:
         raise HTTPException(422, "Invalid traversal bounds")
-    scope = observations(db, user.org_id, account_id, workspace_id)
+    scope = observations(account)
     resource = db.scalar(scope.where(models.GraphObservedResource.graph_key == key))
     if resource is None:
         raise HTTPException(404, "Resource is unavailable in this scope")
@@ -95,7 +104,8 @@ def dependencies(db, user, account_id, workspace_id, key, *, direction="downstre
                         continue
                     visited.add(target)
                     segment = {"from": current, "to": target, "type": edge.relationship,
-                               "evidence": edge.evidence, "observed_at": models.as_utc(edge.observed_at).isoformat()}
+                               "evidence": edge.evidence, "observed_at": models.as_utc(edge.observed_at).isoformat(),
+                               "freshness": observation_freshness(edge.observed_at)}
                     route = [*path, segment]
                     paths.append({"resource": public_resource(node), "path": route})
                     pending.append((target, route))
@@ -103,5 +113,23 @@ def dependencies(db, user, account_id, workspace_id, key, *, direction="downstre
         raise
     except Exception:
         raise GraphUnavailable("Dependencies could not be read") from None
-    return {"resource": public_resource(resource), "paths": paths, "truncated": truncated or bool(pending) and len(paths) >= limit,
-            "direction": direction, "max_depth": depth, "freshness": "observed_snapshot"}
+    stale = observation_freshness(resource.observed_at) == "stale" or any(
+        item["resource"]["freshness"] == "stale" or any(edge["freshness"] == "stale" for edge in item["path"])
+        for item in paths
+    )
+    return {"resource": public_resource(resource), "paths": paths,
+            "truncated": truncated or (bool(pending) and len(paths) >= limit),
+            "direction": direction, "max_depth": depth, "freshness": "stale" if stale else "observed_snapshot"}
+
+
+def shared_dependencies(db, user, account_id, workspace_id, first, second):
+    left = dependencies(db, user, account_id, workspace_id, first, direction="upstream", limit=15)
+    right = dependencies(db, user, account_id, workspace_id, second, direction="upstream", limit=15)
+    right_paths = {row["resource"]["key"]: row["path"] for row in right["paths"]}
+    return {
+        "resources": [{"resource": row["resource"], "first_path": row["path"],
+                       "second_path": right_paths[row["resource"]["key"]]}
+                      for row in left["paths"] if row["resource"]["key"] in right_paths],
+        "freshness": "stale" if "stale" in (left["freshness"], right["freshness"]) else "observed_snapshot",
+        "truncated": left["truncated"] or right["truncated"],
+    }

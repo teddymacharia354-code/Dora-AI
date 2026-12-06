@@ -488,7 +488,11 @@ def _inspect(db, run, step, acct) -> dict:
         if owner is None or owner.org_id != run.org_id or owner.auth_provider == "deleted":
             raise RuntimeError("The automation owner is unavailable in this scope")
         contexts.require(db, owner, "use_cloud", org=run.org_id, workspace_id=run.workspace_id)
-        return {"target": step["target"], "result": observed_context(db, owner, acct.id, run.workspace_id, limit=10)}
+        context = observed_context(db, owner, acct.id, run.workspace_id, limit=10)
+        # Run outputs are shared in their automation scope. Keep resource identifiers out of them.
+        return {"target": step["target"], "result": {"source": context["source"],
+                "resource_sample_count": len(context["resources"]),
+                "relationship_sample_count": len(context["connections"])}}
     creds = cloudauth.resolve(acct.provider, decrypt_json(acct.creds_enc))
     mod = PROVIDER_MODULE.get(acct.provider)
     if mod is None:

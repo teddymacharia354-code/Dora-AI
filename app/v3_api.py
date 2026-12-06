@@ -220,7 +220,8 @@ def _mem(m):
 @router.get("/memories")
 def memories(u: models.User = Depends(current_user), db: Session = Depends(get_db)):
     M = models.Memory
-    return [_mem(m) for m in db.query(M).filter_by(org_id=u.org_id, user_id=u.id).order_by(M.updated.desc()).limit(300).all()]
+    return [_mem(m) for m in db.query(M).filter_by(org_id=u.org_id, user_id=u.id)
+            .filter(M.kind != "resource_note").order_by(M.updated.desc()).limit(300).all()]
 
 
 @router.post("/memories")
@@ -235,7 +236,7 @@ def memory_add(b: MemoryIn, u: models.User = Depends(current_user), db: Session 
 @router.put("/memories/{mid}")
 def memory_edit(mid: int, b: MemoryIn, u: models.User = Depends(current_user), db: Session = Depends(get_db)):
     m = db.get(models.Memory, mid)
-    if not m or m.user_id != u.id or m.org_id != u.org_id:
+    if not m or m.user_id != u.id or m.org_id != u.org_id or m.kind == "resource_note":
         raise HTTPException(404, "not found")
     if secretscan.scan(b.value):
         raise HTTPException(422, "that looks like a secret; I never store secrets in memory")

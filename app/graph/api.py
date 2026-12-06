@@ -92,8 +92,8 @@ def resource_note(account_id: int, key: str, body: dict, workspace_id: int | Non
     from ..memory import remember
     from .queries import observations
 
-    scoped_account(db, user, account_id, workspace_id)
-    if len(key) != 64 or db.scalar(observations(db, user.org_id, account_id, workspace_id)
+    account = scoped_account(db, user, account_id, workspace_id)
+    if len(key) != 64 or db.scalar(observations(account)
                                   .filter_by(graph_key=key)) is None:
         raise HTTPException(404, "Resource is unavailable")
     note = body.get("note")
@@ -110,10 +110,27 @@ def get_resource_note(account_id: int, key: str, workspace_id: int | None = Quer
                       user: models.User = Depends(current_user), db: Session = Depends(get_db)):
     from .queries import observations
 
-    scoped_account(db, user, account_id, workspace_id)
-    if len(key) != 64 or db.scalar(observations(db, user.org_id, account_id, workspace_id)
+    account = scoped_account(db, user, account_id, workspace_id)
+    if len(key) != 64 or db.scalar(observations(account)
                                   .filter_by(graph_key=key)) is None:
         raise HTTPException(404, "Resource is unavailable")
     note = db.scalar(select(models.Memory).filter_by(org_id=user.org_id, user_id=user.id,
                                                        kind="resource_note", key=f"resource:{key}").limit(1))
     return {"note": note.value if note else None}
+
+
+@router.get("/accounts")
+def accounts(user: models.User = Depends(current_user), db: Session = Depends(get_db)):
+    from ..bindings import usable_accounts
+
+    if not os.environ.get("DORA_GRAPH_ROOT"):
+        return {"enabled": False, "accounts": []}
+    available = []
+    for account in usable_accounts(db, user)[:50]:
+        try:
+            scoped_account(db, user, account.id, account.workspace_id)
+        except HTTPException:
+            continue
+        available.append({"id": account.id, "provider": account.provider, "name": account.name,
+                          "region": account.region, "workspace_id": account.workspace_id})
+    return {"enabled": True, "accounts": available}

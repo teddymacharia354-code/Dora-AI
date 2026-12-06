@@ -32,6 +32,7 @@ SOURCES = (
      (("TargetGroupARNs", "target-group"),)),
     ("rds", "describe_db_instances", "DBInstances", "database", "DbiResourceId",
      (("DBSubnetGroup.VpcId", "vpc"), ("VpcSecurityGroups.VpcSecurityGroupId", "security-group"))),
+    ("s3", "list_buckets", "Buckets", "bucket", "Name", ()),
     ("lambda", "list_functions", "Functions", "function", "FunctionArn",
      (("VpcConfig.VpcId", "vpc"), ("VpcConfig.SubnetIds", "subnet"),
       ("VpcConfig.SecurityGroupIds", "security-group"))),
@@ -59,18 +60,24 @@ def discover(credentials, region, expected_account):
         if service not in clients:
             clients[service] = session.client(service, config=CLIENT_CONFIG)
         try:
-            pages = clients[service].get_paginator(operation).paginate(PaginationConfig={"MaxItems": MAX_ROWS})
-            for page in islice(pages, MAX_PAGES):
-                for row in values(page, response_key.split(".")):
-                    if not row.get(id_field):
-                        continue
-                    item = Resource(region, kind, row[id_field])
-                    result.resources.add(item)
-                    for field, target_kind in refs:
-                        for target in values(row, field.split(".")):
-                            if isinstance(target, str) and target:
-                                result.relationships.add(Relationship(item, Resource(region, target_kind, target),
-                                                                      Edge.ATTACHED_TO, field))
+            if not clients[service].can_paginate(operation):
+                result.coverage[kind] = "unavailable_or_partial"
+                continue
+            pages = clients[service].get_paginator(operation).paginate(
+                PaginationConfig={"MaxItems": MAX_ROWS, "PageSize": MAX_ROWS}
+            )
+            rows = (row for page in islice(pages, MAX_PAGES) for row in values(page, response_key.split(".")))
+            for row in islice(rows, MAX_ROWS):
+                if not row.get(id_field):
+                    continue
+                location = "global" if service == "s3" else region
+                item = Resource(location, kind, row[id_field])
+                result.resources.add(item)
+                for field, target_kind in refs:
+                    for target in values(row, field.split(".")):
+                        if isinstance(target, str) and target:
+                            result.relationships.add(Relationship(item, Resource(region, target_kind, target),
+                                                                  Edge.ATTACHED_TO, field))
         except (BotoCoreError, ClientError):
             result.coverage[kind] = "unavailable_or_partial"
         else:

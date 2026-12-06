@@ -65,7 +65,7 @@ def report(db, user, plan_id, workspace_id, *, account_id=None):
         result["status"] = "no_saved_change_targets"
         return result
 
-    rows = db.scalars(observations(db, user.org_id, account.id, workspace_id)
+    rows = db.scalars(observations(account)
                       .order_by(models.GraphObservedResource.id).limit(MAX_LOOKUP_ROWS + 1)).all()
     by_id = {}
     for row in rows[:MAX_LOOKUP_ROWS]:

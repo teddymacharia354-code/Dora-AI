@@ -229,9 +229,14 @@ def chat():
 
 # ---------- plans & approvals ----------
 def _plan(p):
+    tf = p.tf
+    dii_available = bool(tf and "dii_targets" in tf)
+    if dii_available:
+        tf = {key: value for key, value in tf.items() if key != "dii_targets"}
     return {"id": p.id, "account_id": p.account_id, "title": p.title, "summary": p.summary, "actions": p.actions,
             "risks": p.risks, "est_monthly_cost": p.est_monthly_cost, "cost_assumptions": p.cost_assumptions,
-            "needs_confirm": p.needs_confirm, "plan_hash": p.plan_hash, "kind": p.kind, "tf": p.tf, "status": p.status,
+            "needs_confirm": p.needs_confirm, "plan_hash": p.plan_hash, "kind": p.kind, "tf": tf, "status": p.status,
+            "dii_available": dii_available,
             "approved_by": p.approved_by, "created": p.created.isoformat(),
             "provider": p.provider, "region": p.region, "retry_of": p.retry_of, "conversation_id": p.conversation_id,
             "stage": (p.tf or {}).get("stage"),

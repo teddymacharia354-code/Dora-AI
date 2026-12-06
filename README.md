@@ -325,3 +325,7 @@ lifecycle. It runs on Dora's own scheduler and worker â€” not in your browser â€
 page. Anything that would change infrastructure becomes an ordinary plan with the same approval, cost and permission
 checks as a chat request; there is no automation that applies changes by itself. Requires `alembic upgrade head` and a
 running worker (`python -m app.worker`). Architecture, safety model, API and limitations: [docs/AUTOMATION.md](docs/AUTOMATION.md).
+
+## Infrastructure intelligence
+
+Dora can collect bounded cloud observations, explore dependency evidence and review the possible impact of saved infrastructure changes. See [DII deployment and operations](docs/INFRASTRUCTURE-INTELLIGENCE.md) and the [standalone synthetic demo](demo/dii-relate/README.md).

@@ -6,8 +6,8 @@ import re
 
 from sqlalchemy import select
 
-from .. import models
-from .identity import resource_key
+from .. import models, secretscan
+from .identity import native_account_key, resource_key
 from .outbox import Event, enqueue
 from .schema import Edge
 
@@ -48,9 +48,15 @@ def ingest(db, account, observation):
     org_id = account.org_id
     scope = sha256(f"{account.id}:{account.workspace_id or 0}".encode()).hexdigest()
     now = models.now()
+    native_key = native_account_key(account.provider, observation.native_account)
     keys = {}
     for item in sorted(observation.resources, key=lambda item: (item.kind, item.location, item.native_id)):
-        identity = item.key(account.provider, observation.native_account)
+        if secretscan.scan(item.native_id):
+            continue
+        try:
+            identity = item.key(account.provider, observation.native_account)
+        except ValueError:
+            continue
         scoped = sha256(f"{scope}:{identity}".encode()).hexdigest()
         keys[item] = scoped
         row = db.scalar(select(models.GraphObservedResource).filter_by(org_id=org_id, graph_key=scoped))
@@ -59,11 +65,12 @@ def ingest(db, account, observation):
                                                graph_key=scoped, identity=identity, provider=account.provider,
                                                region=item.location, type=item.kind, identifier=item.native_id)
             db.add(row)
+        row.native_account_key = native_key
         row.observed_at = now
         db.flush()
         enqueue(db, org_id, Event.OBSERVATION_CHANGED, row.id)
     for edge in observation.relationships:
-        if edge.source not in keys or edge.target not in keys:
+        if edge.source not in keys or edge.target not in keys or not SAFE_IDENTIFIER.fullmatch(edge.field):
             continue
         source, target = keys[edge.source], keys[edge.target]
         edge_key = sha256(f"{source}:{edge.kind.value}:{target}:{edge.field}".encode()).hexdigest()

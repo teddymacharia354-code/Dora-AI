@@ -16,7 +16,7 @@ def test_aws_discovery_records_confirmed_relationship_and_stable_observations(mo
         "describe_subnets": {"Subnets": [{"SubnetId": "subnet-test", "VpcId": "vpc-test",
                                           "Tags": [{"Value": "omit from graph"}]}]},
     }
-    client = SimpleNamespace(get_caller_identity=lambda: {"Account": "123"},
+    client = SimpleNamespace(get_caller_identity=lambda: {"Account": "123"}, can_paginate=lambda _: True,
                              get_paginator=lambda name: SimpleNamespace(paginate=lambda **_: [payloads[name]]))
     monkeypatch.setattr(aws_discovery.aws, "session", lambda _: SimpleNamespace(client=lambda *a, **k: client))
     observation = aws_discovery.discover({}, "us-east-1", "123")

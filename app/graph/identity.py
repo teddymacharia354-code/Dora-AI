@@ -16,3 +16,8 @@ def resource_key(provider: str, account: str, location: str, kind: str, native_i
     identity = json.dumps([1, provider, account, location.lower(), kind.lower(), native_id],
                           ensure_ascii=True, separators=(",", ":"))
     return hashlib.sha256(identity.encode("ascii")).hexdigest()
+
+
+def native_account_key(provider: str, account: str) -> str:
+    normalized = account.lower() if provider == "azure" else account
+    return hashlib.sha256(json.dumps([provider, normalized]).encode()).hexdigest()

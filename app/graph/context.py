@@ -9,8 +9,8 @@ from .queries import observations, public_resource
 
 
 def observed_context(db, user, account_id, workspace_id, limit=20):
-    scoped_account(db, user, account_id, workspace_id)
-    stmt = observations(db, user.org_id, account_id, workspace_id)
+    account = scoped_account(db, user, account_id, workspace_id)
+    stmt = observations(account)
     rows = db.scalars(stmt.order_by(models.GraphObservedResource.observed_at.desc(),
                                   models.GraphObservedResource.id).limit(limit)).all()
     resources = {row.graph_key: public_resource(row) for row in rows if not secretscan.scan(row.identifier)}

@@ -143,6 +143,7 @@ function renderWorldBar() {
 const PERSONAL_NAV = [
   ["chats", "#/chats", "Cloud chats"],
   ["automation", "#/automation", "Automation"],
+  ["infrastructure", "#/infrastructure", "Infrastructure"],
   ["clouds", "#/clouds", "Connected clouds"],
   ["integrations", "#/integrations", "Integrations"],
   ["files", "#/files", "Files"],
@@ -156,6 +157,7 @@ const ORG_NAV = [
   ["teams", "#/teams", "Teams"],
   ["workspaces", "#/workspaces", "Workspaces"],
   ["automation", "#/automation", "Automation"],
+  ["infrastructure", "#/infrastructure", "Infrastructure"],
   ["clouds", "#/clouds", "Connected clouds"],
   ["policies", "#/policies", "Policies"],
   ["billing", "#/billing", "Billing"],
@@ -250,6 +252,7 @@ const ROUTES = {
   world: pageWorld,
   connect: pageConnect,
   automation: (a, b) => window.DoraAutomation.page(a, b),
+  infrastructure: () => window.DoraDii.page({ api, esc, view: $("#cxview"), setTitle }),
 };
 
 async function route() {
@@ -926,7 +929,11 @@ function planDetails(p) {
     <div class="sm">${(lp.review && lp.review.actions || []).length ? `<div class="chips">${lp.review.actions.slice(0, 40).map((a) => `<span class="chip">${esc(a)}</span>`).join("")}</div>` : "No cloud action list was derived for this plan."}</div>
     ${(lp.review && lp.review.destructive_actions || []).length ? `<div class="warnbox sm">Destructive actions: ${esc(lp.review.destructive_actions.join(", "))}</div>` : ""}
     ${(lp.review && lp.review.underivable_types || []).length ? `<div class="warnbox sm">Could not derive permissions for: ${esc(lp.review.underivable_types.join(", "))}</div>` : ""}
-    <div class="row" style="margin-top:12px"><button class="btn" data-close>Close</button></div>`);
+    ${p.dii_available ? '<h3>Observed change impact</h3><div data-dii-impact role="status">Loading…</div>' : ""}
+    <div class="row" style="margin-top:12px"><button class="btn" data-close>Close</button></div>`, (m) => {
+      const target = m.querySelector("[data-dii-impact]");
+      if (target) window.DoraDii.impact(p, target, { api, esc });
+    });
 }
 
 async function renderWorldChat(provider, id, main) {

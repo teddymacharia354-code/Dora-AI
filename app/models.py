@@ -642,6 +642,7 @@ class GraphObservedResource(Base):
     workspace_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     graph_key: Mapped[str] = mapped_column(String(64))
     identity: Mapped[str] = mapped_column(String(64))
+    native_account_key: Mapped[str | None] = mapped_column(String(64))
     provider: Mapped[str] = mapped_column(String(20))
     region: Mapped[str] = mapped_column(String(80))
     type: Mapped[str] = mapped_column(String(100))
