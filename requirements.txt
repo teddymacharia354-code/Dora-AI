@@ -18,3 +18,5 @@ google-cloud-storage>=2.18
 google-cloud-compute>=1.19
 requests>=2.32
 httpx2
+
+relate-db==1.4.0
