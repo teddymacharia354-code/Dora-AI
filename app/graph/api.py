@@ -100,7 +100,7 @@ def resource_note(account_id: int, key: str, body: dict, workspace_id: int | Non
     if not isinstance(note, str) or not 1 <= len(note.strip()) <= 1000:
         raise HTTPException(422, "A note must contain 1 to 1000 characters")
     try:
-        return remember(db, user, None, "resource_note", f"resource:{key}", note)
+        return remember(db, user, None, "resource_note", f"resource:{key}", note, resource=True)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
 

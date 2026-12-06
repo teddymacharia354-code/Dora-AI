@@ -87,7 +87,7 @@ def plan_ledger(db, conv, limit=12) -> str:
 
 def memories_text(db, user, limit=24) -> str:
     M = models.Memory
-    rows = db.query(M).filter_by(org_id=user.org_id, user_id=user.id).order_by(M.updated.desc()).limit(limit).all()
+    rows = db.query(M).filter_by(org_id=user.org_id, user_id=user.id).filter(M.kind != "resource_note").order_by(M.updated.desc()).limit(limit).all()
     return "\n".join(f"- [{m.kind}] {m.key}: {m.value[:300]}" for m in rows)
 
 
@@ -116,8 +116,8 @@ def build_context(db, user, conv) -> tuple[str, list[dict]]:
 
 
 # ---------------- long-term memories ----------------
-def remember(db, user, conv_id, kind: str, key: str, value: str) -> dict:
-    if kind not in ("pref", "note", "resource_note"):
+def remember(db, user, conv_id, kind: str, key: str, value: str, *, resource=False) -> dict:
+    if kind not in (("resource_note",) if resource else ("pref", "note")):
         raise ValueError("kind must be pref or note")
     key, value = key.strip()[:120], value.strip()[:2000]
     if not key or not value:
@@ -165,7 +165,7 @@ def search(db, user, q: str, limit: int = 8, account_ids: list[int] | None = Non
                   "region": r.region, "conversation_id": r.conversation_id}
                  for r in rq.order_by(R.id.desc()).limit(limit).all()]
     mems = [{"id": m.id, "kind": m.kind, "key": m.key, "value": m.value[:200]}
-            for m in db.query(Mem).filter(Mem.org_id == user.org_id, Mem.user_id == user.id,
+            for m in db.query(Mem).filter(Mem.org_id == user.org_id, Mem.user_id == user.id, Mem.kind != "resource_note",
                                           or_(Mem.value.ilike(pat, escape="\\"), Mem.key.ilike(pat, escape="\\")))
             .order_by(Mem.updated.desc()).limit(limit).all()]
     return {"chats": chats, "resources": resources, "memories": mems}
