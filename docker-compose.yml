@@ -36,6 +36,7 @@ services:
       db: {condition: service_healthy}
   api:
     <<: *app
+    volumes: [diigraphs:/var/lib/dora/graphs:ro]
     ports: ["8000:8000"]
     depends_on:
       migrate: {condition: service_completed_successfully}
@@ -48,6 +49,16 @@ services:
     stop_grace_period: 30s
     depends_on:
       migrate: {condition: service_completed_successfully}
+  graph-worker:
+    <<: *app
+    profiles: ["dii"]
+    command: python -m app.graph.worker
+    volumes: [diigraphs:/var/lib/dora/graphs]
+    healthcheck: {disable: true}
+    restart: unless-stopped
+    depends_on:
+      migrate: {condition: service_completed_successfully}
 volumes:
+  diigraphs:
   pgdata:
   tfcache:

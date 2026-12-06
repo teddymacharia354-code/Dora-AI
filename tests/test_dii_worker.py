@@ -47,3 +47,57 @@ def test_retry_keeps_event_pending_until_projection_commits(monkeypatch):
         assert (event.status, event.attempts, event.last_error) == ("done", 2, None)
         assert worker.health(db, 1)["pending"] == 0
     assert calls == ["10", "10", "commit"]
+
+
+def test_verify_reports_missing_extra_and_stale_nodes():
+    from app.graph import projection
+
+    engine = create_engine("sqlite://")
+    models.Base.metadata.create_all(engine)
+    with Session(engine) as db:
+        org = models.Org(id=1, name="Synthetic organization")
+        db.add_all([org, models.Workspace(id=2, org_id=1, name="Test", slug="test")])
+        db.flush()
+        rows = [
+            {"id": "1", "labels": ["DoraEntity", "Organization"], "properties": {"id": "1", "unexpected": True}},
+            {"id": "4", "labels": ["DoraEntity", "Workspace"], "properties": {"id": "4"}},
+        ]
+        connection = SimpleNamespace(execute=lambda query, params: SimpleNamespace(
+            fetchall=lambda: rows if "labels(n)" in query else [],
+        ))
+        result = projection.verify(db, connection, org)
+        assert (result["missing_nodes"], result["extra_nodes"], result["stale_nodes"]) == (1, 1, 1)
+        assert not result["truncated"]
+
+
+def test_purge_requires_closed_org_and_leaves_canonical_rows(tmp_path):
+    import pytest
+
+    from app.graph.store import GraphStore
+
+    engine = create_engine("sqlite://")
+    models.Base.metadata.create_all(engine)
+    root = tmp_path / "graphs"
+    root.mkdir(mode=0o700)
+    tenant = root / "1"
+    tenant.mkdir(mode=0o700)
+    (tenant / "snapshot").write_text("synthetic content")
+    store = GraphStore(root)
+
+    with Session(engine) as db:
+        org = models.Org(id=1, name="Synthetic organization")
+        db.add(org)
+        enqueue(db, 1, Event.PLAN_CHANGED, 10)
+        db.commit()
+        with pytest.raises(ValueError, match="Only a closed organization"):
+            worker.purge_closed(db, store, 1)
+        assert tenant.is_dir()
+
+        org.deleted_at = models.now()
+        db.commit()
+        worker.purge_closed(db, store, 1)
+        worker.purge_closed(db, store, 1)
+        db.commit()
+        assert not tenant.exists()
+        assert db.get(models.Org, 1).deleted_at is not None
+        assert db.scalars(select(models.GraphOutbox)).all() == []

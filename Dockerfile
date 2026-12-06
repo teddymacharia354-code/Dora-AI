@@ -16,7 +16,8 @@ COPY tests ./tests
 COPY alembic.ini ./
 COPY migrations ./migrations
 COPY README.md TESTING.md .env.example SUBMISSION.md ./
-RUN tofu version && useradd -m dora && mkdir -p /var/cache/dora-tf && chown -R dora /srv /var/cache/dora-tf
+RUN tofu version && useradd -m dora && mkdir -p /var/cache/dora-tf /var/lib/dora/graphs \
+ && chmod 0700 /var/lib/dora/graphs && chown -R dora /srv /var/cache/dora-tf /var/lib/dora/graphs
 USER dora
 EXPOSE 8000
 HEALTHCHECK --interval=15s --timeout=3s CMD python -c "import urllib.request as u;u.urlopen('http://localhost:8000/health')"

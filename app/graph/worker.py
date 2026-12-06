@@ -1,11 +1,12 @@
 """Single-writer outbox processing and operator reconciliation."""
 
 import argparse
+import json
 from datetime import timedelta
 import logging
 import time
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import delete, func, or_, select
 
 from .. import models
 from ..db import SessionLocal
@@ -100,6 +101,23 @@ def reconcile(db, store, org_id):
     _state(db, org_id, max((event.id for event in events), default=0))
 
 
+
+def verify(db, store, org_id):
+    organization = _organization(db, org_id)
+    if organization is None:
+        raise ValueError("Organization is unavailable")
+    with store.open(org_id) as connection:
+        return projection.verify(db, connection, organization)
+
+
+def purge_closed(db, store, org_id):
+    organization = db.scalar(select(models.Org).where(models.Org.id == org_id).with_for_update())
+    if organization is None or organization.deleted_at is None:
+        raise ValueError("Only a closed organization can be purged")
+    store.remove(org_id)
+    db.execute(delete(models.GraphProjectionState).where(models.GraphProjectionState.org_id == org_id))
+    db.execute(delete(models.GraphOutbox).where(models.GraphOutbox.org_id == org_id))
+
 def health(db, org_id):
     state = db.get(models.GraphProjectionState, org_id)
     counts = dict(db.execute(select(models.GraphOutbox.status, func.count())
@@ -112,13 +130,25 @@ def health(db, org_id):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--reconcile", type=int, metavar="ORG_ID")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--reconcile", type=int, metavar="ORG_ID")
+    mode.add_argument("--verify", type=int, metavar="ORG_ID")
+    mode.add_argument("--purge-closed", type=int, metavar="ORG_ID")
     args = parser.parse_args()
     store = GraphStore.configured()
     if args.reconcile is not None:
         with SessionLocal.begin() as db:
             reconcile(db, store, args.reconcile)
-        return
+        return 0
+    if args.verify is not None:
+        with SessionLocal.begin() as db:
+            report = verify(db, store, args.verify)
+        print(json.dumps(report))
+        return int(any(report.values()))
+    if args.purge_closed is not None:
+        with SessionLocal.begin() as db:
+            purge_closed(db, store, args.purge_closed)
+        return 0
     while True:
         try:
             with SessionLocal.begin() as db:
@@ -131,4 +161,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

@@ -1,5 +1,7 @@
 """Project allowlisted canonical fields into an organization graph."""
 
+from collections import Counter
+
 from sqlalchemy import select
 
 from .. import models
@@ -25,14 +27,21 @@ def _scope(db, model, org_id):
     return select(model).where(model.org_id == org_id)
 
 
+def _properties(row, key, fields):
+    properties = {"id": key}
+    for field in fields:
+        value = getattr(row, field)
+        if value is not None:
+            properties[field] = value
+    return properties
+
+
 def _node(connection, label, row, key, fields):
     if row is None:
         connection.execute(f"MATCH (n:DoraEntity:{label.value} {{id: $id}}) DETACH DELETE n", {"id": key})
         return
-    props = {field: getattr(row, field) for field in fields if getattr(row, field) is not None}
-    props["id"] = key
     connection.execute(f"MERGE (n:DoraEntity:{label.value} {{id: $id}}) SET n = $properties",
-                       {"id": key, "properties": props})
+                       {"id": key, "properties": _properties(row, key, fields)})
 
 
 def _relationship(connection, row, row_id):
@@ -62,25 +71,72 @@ def project(db, connection, event):
     _node(connection, label, row, str(ident), fields)
 
 
-def rebuild(db, connection, organization):
-    connection.execute("MATCH (n:DoraEntity) DETACH DELETE n")
-    _node(connection, Node.ORGANIZATION, organization, str(organization.id), ())
+def _canonical(db, organization):
     sources = [
         (models.Workspace, Node.WORKSPACE, ("is_production",)),
         (models.CloudAccount, Node.ACCOUNT, ("provider", "region", "workspace_id")),
         *dict.fromkeys(ENTITIES.values()),
     ]
-    remaining = MAX_REBUILD_ROWS
+    nodes = [(Node.ORGANIZATION, organization, ())]
+    remaining = MAX_REBUILD_ROWS - len(nodes)
     for model, label, fields in sources:
         rows = db.scalars(_scope(db, model, organization.id).order_by(model.id).limit(remaining + 1)).all()
         remaining -= len(rows)
         if remaining < 0:
             raise ValueError("Projection exceeds rebuild capacity")
-        for row in rows:
-            _node(connection, label, row, str(row.id), fields)
+        nodes.extend((label, row, fields) for row in rows)
     relationships = db.scalars(_scope(db, models.GraphRelationship, organization.id)
                                .order_by(models.GraphRelationship.id).limit(remaining + 1)).all()
     if len(relationships) > remaining:
         raise ValueError("Projection exceeds rebuild capacity")
+    return nodes, relationships
+
+
+def rebuild(db, connection, organization):
+    nodes, relationships = _canonical(db, organization)
+    connection.execute("MATCH (n:DoraEntity) DETACH DELETE n")
+    for label, row, fields in nodes:
+        _node(connection, label, row, str(row.id), fields)
     for row in relationships:
         _relationship(connection, row, row.id)
+
+
+def verify(db, connection, organization):
+    """Count missing and extra records without returning infrastructure details."""
+    nodes, relationships = _canonical(db, organization)
+    expected_nodes = {(label.value, str(row.id)): _properties(row, str(row.id), fields)
+                      for label, row, fields in nodes}
+    expected_edges = {(row.source_key, row.target_key, Edge(row.relationship).value, row.id)
+                      for row in relationships}
+    raw_nodes = connection.execute(
+        "MATCH (n:DoraEntity) RETURN n.id AS id, labels(n) AS labels, properties(n) AS properties LIMIT $limit",
+        {"limit": MAX_REBUILD_ROWS + 1},
+    ).fetchall()
+    raw_edges = connection.execute(
+        "MATCH (a:DoraEntity)-[r]->(b:DoraEntity) "
+        "RETURN a.id AS source, b.id AS target, type(r) AS kind, r.dora_evidence_id AS id LIMIT $limit",
+        {"limit": MAX_REBUILD_ROWS + 1},
+    ).fetchall()
+    actual_nodes = {}
+    node_counts = Counter()
+    untyped_nodes = 0
+    for row in raw_nodes:
+        labels = [label for label in row["labels"] if label != "DoraEntity"]
+        if len(labels) != 1:
+            untyped_nodes += 1
+            continue
+        key = (labels[0], row["id"])
+        node_counts[key] += 1
+        actual_nodes[key] = row["properties"]
+    actual_edges = {(row["source"], row["target"], row["kind"], row["id"]) for row in raw_edges}
+    return {
+        "missing_nodes": len(expected_nodes.keys() - actual_nodes.keys()),
+        "extra_nodes": len(actual_nodes.keys() - expected_nodes.keys()),
+        "untyped_nodes": untyped_nodes,
+        "duplicate_nodes": sum(count - 1 for count in node_counts.values()),
+        "stale_nodes": sum(actual_nodes[key] != expected_nodes[key] for key in actual_nodes.keys() & expected_nodes.keys()),
+        "missing_edges": len(expected_edges - actual_edges),
+        "extra_edges": len(actual_edges - expected_edges),
+        "duplicate_edges": len(raw_edges) - len(actual_edges),
+        "truncated": max(len(raw_nodes), len(raw_edges)) > MAX_REBUILD_ROWS,
+    }

@@ -1,6 +1,7 @@
 """Organization-local Relate connections for trusted backend callers."""
 
 import os
+import shutil
 from contextlib import contextmanager
 from pathlib import Path
 from stat import S_IMODE
@@ -33,11 +34,24 @@ class GraphStore:
         if mode & 0o077:
             raise GraphUnavailable("Infrastructure intelligence storage requires a private directory")
 
-    @contextmanager
-    def open(self, organization_id: int, *, read_only: bool = True):
+    def _tenant_path(self, organization_id: int) -> Path:
         if type(organization_id) is not int or organization_id <= 0:
             raise ValueError("Invalid organization")
-        path = self.root / str(organization_id)
+        return self.root / str(organization_id)
+
+    def remove(self, organization_id: int):
+        """Remove a closed organization's projection while its canonical row is locked."""
+        path = self._tenant_path(organization_id)
+        if not self.root.exists():
+            return
+        self._private_directory(self.root, create=False)
+        if path.exists() or path.is_symlink():
+            self._private_directory(path, create=False)
+            shutil.rmtree(path)
+
+    @contextmanager
+    def open(self, organization_id: int, *, read_only: bool = True):
+        path = self._tenant_path(organization_id)
         try:
             self._private_directory(self.root, create=not read_only)
             self._private_directory(path, create=not read_only)
