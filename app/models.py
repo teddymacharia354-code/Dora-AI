@@ -628,3 +628,22 @@ class GraphProjectionState(Base):
     schema_version: Mapped[int] = mapped_column(Integer)
     last_event_id: Mapped[int] = mapped_column(Integer)
     projected_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class GraphObservedResource(Base):
+    """Canonical, allowlisted observations from cloud discovery."""
+
+    __tablename__ = "graph_observed_resources"
+    __table_args__ = (UniqueConstraint("org_id", "graph_key", name="uq_graph_observed_key"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    org_id: Mapped[int] = mapped_column(ForeignKey("orgs.id", ondelete="CASCADE"))
+    account_id: Mapped[int] = mapped_column(ForeignKey("cloud_accounts.id", ondelete="CASCADE"), index=True)
+    workspace_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    graph_key: Mapped[str] = mapped_column(String(64))
+    identity: Mapped[str] = mapped_column(String(64))
+    provider: Mapped[str] = mapped_column(String(20))
+    region: Mapped[str] = mapped_column(String(80))
+    type: Mapped[str] = mapped_column(String(100))
+    identifier: Mapped[str] = mapped_column(String(512))
+    observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))

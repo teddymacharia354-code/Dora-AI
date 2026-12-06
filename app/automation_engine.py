@@ -476,6 +476,17 @@ def _notify_fix(db, run, acct, message: str, definition: dict):
 
 
 def _inspect(db, run, step, acct) -> dict:
+    if step["target"] == "dii_observations":
+        from .graph.context import observed_context
+
+        definition = _definition(db, run)
+        if "dii_observations" not in (definition.get("scope") or {}).get("targets", []):
+            raise RuntimeError("Cached infrastructure observations are outside the declared scope")
+        automation = db.get(models.Automation, run.automation_id)
+        owner = db.get(models.User, automation.created_by) if automation and automation.created_by else None
+        if owner is None or owner.org_id != run.org_id or owner.auth_provider == "deleted":
+            raise RuntimeError("The automation owner is unavailable in this scope")
+        return {"target": step["target"], "result": observed_context(db, owner, acct.id, run.workspace_id, limit=10)}
     creds = cloudauth.resolve(acct.provider, decrypt_json(acct.creds_enc))
     mod = PROVIDER_MODULE.get(acct.provider)
     if mod is None:

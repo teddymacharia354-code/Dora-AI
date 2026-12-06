@@ -395,6 +395,13 @@ export function snapshotText(snap, question = "", conversationId = null, budget 
   if (projects.length) out.push("PROJECTS:\n" + projects.map((l) => "- " + l).join("\n"));
   const plans = (snap.plans || []).slice(0, 8).map((p) => `#${p.id} ${p.title} | ${p.status} | ${p.provider} ${p.region}`);
   if (plans.length) out.push("RECENT PLANS:\n" + plans.map((l) => "- " + l).join("\n"));
+  const graph = chat?.account_id ? (snap.infrastructure_context || []).find(
+    (g) => g.account_id === chat.account_id && g.workspace_id === chat.workspace_id) : null;
+  if (graph?.connections?.length) {
+    const lines = graph.connections.slice(0, 5).map(
+      (edge) => `${edge.source} ${edge.type} ${edge.target} (observed ${edge.observed_at})`);
+    out.push("CACHED INFRASTRUCTURE RELATIONSHIPS:\n" + lines.join("\n"));
+  }
   const prefs = (snap.preferences || []).slice(0, 10).map((m) => `${m.key}: ${m.value}`);
   if (prefs.length) out.push("PREFERENCES: " + prefs.join("; "));
   const rows = [];

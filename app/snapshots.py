@@ -11,6 +11,7 @@ Rules:
 """
 import hashlib
 import json
+import os
 from datetime import datetime, timezone
 from sqlalchemy import inspect as sa_inspect
 from . import aws, azure_cloud, bindings, gcp_cloud, models, secretscan, storage
@@ -154,13 +155,14 @@ def _chats(db, u) -> list[dict]:
         b = bindings.describe(bindings.resolve(db, u, c))
         out.append({"id": c.id, "title": _clean(c.title or "New chat", 200), "summary": _clean(c.summary, 800),
                     "account": b.get("name") or "", "region": b.get("region") or "",
+                    "account_id": b.get("account_id"), "workspace_id": c.workspace_id,
                     "recent": [{"role": m.role, "content": _clean(m.content, 400)} for m in reversed(msgs)]})
     return out
 
 
 def _prefs(db, u) -> list[dict]:
     Mem = models.Memory
-    rows = db.query(Mem).filter_by(org_id=u.org_id, user_id=u.id).order_by(Mem.updated.desc()).limit(20).all()
+    rows = db.query(Mem).filter_by(org_id=u.org_id, user_id=u.id).filter(Mem.kind != "resource_note").order_by(Mem.updated.desc()).limit(20).all()
     return [{"kind": m.kind, "key": _clean(m.key, 120), "value": _clean(m.value, 300)} for m in rows]
 
 
@@ -170,6 +172,10 @@ def build(db, u) -> dict:
     snap = {"version": VERSION, "taken_at": datetime.now(timezone.utc).isoformat(),
             "accounts": accounts, "projects": _projects(db, u, accts), "plans": _plans(db, u, accts),
             "chats": _chats(db, u), "preferences": _prefs(db, u)}
+    if os.environ.get("DORA_GRAPH_ROOT") and sa_inspect(db.connection()).has_table("graph_observed_resources"):
+        from .graph.context import offline_context
+
+        snap["infrastructure_context"] = offline_context(db, u)
     snap["content_hash"] = content_hash(snap)
     return snap
 

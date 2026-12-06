@@ -11,6 +11,8 @@ from .schema import Edge, Node
 MAX_REBUILD_ROWS = 5000
 
 ENTITIES = {
+    Event.OBSERVATION_CHANGED: (models.GraphObservedResource, Node.RESOURCE,
+                               ("account_id", "workspace_id", "provider", "region", "type", "identifier")),
     Event.RESOURCE_CHANGED: (models.Resource, Node.RESOURCE, ("account_id", "workspace_id", "provider", "region", "type")),
     Event.RESOURCE_REMOVED: (models.Resource, Node.RESOURCE, ("account_id", "workspace_id", "provider", "region", "type")),
     Event.PLAN_CHANGED: (models.Plan, Node.PLAN, ("account_id", "workspace_id", "status")),
@@ -27,12 +29,18 @@ def _scope(db, model, org_id):
     return select(model).where(model.org_id == org_id)
 
 
+def _key(row):
+    return row.graph_key if isinstance(row, models.GraphObservedResource) else str(row.id)
+
+
 def _properties(row, key, fields):
     properties = {"id": key}
     for field in fields:
         value = getattr(row, field)
         if value is not None:
             properties[field] = value
+    if isinstance(row, models.GraphObservedResource):
+        properties["observed_at"] = models.as_utc(row.observed_at).isoformat()
     return properties
 
 
@@ -68,7 +76,7 @@ def project(db, connection, event):
         return
     model, label, fields = ENTITIES[kind]
     row = db.scalar(_scope(db, model, event.org_id).where(model.id == ident))
-    _node(connection, label, row, str(ident), fields)
+    _node(connection, label, row, _key(row) if row is not None else str(ident), fields)
 
 
 def _canonical(db, organization):
@@ -96,7 +104,7 @@ def rebuild(db, connection, organization):
     nodes, relationships = _canonical(db, organization)
     connection.execute("MATCH (n:DoraEntity) DETACH DELETE n")
     for label, row, fields in nodes:
-        _node(connection, label, row, str(row.id), fields)
+        _node(connection, label, row, _key(row), fields)
     for row in relationships:
         _relationship(connection, row, row.id)
 
@@ -104,7 +112,7 @@ def rebuild(db, connection, organization):
 def verify(db, connection, organization):
     """Count missing and extra records without returning infrastructure details."""
     nodes, relationships = _canonical(db, organization)
-    expected_nodes = {(label.value, str(row.id)): _properties(row, str(row.id), fields)
+    expected_nodes = {(label.value, _key(row)): _properties(row, _key(row), fields)
                       for label, row, fields in nodes}
     expected_edges = {(row.source_key, row.target_key, Edge(row.relationship).value, row.id)
                       for row in relationships}

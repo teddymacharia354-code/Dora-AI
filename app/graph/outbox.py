@@ -9,6 +9,7 @@ from ..models import GraphOutbox
 
 class Event(str, Enum):
     RESOURCE_CHANGED = "resource_changed"
+    OBSERVATION_CHANGED = "observation_changed"
     RESOURCE_REMOVED = "resource_removed"
     RELATIONSHIP_CHANGED = "relationship_changed"
     PLAN_CHANGED = "plan_changed"

@@ -437,6 +437,10 @@ def _do_plan(db, job, plan, workdir, lease_lost):
     plan.tf = {**plan.tf, "config_hash": art.config_hash, "plan_sha256": hashlib.sha256(plan_bytes).hexdigest(),
                "state_serial": ws.state_serial, "counts": counts, "gen_sha256": gen_sha,
                "changes": detail, "cost": cost, "least_privilege": lp}
+    if os.environ.get("DORA_GRAPH_ROOT"):
+        from .graph.impact import change_targets
+
+        plan.tf = {**plan.tf, "dii_targets": change_targets(pj)}
     plan.plan_hash = plan_digest(plan)
     # A plan withdrawn while this job ran (the automation run was cancelled) must stay withdrawn: only a plan still
     # waiting for the job may move to "proposed".

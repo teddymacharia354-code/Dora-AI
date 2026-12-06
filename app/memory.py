@@ -117,7 +117,7 @@ def build_context(db, user, conv) -> tuple[str, list[dict]]:
 
 # ---------------- long-term memories ----------------
 def remember(db, user, conv_id, kind: str, key: str, value: str) -> dict:
-    if kind not in ("pref", "note"):
+    if kind not in ("pref", "note", "resource_note"):
         raise ValueError("kind must be pref or note")
     key, value = key.strip()[:120], value.strip()[:2000]
     if not key or not value:

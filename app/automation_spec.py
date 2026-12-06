@@ -19,7 +19,9 @@ TARGETS = {
     "azure": ("identity", "resource_groups", "storage_accounts", "vms", "nsgs"),
     "gcp": ("identity", "buckets", "instances", "firewalls"),
 }
+TARGETS = {provider: (*targets, "dii_observations") for provider, targets in TARGETS.items()}
 TARGET_LABEL = {
+    "dii_observations": "Cached infrastructure observations",
     "identity": "Account identity", "s3": "S3 buckets", "ec2": "EC2 instances",
     "security_groups": "Security groups", "rds": "RDS databases", "backups": "Backup vaults and recovery points",
     "resource_groups": "Resource groups", "storage_accounts": "Storage accounts", "vms": "Virtual machines",
