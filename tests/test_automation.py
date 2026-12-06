@@ -192,6 +192,12 @@ def test_template_library_is_backend_executable(client):
     # a plan step with no declared scope has nothing to enforce at planning time
     {"permission_level": 2, "scope": {"targets": []},
      "steps": [{"type": "propose_plan", "workspace": "auto", "intent": "make it private"}, {"type": "report"}]},
+    # the declared scope is the read boundary the console shows, so inspect steps may not go beyond it
+    {"scope": {"targets": ["s3"]},
+     "steps": [{"type": "inspect", "target": "ec2"}, {"type": "report"}]},
+    # and a read-only automation must declare the targets it reads at all
+    {"scope": {"targets": []},
+     "steps": [{"type": "inspect", "target": "ec2"}, {"type": "report"}]},
     {"steps": [{"type": "inspect", "target": "ec2"}]},  # no report/notify/plan: produces nothing readable
     {"name": ""},
 ])
@@ -203,6 +209,24 @@ def test_invalid_definitions_are_rejected(client, mutate):
     r = client.post("/api/automations", headers=auth(token), json={"definition": body})
     assert r.status_code == 422, r.text
     assert r.json()["detail"]["errors"]
+
+
+def test_the_declared_scope_covers_every_inspected_target(client):
+    token = register(client, "read-scope@example.com")
+    acct_id, _, _ = account_for(token)
+    body = definition(scope={"targets": ["ec2", "s3"]},
+                      steps=[{"type": "inspect", "target": "ec2"},
+                             {"type": "inspect", "target": "s3"}, {"type": "report"}])
+    body["account_id"] = acct_id
+    r = client.post("/api/automations", headers=auth(token), json={"definition": body})
+    assert r.status_code == 200, r.text
+    # The scope the console shows is the scope the definition reads, no wider and no narrower.
+    assert set(r.json()["targets"]) == {"EC2 instances", "S3 buckets"}
+    # Narrowing the scope below what the steps read is refused, so the shown scope cannot understate the reads.
+    body["scope"] = {"targets": ["ec2"]}
+    r = client.post("/api/automations", headers=auth(token), json={"definition": body})
+    assert r.status_code == 422, r.text
+    assert any("outside the declared scope" in e for e in r.json()["detail"]["errors"])
 
 
 def test_creating_without_an_account_is_refused(client):
@@ -748,11 +772,19 @@ def test_run_detail_exposes_steps_and_report(client):
 def test_a_plan_is_refused_when_the_run_inspected_outside_its_scope(client, monkeypatch):
     token = register(client, "scope@example.com")
     a, _ = make(client, token, {
-        "permission_level": 2, "scope": {"targets": ["s3"]},
+        "permission_level": 2, "scope": {"targets": ["ec2"]},
         "retry": {"max_attempts": 1, "backoff_seconds": 0},
         "steps": [{"type": "inspect", "target": "ec2"},
                   {"type": "propose_plan", "workspace": "scope-plan", "intent": "tag the instance"},
                   {"type": "report"}]})
+    with SessionLocal() as db:
+        # Saving this definition is refused now, but the engine must still check the stored version a run executes:
+        # a definition can be changed or seeded through a path that does not go through API validation.
+        version = db.query(models.AutomationVersion).filter_by(automation_id=a["id"], version=1).first()
+        narrowed = dict(version.definition)
+        narrowed["scope"] = {"targets": ["s3"]}
+        version.definition = narrowed
+        db.commit()
     monkeypatch.setattr(automation_engine.aws, "inspect", lambda creds, what: {"instances": []})
     monkeypatch.setattr(automation_ai, "plan_files",
                         lambda *args, **kw: (_ for _ in ()).throw(AssertionError("must not draft a plan")))

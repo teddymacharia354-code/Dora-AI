@@ -231,11 +231,22 @@ def validate_definition(raw: dict, *, provider: str | None = None, level: int | 
             errors.append(err)
         elif step:
             steps.append(step)
-    if any(s["type"] == "propose_plan" for s in steps) and lvl < 2:
+    has_plan = any(s["type"] == "propose_plan" for s in steps)
+    if has_plan and lvl < 2:
         errors.append("a plan step needs at least level 2 (plan-only)")
-    if any(s["type"] == "propose_plan" for s in steps) and not targets:
+    inspected = {s["target"] for s in steps if s["type"] == "inspect"}
+    if has_plan and not targets:
         # scope.targets is what the plan may be based on; without it there is nothing to enforce at planning time.
         errors.append("a plan step needs a declared scope: choose the resources this automation may read")
+    elif inspected and not targets:
+        # The declared scope is the read boundary the console shows, so a read-only automation must declare it too.
+        errors.append("these steps read your cloud but the automation declares no scope: choose the resources it "
+                      "may read")
+    elif inspected:
+        outside = sorted(inspected - set(targets))
+        if outside:
+            errors.append(f"these steps read {', '.join(outside)}, which is outside the declared scope "
+                          f"({', '.join(targets)}); add them to the scope or remove the steps")
     if not any(s["type"] in ("report", "notify", "propose_plan") for s in steps):
         errors.append("add a report, notification or plan step: otherwise the run produces nothing you can read")
     limits_raw = raw.get("limits") if isinstance(raw.get("limits"), dict) else {}

@@ -116,6 +116,13 @@ def design(request: str, *, provider: str, account_label: str, region: str | Non
     raw.setdefault("provider", provider)
     if region:
         raw.setdefault("region", region)
+    # A design that reads targets must declare them: the scope the console shows is the real read boundary.
+    scope = raw.get("scope") if isinstance(raw.get("scope"), dict) else {}
+    if not scope.get("targets"):
+        scope["targets"] = sorted({str(s.get("target") or "").lower() for s in raw.get("steps") or []
+                                   if isinstance(s, dict) and str(s.get("type") or "").lower() == "inspect"}
+                                  - {""})
+        raw["scope"] = scope
     clean, errors = automation_spec.validate_definition(raw, provider=provider)
     if errors:
         raise DesignError("The generated automation did not pass validation.", definition=clean, errors=errors)
