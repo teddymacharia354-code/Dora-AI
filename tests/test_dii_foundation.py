@@ -65,3 +65,28 @@ def test_store_initializes_schema_and_opens_a_fresh_reader(tmp_path, monkeypatch
         with store.open(1):
             pytest.fail("unsupported schema opened")
     assert opened[-1][2].closed
+
+
+def test_outbox_uses_caller_transaction_and_stores_only_a_reference():
+    from sqlalchemy import create_engine, select
+    from sqlalchemy.orm import Session
+
+    from app.graph.outbox import Event, enqueue
+    from app.models import GraphOutbox, Org
+
+    engine = create_engine("sqlite://")
+    Org.__table__.create(engine)
+    GraphOutbox.__table__.create(engine)
+    with Session(engine) as db:
+        db.add(Org(id=1, name="Synthetic tenant"))
+        db.commit()
+        enqueue(db, 1, Event.PLAN_CHANGED, 42)
+        db.flush()
+        db.rollback()
+        assert db.scalars(select(GraphOutbox)).all() == []
+        enqueue(db, 1, Event.PLAN_CHANGED, 42)
+        db.commit()
+        row = db.scalars(select(GraphOutbox)).one()
+        assert (row.event_type, row.entity_key, row.payload, row.status) == (
+            "plan_changed", "42", {"version": 1}, "pending"
+        )

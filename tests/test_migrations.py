@@ -94,3 +94,19 @@ def test_0008_preserves_existing_data_and_is_reversible():
         assert "workspaces" not in left and "memberships" not in left
     finally:
         con.close()
+
+
+def test_0011_graph_tables_upgrade_and_downgrade(tmp_path):
+    db = str(tmp_path / "graph.db")
+    tables = {"graph_relationships", "graph_outbox", "graph_projection_state"}
+    for command, revision, expected in (
+        ("upgrade", "0010", set()),
+        ("upgrade", "0011", tables),
+        ("downgrade", "0010", set()),
+    ):
+        result = _run(db, command, revision)
+        assert result.returncode == 0, result.stderr
+        with sqlite3.connect(db) as con:
+            actual = {row[0] for row in con.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+            assert actual & tables == expected
+            assert {"plans", "users", "resources"} <= actual

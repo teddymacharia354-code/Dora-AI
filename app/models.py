@@ -1,5 +1,5 @@
 from datetime import datetime, timezone
-from sqlalchemy import String, Integer, Text, JSON, DateTime, ForeignKey, Boolean, Float
+from sqlalchemy import String, Integer, Text, JSON, DateTime, ForeignKey, Boolean, Float, Index, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 from .db import Base
 
@@ -581,3 +581,50 @@ class Notification(Base):
 
 def audit(db, org_id, user_id, event, **detail):
     db.add(Audit(org_id=org_id, user_id=user_id, event=event, detail=detail))
+
+
+class GraphRelationship(Base):
+    """Canonical evidence for a directed relationship within a discovery scope."""
+
+    __tablename__ = "graph_relationships"
+    __table_args__ = (
+        UniqueConstraint("org_id", "scope_key", "edge_key", name="uq_graph_relationship_scope_edge"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    org_id: Mapped[int] = mapped_column(ForeignKey("orgs.id", ondelete="CASCADE"))
+    scope_key: Mapped[str] = mapped_column(String(64))
+    edge_key: Mapped[str] = mapped_column(String(64))
+    source_key: Mapped[str] = mapped_column(String(64))
+    target_key: Mapped[str] = mapped_column(String(64))
+    relationship: Mapped[str] = mapped_column(String(32))
+    evidence: Mapped[dict] = mapped_column(JSON)
+    observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class GraphOutbox(Base):
+    __tablename__ = "graph_outbox"
+    __table_args__ = (
+        Index("ix_graph_outbox_org_status_id", "org_id", "status", "id"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    org_id: Mapped[int] = mapped_column(ForeignKey("orgs.id", ondelete="CASCADE"))
+    event_type: Mapped[str] = mapped_column(String(48))
+    entity_key: Mapped[str] = mapped_column(String(128))
+    payload: Mapped[dict] = mapped_column(JSON)
+    created: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    status: Mapped[str] = mapped_column(String(16), default="pending", server_default="pending")
+    attempts: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    next_attempt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    processed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_error: Mapped[str | None] = mapped_column(String(128))
+
+
+class GraphProjectionState(Base):
+    __tablename__ = "graph_projection_state"
+
+    org_id: Mapped[int] = mapped_column(ForeignKey("orgs.id", ondelete="CASCADE"), primary_key=True)
+    schema_version: Mapped[int] = mapped_column(Integer)
+    last_event_id: Mapped[int] = mapped_column(Integer)
+    projected_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
