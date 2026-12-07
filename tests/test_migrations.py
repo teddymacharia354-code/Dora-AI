@@ -96,6 +96,38 @@ def test_0008_preserves_existing_data_and_is_reversible():
         con.close()
 
 
+def test_0013_observation_provider_scope_and_downgrade(tmp_path):
+    db = str(tmp_path / "observations.db")
+    up = _run(db, "upgrade", "0012")
+    assert up.returncode == 0, up.stderr[-3000:]
+    con = sqlite3.connect(db)
+    try:
+        columns = {row[1] for row in con.execute("PRAGMA table_info(graph_observed_resources)")}
+        assert "native_account_key" not in columns
+    finally:
+        con.close()
+
+    up = _run(db, "upgrade", "0013")
+    assert up.returncode == 0, up.stderr[-3000:]
+    con = sqlite3.connect(db)
+    try:
+        columns = {row[1] for row in con.execute("PRAGMA table_info(graph_observed_resources)")}
+        assert "native_account_key" in columns
+    finally:
+        con.close()
+
+    down = _run(db, "downgrade", "0012")
+    assert down.returncode == 0, down.stderr[-3000:]
+    con = sqlite3.connect(db)
+    try:
+        columns = {row[1] for row in con.execute("PRAGMA table_info(graph_observed_resources)")}
+        assert "native_account_key" not in columns
+        tables = {row[0] for row in con.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+        assert "graph_observed_resources" in tables
+    finally:
+        con.close()
+
+
 def test_0011_graph_tables_upgrade_and_downgrade(tmp_path):
     db = str(tmp_path / "graph.db")
     tables = {"graph_relationships", "graph_outbox", "graph_projection_state"}

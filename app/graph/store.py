@@ -72,9 +72,13 @@ class GraphStore:
     def _schema(connection, read_only):
         try:
             versions = connection.execute(schema.READ_VERSION).fetchall()
-            if not versions and not read_only:
+            if not versions:
+                if read_only:
+                    raise GraphUnavailable("Infrastructure intelligence has not been projected yet")
                 connection.execute(schema.CREATE_VERSION, {"version": schema.VERSION}).consume()
                 return
+        except GraphUnavailable:
+            raise
         except Exception:
             raise GraphUnavailable("Infrastructure intelligence schema is unavailable") from None
         if len(versions) != 1 or versions[0]["version"] != schema.VERSION:

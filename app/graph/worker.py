@@ -15,6 +15,9 @@ from .store import GraphStore
 
 log = logging.getLogger(__name__)
 MAX_ATTEMPTS = 6
+RETENTION_DAYS = 7
+PRUNE_BATCH = 5000
+PRUNE_INTERVAL_SECONDS = 3600
 
 
 def _organization(db, org_id):
@@ -118,6 +121,23 @@ def purge_closed(db, store, org_id):
     db.execute(delete(models.GraphProjectionState).where(models.GraphProjectionState.org_id == org_id))
     db.execute(delete(models.GraphOutbox).where(models.GraphOutbox.org_id == org_id))
 
+def prune_done(db, older_than_days=RETENTION_DAYS):
+    """Delete processed outbox references in bounded batches.
+
+    The outbox only holds a reference to canonical rows, so completed events are disposable once the graph
+    projection no longer needs their ordering. Pending and failed events are always kept for retry.
+    """
+    cutoff = models.now() - timedelta(days=older_than_days)
+    ids = db.scalars(select(models.GraphOutbox.id)
+                     .where(models.GraphOutbox.status == "done",
+                            models.GraphOutbox.processed_at.is_not(None),
+                            models.GraphOutbox.processed_at < cutoff)
+                     .order_by(models.GraphOutbox.id).limit(PRUNE_BATCH)).all()
+    if ids:
+        db.execute(delete(models.GraphOutbox).where(models.GraphOutbox.id.in_(ids)))
+    return len(ids)
+
+
 def health(db, org_id):
     state = db.get(models.GraphProjectionState, org_id)
     counts = dict(db.execute(select(models.GraphOutbox.status, func.count())
@@ -149,7 +169,15 @@ def main():
         with SessionLocal.begin() as db:
             purge_closed(db, store, args.purge_closed)
         return 0
+    pruned_at = 0.0
     while True:
+        if time.monotonic() - pruned_at >= PRUNE_INTERVAL_SECONDS:
+            try:
+                with SessionLocal.begin() as db:
+                    prune_done(db)
+            except Exception:
+                log.error("Graph outbox retention failed")
+            pruned_at = time.monotonic()
         try:
             with SessionLocal.begin() as db:
                 processed = process_one(db, store)

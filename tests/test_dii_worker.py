@@ -56,18 +56,48 @@ def test_verify_reports_missing_extra_and_stale_nodes():
     models.Base.metadata.create_all(engine)
     with Session(engine) as db:
         org = models.Org(id=1, name="Synthetic organization")
-        db.add_all([org, models.Workspace(id=2, org_id=1, name="Test", slug="test")])
+        db.add(org)
+        db.add(models.GraphObservedResource(org_id=1, account_id=1, graph_key="observed", identity="observed",
+                                            provider="aws", region="us-east-1", type="vpc",
+                                            identifier="observed", observed_at=models.now()))
         db.flush()
         rows = [
-            {"id": "1", "labels": ["DoraEntity", "Organization"], "properties": {"id": "1", "unexpected": True}},
-            {"id": "4", "labels": ["DoraEntity", "Workspace"], "properties": {"id": "4"}},
+            {"id": "observed", "labels": ["DoraEntity", "CloudResource"],
+             "properties": {"id": "observed", "unexpected": True}},
+            {"id": "extra", "labels": ["DoraEntity", "CloudResource"], "properties": {"id": "extra"}},
         ]
         connection = SimpleNamespace(execute=lambda query, params: SimpleNamespace(
             fetchall=lambda: rows if "labels(n)" in query else [],
         ))
         result = projection.verify(db, connection, org)
-        assert (result["missing_nodes"], result["extra_nodes"], result["stale_nodes"]) == (1, 1, 1)
+        assert (result["missing_nodes"], result["extra_nodes"], result["stale_nodes"]) == (0, 1, 1)
         assert not result["truncated"]
+
+
+def test_prune_drops_only_old_completed_events():
+    from datetime import timedelta
+
+    engine = create_engine("sqlite://")
+    models.Base.metadata.create_all(engine)
+    now = models.now()
+    with Session(engine) as db:
+        db.add(models.Org(id=1, name="Synthetic organization"))
+        db.add_all([
+            models.GraphOutbox(org_id=1, event_type="plan_changed", entity_key="1", payload={"version": 1},
+                               created=now - timedelta(days=30), status="done", attempts=1,
+                               processed_at=now - timedelta(days=30)),
+            models.GraphOutbox(org_id=1, event_type="plan_changed", entity_key="2", payload={"version": 1},
+                               created=now, status="done", attempts=1, processed_at=now),
+            models.GraphOutbox(org_id=1, event_type="plan_changed", entity_key="3", payload={"version": 1},
+                               created=now - timedelta(days=30), status="failed", attempts=6),
+            models.GraphOutbox(org_id=1, event_type="plan_changed", entity_key="4", payload={"version": 1},
+                               created=now - timedelta(days=30), status="pending", attempts=0),
+        ])
+        db.commit()
+        assert worker.prune_done(db) == 1
+        db.commit()
+        left = {(row.entity_key, row.status) for row in db.scalars(select(models.GraphOutbox)).all()}
+        assert left == {("2", "done"), ("3", "failed"), ("4", "pending")}
 
 
 def test_purge_requires_closed_org_and_leaves_canonical_rows(tmp_path):

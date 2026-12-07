@@ -15,6 +15,7 @@ x-app: &app
     S3_SSE: ${S3_SSE:-}
     S3_KMS_KEY_ID: ${S3_KMS_KEY_ID:-}
     TERRAFORM_BIN: tofu
+    DORA_GRAPH_ROOT: ${DORA_GRAPH_ROOT:-}
 
 services:
   db:

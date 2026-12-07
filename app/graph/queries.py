@@ -59,6 +59,9 @@ def dependencies(db, user, account_id, workspace_id, key, *, direction="downstre
     resource = db.scalar(scope.where(models.GraphObservedResource.graph_key == key))
     if resource is None:
         raise HTTPException(404, "Resource is unavailable in this scope")
+    # The projection records the connector's workspace, not the caller's: an organization-wide connection is
+    # usable from several workspaces while its observations stay in the account's own scope.
+    workspace = account.workspace_id or 0
     paths = []
     visited = {key}
     pending = deque([(key, [])])
@@ -76,7 +79,7 @@ def dependencies(db, user, account_id, workspace_id, key, *, direction="downstre
             root = connection.execute(
                 "MATCH (n:CloudResource {id: $id, account_id: $account}) "
                 "WHERE coalesce(n.workspace_id, 0) = $workspace RETURN n.id AS id LIMIT 1",
-                {"id": key, "account": account_id, "workspace": workspace_id or 0},
+                {"id": key, "account": account_id, "workspace": workspace},
             ).fetchall()
             if not root:
                 raise GraphUnavailable("Resource is pending projection")
@@ -88,7 +91,7 @@ def dependencies(db, user, account_id, workspace_id, key, *, direction="downstre
                 if len(path) >= depth:
                     continue
                 rows = connection.execute(query, {"id": current, "account": account_id,
-                                                  "workspace": workspace_id or 0, "limit": limit + 1}).fetchall()
+                                                  "workspace": workspace, "limit": limit + 1}).fetchall()
                 truncated |= len(rows) > limit
                 for row in rows[:limit]:
                     if len(paths) >= limit or time.monotonic() >= deadline:

@@ -287,3 +287,25 @@ Trust layer: open a Terraform plan and check **Review details** — the change l
 source, and the derived cloud actions. A plan above the workspace budget requires the exact over-budget phrase; a
 production plan obeys the change window and the required number of approvers. Project state can be downloaded and a
 backup restored from the project's backups endpoint (`GET /api/projects/{id}/backups`).
+
+## Infrastructure intelligence (DII) and Relate
+
+```sh
+python -m pytest -q tests/test_dii_*.py tests/test_migrations.py tests/test_hosting.py
+node --check app/static/dii.js
+```
+
+`tests/test_dii_relate.py` opens a real per-organization Relate directory when the native wheel is installed and is
+skipped otherwise. The other DII tests use SQLite and a stubbed or in-memory store. Provider inventory tests use
+synthetic API payloads; no test reads a real cloud account.
+
+Manual end-to-end check (needs `DORA_GRAPH_ROOT`, migrations through `0013`, the API and `python -m app.graph.worker`):
+
+1. Console → Infrastructure. Choose a connected account, enter the region and **Discover**. The list shows bounded
+   observations and names any provider category that was partial or unavailable.
+2. Open a resource. The map shows dependents or dependencies with evidence, confidence and observation time. A stale
+   observation is labelled; the note box saves a private note for this user only.
+3. Open a saved Terraform plan → **Review details** → **Observed change impact**. Resolved changes show dependent and
+   dependency paths; unresolved or ambiguous changes say so instead of guessing.
+4. A workspace-scoped connection is not offered outside its workspace, an organization-wide connection follows the
+   workspaces the member can see, and another organization's resource keys return 404.

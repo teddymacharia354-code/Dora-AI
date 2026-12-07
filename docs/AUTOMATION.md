@@ -152,7 +152,8 @@ prompts), and never decides authorization: every step is dispatched by the engin
   Validation refuses a definition whose inspect steps read a target outside that scope, or that inspects without
   declaring any scope, so a read-only automation's shown scope is its real read boundary too. A `propose_plan` step
   refuses to prepare a plan when the run inspected a target outside that scope, and a definition with a plan step
-  must declare a scope to validate. The check runs at planning time against the definition version the run is executing, so
+  must declare a scope to validate. The `dii_observations` target reads Dora's cached infrastructure observations
+  instead of the provider; it is read-only and returns counts, never raw resource identifiers. The check runs at planning time against the definition version the run is executing, so
   editing or duplicating an automation cannot widen what a plan is based on. The drafted OpenTofu is not parsed for
   resource types, which is why the plan still needs a human approval.
 * **Plans are ordinary plans.** They carry the same digest binding (`hash_v=2`), the same approval endpoint, the same

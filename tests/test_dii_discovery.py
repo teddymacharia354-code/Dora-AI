@@ -59,6 +59,19 @@ def test_azure_only_claims_observed_coverage(monkeypatch):
     assert next(iter(observation.relationships)).target.native_id == group_id
 
 
+def test_gcp_empty_zone_page_keeps_bounded_coverage(monkeypatch):
+    from app.graph import multicloud
+
+    cloud = multicloud.gcp_cloud
+    monkeypatch.setattr(cloud, "_pid", lambda _: "project-a")
+    empty = SimpleNamespace(instances=None)
+    monkeypatch.setattr(cloud, "_ic", lambda _: SimpleNamespace(aggregated_list=lambda **kw: [("zones/us-central1-a", empty)]))
+    monkeypatch.setattr(cloud, "_storage", lambda _: SimpleNamespace(list_buckets=lambda **kw: []))
+    observation = multicloud.gcp({}, "us-central1", "project-a")
+    assert observation.resources == set()
+    assert observation.coverage == {"instance": "bounded_observation", "bucket": "bounded_observation"}
+
+
 def test_gcp_reports_only_inventory_from_connected_project(monkeypatch):
     from app.graph import multicloud
 

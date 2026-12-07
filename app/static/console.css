@@ -120,4 +120,7 @@ pre{background:var(--sf);border:1px solid var(--bd);border-radius:9px;padding:10
 .dii-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr); gap: 1rem; }
 .dii-resource { display: block; margin-block: .35rem; text-align: left; white-space: normal; overflow-wrap: anywhere; }
 .dii-paths, #dii-map { overflow-wrap: anywhere; }
+.dii-note { margin-top: .9rem; border-top: 1px solid var(--bd); padding-top: .7rem; }
+.dii-note textarea { width: 100%; box-sizing: border-box; resize: vertical; font: inherit; padding: .5rem;
+  color: var(--tx); background: var(--sf); border: 1px solid var(--bd); border-radius: 8px; }
 @media (max-width: 740px) { .dii-grid { grid-template-columns: 1fr; } }

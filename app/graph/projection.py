@@ -10,16 +10,12 @@ from .schema import Edge, Node
 
 MAX_REBUILD_ROWS = 5000
 
+# Only observed resources and their evidence relationships are published to Relate today. The other labels in
+# ``schema.Node`` are reserved: nothing writes their events yet, so projecting them would make verification report
+# rows the worker never builds. Add an entry here together with the code that enqueues its event.
 ENTITIES = {
     Event.OBSERVATION_CHANGED: (models.GraphObservedResource, Node.RESOURCE,
                                ("account_id", "workspace_id", "provider", "region", "type", "identifier")),
-    Event.RESOURCE_CHANGED: (models.Resource, Node.RESOURCE, ("account_id", "workspace_id", "provider", "region", "type")),
-    Event.RESOURCE_REMOVED: (models.Resource, Node.RESOURCE, ("account_id", "workspace_id", "provider", "region", "type")),
-    Event.PLAN_CHANGED: (models.Plan, Node.PLAN, ("account_id", "workspace_id", "status")),
-    Event.APPROVAL_CHANGED: (models.PlanApproval, Node.APPROVAL, ("plan_id",)),
-    Event.EXECUTION_CHANGED: (models.Job, Node.EXECUTION, ("plan_id", "status")),
-    Event.AUTOMATION_CHANGED: (models.Automation, Node.AUTOMATION, ("account_id", "workspace_id")),
-    Event.AUTOMATION_RUN_CHANGED: (models.AutomationRun, Node.AUTOMATION_RUN, ("automation_id", "status")),
 }
 
 
@@ -80,24 +76,18 @@ def project(db, connection, event):
 
 
 def _canonical(db, organization):
-    sources = [
-        (models.Workspace, Node.WORKSPACE, ("is_production",)),
-        (models.CloudAccount, Node.ACCOUNT, ("provider", "region", "workspace_id")),
-        *dict.fromkeys(ENTITIES.values()),
-    ]
-    nodes = [(Node.ORGANIZATION, organization, ())]
-    remaining = MAX_REBUILD_ROWS - len(nodes)
-    for model, label, fields in sources:
-        rows = db.scalars(_scope(db, model, organization.id).order_by(model.id).limit(remaining + 1)).all()
-        remaining -= len(rows)
-        if remaining < 0:
-            raise ValueError("Projection exceeds rebuild capacity")
-        nodes.extend((label, row, fields) for row in rows)
+    """The records the worker actually projects: observations and their relationship evidence."""
+    _, label, fields = ENTITIES[Event.OBSERVATION_CHANGED]
+    resources = db.scalars(_scope(db, models.GraphObservedResource, organization.id)
+                           .order_by(models.GraphObservedResource.id).limit(MAX_REBUILD_ROWS + 1)).all()
+    if len(resources) > MAX_REBUILD_ROWS:
+        raise ValueError("Projection exceeds rebuild capacity")
+    remaining = MAX_REBUILD_ROWS - len(resources)
     relationships = db.scalars(_scope(db, models.GraphRelationship, organization.id)
                                .order_by(models.GraphRelationship.id).limit(remaining + 1)).all()
     if len(relationships) > remaining:
         raise ValueError("Projection exceeds rebuild capacity")
-    return nodes, relationships
+    return [(label, row, fields) for row in resources], relationships
 
 
 def rebuild(db, connection, organization):

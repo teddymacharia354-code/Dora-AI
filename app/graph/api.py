@@ -3,6 +3,7 @@
 import os
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -17,8 +18,12 @@ from .discovery import ingest
 router = APIRouter(prefix="/api/dii")
 
 
+class NoteIn(BaseModel):
+    note: str = Field(min_length=1, max_length=1000)
+
+
 @router.post("/accounts/{account_id}/discover")
-def discover(account_id: int, region: str = Query(min_length=1, max_length=40),
+def discover(account_id: int, region: str = Query(default="", max_length=40),
              workspace_id: int | None = Query(default=None, gt=0),
              user: models.User = Depends(current_user), db: Session = Depends(get_db)):
     if not os.environ.get("DORA_GRAPH_ROOT"):
@@ -35,12 +40,20 @@ def discover(account_id: int, region: str = Query(min_length=1, max_length=40),
     native_account = account.provider_account_id
     if not credential_token or not native_account:
         raise HTTPException(422, "Cloud account must be verified before discovery")
-    try:
-        region = normalize_region(account.provider, region)
-    except ValueError as exc:
-        raise HTTPException(422, "Invalid cloud region") from exc
+    if account.provider == "aws":
+        try:
+            region = normalize_region("aws", region)
+        except ValueError as exc:
+            raise HTTPException(422, "Discovery for an AWS account needs a valid region") from exc
+    elif region:
+        try:
+            region = normalize_region(account.provider, region)
+        except ValueError as exc:
+            raise HTTPException(422, "Invalid cloud region") from exc
     try:
         result = adapter(decrypt_json(credential_token), region, native_account)
+    except ValueError:
+        raise HTTPException(409, "The cloud account identity changed; reconnect it before discovering") from None
     except Exception:
         raise HTTPException(502, "Cloud inventory could not be read") from None
     lock = select(models.CloudAccount).where(models.CloudAccount.id == account_id).with_for_update()
@@ -87,7 +100,7 @@ def change_impact(plan_id: int, workspace_id: int | None = Query(default=None, g
 
 
 @router.put("/accounts/{account_id}/resources/{key}/note")
-def resource_note(account_id: int, key: str, body: dict, workspace_id: int | None = Query(default=None, gt=0),
+def resource_note(account_id: int, key: str, body: NoteIn, workspace_id: int | None = Query(default=None, gt=0),
                   user: models.User = Depends(current_user), db: Session = Depends(get_db)):
     from ..memory import remember
     from .queries import observations
@@ -96,13 +109,14 @@ def resource_note(account_id: int, key: str, body: dict, workspace_id: int | Non
     if len(key) != 64 or db.scalar(observations(account)
                                   .filter_by(graph_key=key)) is None:
         raise HTTPException(404, "Resource is unavailable")
-    note = body.get("note")
-    if not isinstance(note, str) or not 1 <= len(note.strip()) <= 1000:
+    note = body.note.strip()
+    if not note:
         raise HTTPException(422, "A note must contain 1 to 1000 characters")
     try:
-        return remember(db, user, None, "resource_note", f"resource:{key}", note, resource=True)
+        saved = remember(db, user, None, "resource_note", f"resource:{key}", note, resource=True)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
+    return {**saved, "note": note}
 
 
 @router.get("/accounts/{account_id}/resources/{key}/note")

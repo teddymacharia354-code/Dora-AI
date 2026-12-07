@@ -25,7 +25,7 @@ def azure(credentials, region, expected_account):
     result = Observation(subscription)
     groups = {}
     for group in _rows(result, "resource-group", lambda: azure_cloud._rm(credentials).resource_groups.list()):
-        resource = Resource(group.location, "resource-group", group.id)
+        resource = Resource(group.location or "global", "resource-group", group.id)
         groups[group.id.lower()] = resource
         result.resources.add(resource)
     services = {
@@ -34,7 +34,7 @@ def azure(credentials, region, expected_account):
     }
     for kind, fetch in services.items():
         for row in _rows(result, kind, fetch):
-            resource = Resource(row.location, kind, row.id)
+            resource = Resource(row.location or "global", kind, row.id)
             result.resources.add(resource)
             group_id = row.id.lower().split("/providers/", 1)[0]
             if group_id in groups:
@@ -45,7 +45,7 @@ def azure(credentials, region, expected_account):
 def _gcp_instances(credentials, project):
     pages = gcp_cloud._ic(credentials).aggregated_list(project=project, timeout=10, retry=None)
     for zone, scoped in islice(pages, MAX_ROWS):
-        for row in scoped.instances:
+        for row in scoped.instances or []:
             yield zone.rsplit("/", 1)[-1], row
 
 
@@ -61,7 +61,7 @@ def gcp(credentials, region, expected_account):
         result.relationships.add(Relationship(resource, parent, Edge.ATTACHED_TO, "project"))
     buckets = lambda: gcp_cloud._storage(credentials).list_buckets(max_results=MAX_ROWS, timeout=10, retry=None)
     for bucket in _rows(result, "bucket", buckets):
-        resource = Resource(bucket.location.lower(), "bucket", bucket.name)
+        resource = Resource((bucket.location or "global").lower(), "bucket", bucket.name)
         result.resources.update((resource, parent))
         result.relationships.add(Relationship(resource, parent, Edge.ATTACHED_TO, "project"))
     return result
