@@ -121,6 +121,7 @@ def purge_closed(db, store, org_id):
     db.execute(delete(models.GraphProjectionState).where(models.GraphProjectionState.org_id == org_id))
     db.execute(delete(models.GraphOutbox).where(models.GraphOutbox.org_id == org_id))
 
+
 def prune_done(db, older_than_days=RETENTION_DAYS):
     """Delete processed outbox references in bounded batches.
 

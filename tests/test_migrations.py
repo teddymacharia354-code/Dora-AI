@@ -104,6 +104,13 @@ def test_0013_observation_provider_scope_and_downgrade(tmp_path):
     try:
         columns = {row[1] for row in con.execute("PRAGMA table_info(graph_observed_resources)")}
         assert "native_account_key" not in columns
+        _insert(con, "cloud_accounts", {"id": 1, "org_id": 1, "provider": "aws", "name": "AWS",
+                                        "provider_account_id": "123456789012", "status": "active"})
+        _insert(con, "graph_observed_resources", {"id": 1, "org_id": 1, "account_id": 1, "workspace_id": None,
+                                                   "graph_key": "a" * 64, "identity": "b" * 64, "provider": "aws",
+                                                   "region": "us-east-1", "type": "vpc", "identifier": "vpc-1",
+                                                   "observed_at": "2026-11-01 10:00:00"})
+        con.commit()
     finally:
         con.close()
 
@@ -113,6 +120,9 @@ def test_0013_observation_provider_scope_and_downgrade(tmp_path):
     try:
         columns = {row[1] for row in con.execute("PRAGMA table_info(graph_observed_resources)")}
         assert "native_account_key" in columns
+        from app.graph.identity import native_account_key
+        assert con.execute("select native_account_key from graph_observed_resources where id=1").fetchone()[0] \
+            == native_account_key("aws", "123456789012")
     finally:
         con.close()
 

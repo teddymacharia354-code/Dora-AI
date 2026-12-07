@@ -25,7 +25,7 @@ SOURCES = (
     ("ec2", "describe_instances", "Reservations.Instances", "instance", "InstanceId",
      (("VpcId", "vpc"), ("SubnetId", "subnet"), ("SecurityGroups.GroupId", "security-group"))),
     ("elbv2", "describe_load_balancers", "LoadBalancers", "load-balancer", "LoadBalancerArn",
-     (("VpcId", "vpc"), ("SecurityGroups", "security-group"))),
+     (("VpcId", "vpc"), ("SecurityGroups.GroupId", "security-group"))),
     ("elbv2", "describe_target_groups", "TargetGroups", "target-group", "TargetGroupArn",
      (("VpcId", "vpc"), ("LoadBalancerArns", "load-balancer"))),
     ("autoscaling", "describe_auto_scaling_groups", "AutoScalingGroups", "autoscaling-group", "AutoScalingGroupARN",
