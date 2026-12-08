@@ -11,7 +11,8 @@ import uuid
 from datetime import timedelta
 from sqlalchemy import and_, or_, select, update
 from .config import settings
-from .db import SessionLocal
+from .db import SessionLocal, require_schema
+from .health import mark_healthy
 from . import channels
 from .executor import run_job
 from .models import Job, Plan, audit, now
@@ -30,6 +31,8 @@ def _claimable(t):
 
 def claim(db, worker_id: str = WORKER_ID, lease: int = LEASE_SECONDS):
     """Atomically claim one job. Returns job id or None."""
+    if settings.infra_execution_paused:
+        return None
     t = now()
     ids = db.execute(select(Job.id).where(_claimable(t)).order_by(Job.id).limit(5)).scalars().all()
     for jid in ids:
@@ -46,12 +49,19 @@ def _heartbeat(jid, stop, lost):
     db = SessionLocal()
     try:
         while not stop.wait(HEARTBEAT_SECONDS):
-            r = db.execute(update(Job).where(Job.id == jid, Job.locked_by == WORKER_ID, Job.status == "running")
-                           .values(locked_until=now() + timedelta(seconds=LEASE_SECONDS)))
+            t = now()
+            r = db.execute(update(Job).where(Job.id == jid, Job.locked_by == WORKER_ID, Job.status == "running",
+                                            Job.locked_until > t)
+                           .values(locked_until=t + timedelta(seconds=LEASE_SECONDS)))
             db.commit()
             if r.rowcount != 1:
                 lost.set()
                 return
+            if settings.production:
+                mark_healthy("worker")
+    except Exception as exc:
+        lost.set()
+        print(f"[worker] lease renewal failed for job {jid}: {type(exc).__name__}", flush=True)
     finally:
         db.close()
 
@@ -110,16 +120,25 @@ def process(jid):
 
 def main():
     settings.validate()
+    if settings.production:
+        try:
+            require_schema()
+        except Exception:
+            raise RuntimeError("Worker requires reachable PostgreSQL at this release's schema revision") from None
     for sig in (signal.SIGTERM, signal.SIGINT):
         signal.signal(sig, lambda *_: _stop.set())
-    for fn in (channels.inbox_loop, channels.notify_loop):
-        threading.Thread(target=fn, args=(_stop,), daemon=True).start()
+    background = [threading.Thread(target=fn, args=(_stop,), daemon=True)
+                  for fn in (channels.inbox_loop, channels.notify_loop)]
     # Automations have their own durable queue and scheduler; they never run inside a chat request.
     from .automation_engine import loop as automation_loop
-    threading.Thread(target=automation_loop, args=(_stop, f"{WORKER_ID}-automation"), daemon=True).start()
+    background.append(threading.Thread(target=automation_loop, args=(_stop, f"{WORKER_ID}-automation"), daemon=True))
+    for thread in background:
+        thread.start()
     print(f"[worker {WORKER_ID}] started (lease={LEASE_SECONDS}s poll={POLL_SECONDS}s)", flush=True)
     last_purge = 0.0
     while not _stop.is_set():
+        if any(not thread.is_alive() for thread in background):
+            raise RuntimeError("A worker background loop exited")
         import time as _time
         if _time.time() - last_purge > 300:  # deletion lifecycle (spec PART 13.C): enforce the retention window
             last_purge = _time.time()
@@ -130,15 +149,17 @@ def main():
                 if n:
                     print(f"[worker] deleted {n} account(s) whose deletion period ended", flush=True)
             except Exception as e:
-                print(f"[worker] deletion purge error: {type(e).__name__}: {e}", flush=True)
+                print(f"[worker] deletion purge error: {type(e).__name__}", flush=True)
                 pdb.rollback()
             finally:
                 pdb.close()
         db = SessionLocal()
         try:
             jid = claim(db)
+            if settings.production:
+                mark_healthy("worker")
         except Exception as e:  # DB hiccup: back off, keep running
-            print(f"[worker] claim error: {e}", flush=True)
+            print(f"[worker] claim error: {type(e).__name__}", flush=True)
             jid = None
         finally:
             db.close()
@@ -149,7 +170,9 @@ def main():
         try:
             process(jid)
         except Exception as e:
-            print(f"[worker] job {jid} crashed: {e}", flush=True)
+            print(f"[worker] job {jid} crashed: {type(e).__name__}", flush=True)
+    for thread in background:
+        thread.join(timeout=10)
     print("[worker] stopped", flush=True)
 
 

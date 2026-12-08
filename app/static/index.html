@@ -583,7 +583,19 @@ const langName=(c)=>{try{const ui=window.DoraI18n?window.DoraI18n.lang():"en";re
 // when window.DoraI18n already exists would skip the wait and render raw keys.
 function i18nReady(ms=2500){const mod=window.DoraI18n?Promise.resolve():new Promise(r=>window.addEventListener("dora:i18n-ready",r,{once:true}));
  return Promise.race([mod.then(()=>window.DoraI18n.ready()).catch(()=>{}),new Promise(r=>setTimeout(r,ms))])}
-function applyI18n(root=document){root.querySelectorAll("[data-i18n]").forEach(e=>e.textContent=tr(e.dataset.i18n));root.querySelectorAll("[data-i18n-ph]").forEach(e=>e.placeholder=tr(e.dataset.i18nPh));root.querySelectorAll("[data-i18n-al]").forEach(e=>e.setAttribute("aria-label",tr(e.getAttribute("aria-pressed")==="true"?"login.hide_password":e.dataset.i18nAl)));document.documentElement.lang=window.DoraI18n?DoraI18n.lang():"en"}
+function passwordLabel(shown){
+ const key=shown?"login.hide_password":"login.show_password", value=tr(key);
+ return value===key?(shown?"Hide password":"Show password"):value;
+}
+function applyI18n(root=document){
+ root.querySelectorAll("[data-i18n]").forEach(e=>e.textContent=tr(e.dataset.i18n));
+ root.querySelectorAll("[data-i18n-ph]").forEach(e=>e.placeholder=tr(e.dataset.i18nPh));
+ root.querySelectorAll("[data-i18n-al]").forEach(e=>{
+  const label=e.classList.contains("eye")?passwordLabel(e.getAttribute("aria-pressed")==="true"):tr(e.dataset.i18nAl);
+  e.setAttribute("aria-label",label);
+ });
+ document.documentElement.lang=window.DoraI18n?DoraI18n.lang():"en";
+}
 function toast(m,ms=3500){const t=$("#toast");t.textContent=m;t.classList.remove("hide");clearTimeout(toast.h);toast.h=setTimeout(()=>t.classList.add("hide"),ms)}
 const ago=i=>{if(!i)return"";if(window.DoraI18n)return DoraI18n.ago(i);const s=(Date.now()-new Date(i))/1000;return s<45?"now":s<3600?Math.round(s/60)+"m ago":s<86400?Math.round(s/3600)+"h ago":Math.round(s/86400)+"d ago"};
 function fmt(t){let h=esc(t);h=h.replace(/\*\*([^*\n]+)\*\*/g,"<b>$1</b>").replace(/`([^`\n]+)`/g,"<code>$1</code>").replace(/(https?:\/\/[^\s<)]+)/g,'<a href="$1" target="_blank" rel="noopener noreferrer">$1</a>');return h}
@@ -633,10 +645,10 @@ $("#bemail").onclick=()=>showEmail(false);$("#signin").onclick=()=>showEmail(fal
 $$("#emailbox .eye").forEach(b=>{const f=$("#"+b.dataset.for);
  b.addEventListener("pointerdown",e=>{if(document.activeElement===f)e.preventDefault()}); // keep the keyboard open on mobile
  b.addEventListener("click",()=>{const show=f.type==="password",s0=f.selectionStart,s1=f.selectionEnd,had=document.activeElement===f||b.dataset.f==="1";
-  f.type=show?"text":"password";b.setAttribute("aria-pressed",String(show));b.setAttribute("aria-label",tr(show?"login.hide_password":"login.show_password"));
+  f.type=show?"text":"password";b.setAttribute("aria-pressed",String(show));b.setAttribute("aria-label",passwordLabel(show));
   if(had){f.focus();try{f.setSelectionRange(s0,s1)}catch{}}});
  f.addEventListener("focus",()=>b.dataset.f="1");f.addEventListener("blur",()=>setTimeout(()=>b.dataset.f="",0))});
-function resetPwVisibility(){$$("#emailbox .eye").forEach(b=>{const f=$("#"+b.dataset.for);f.type="password";b.setAttribute("aria-pressed","false");b.setAttribute("aria-label",tr("login.show_password"))})}
+function resetPwVisibility(){$$("#emailbox .eye").forEach(b=>{const f=$("#"+b.dataset.for);f.type="password";b.setAttribute("aria-pressed","false");b.setAttribute("aria-label",passwordLabel(false))})}
 ["em","pw","pw2","org"].forEach(id=>$("#"+id).addEventListener("input",()=>{if($("#"+id).getAttribute("aria-invalid")){$("#"+id).removeAttribute("aria-invalid");lerr("")}}));
 // Client-side checks match the server's (app/authcore.py); the server re-checks everything.
 function validateAuth(em,pw,pw2){

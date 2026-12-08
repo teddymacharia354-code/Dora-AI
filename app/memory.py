@@ -42,7 +42,7 @@ def maybe_summarize(db, conv, summarizer=None):
             return False  # summaries are produced in the browser (Firebase AI Logic); see pending_fold()
         new = summarizer(conv.summary or "", [(m.role, m.content) for m in rows])
     except Exception as e:
-        print(f"[memory] summary failed for chat {conv.id}: {type(e).__name__}: {e}", flush=True)
+        print(f"[memory] summary failed for chat {conv.id}: {type(e).__name__}", flush=True)
         return False
     if new:
         conv.summary, conv.summary_through = new, fold[-1]

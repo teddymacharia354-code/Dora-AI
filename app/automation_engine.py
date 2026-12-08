@@ -23,8 +23,8 @@ from types import SimpleNamespace
 
 from sqlalchemy import and_, func, or_, select, update
 
-from . import (automation_ai, automation_spec, aws, azure_cloud, cloudauth, gcp_cloud, leastprivilege, models,
-               permissions, tfservice)
+from . import (automation_ai, automation_spec, aws, azure_cloud, bindings, cloudauth, contexts, gcp_cloud,
+               leastprivilege, models, permissions, tfservice)
 from .config import settings
 from .db import SessionLocal
 from .planning import is_expired
@@ -457,7 +457,20 @@ def _account(db, run) -> models.CloudAccount:
         raise RuntimeError("this automation's cloud account is no longer available")
     if acct.status != "active" or not acct.creds_enc:
         raise RuntimeError("this automation's cloud connection is not active; reconnect it and run again")
+    user = _run_user(db, run)
+    if acct.workspace_id not in (None, run.workspace_id) or not bindings.can_use(user, acct, run.workspace_id):
+        raise RuntimeError("The automation owner can no longer use this cloud account in its workspace.")
     return acct
+
+
+def _run_user(db, run):
+    automation = db.get(models.Automation, run.automation_id)
+    owner = db.get(models.User, automation.created_by) if automation and automation.created_by else None
+    role = contexts.role_of(db, owner, run.org_id) if owner and owner.auth_provider != "deleted" else None
+    if role is None:
+        raise RuntimeError("The automation owner is unavailable in this organization.")
+    contexts.require(db, owner, "use_cloud", org=run.org_id, workspace_id=run.workspace_id)
+    return SimpleNamespace(id=owner.id, org_id=run.org_id, role=role)
 
 
 def _safe_error(e: Exception) -> str:
@@ -477,17 +490,12 @@ def _notify_fix(db, run, acct, message: str, definition: dict):
 
 def _inspect(db, run, step, acct) -> dict:
     if step["target"] == "dii_observations":
-        from . import contexts
         from .graph.context import observed_context
 
         definition = _definition(db, run)
         if "dii_observations" not in (definition.get("scope") or {}).get("targets", []):
             raise RuntimeError("Cached infrastructure observations are outside the declared scope")
-        automation = db.get(models.Automation, run.automation_id)
-        owner = db.get(models.User, automation.created_by) if automation and automation.created_by else None
-        if owner is None or owner.org_id != run.org_id or owner.auth_provider == "deleted":
-            raise RuntimeError("The automation owner is unavailable in this scope")
-        contexts.require(db, owner, "use_cloud", org=run.org_id, workspace_id=run.workspace_id)
+        owner = _run_user(db, run)
         context = observed_context(db, owner, acct.id, run.workspace_id, limit=10)
         # Run outputs are shared in their automation scope. Keep resource identifiers out of them.
         return {"target": step["target"], "result": {"source": context["source"],
@@ -512,16 +520,12 @@ def _existing_plan(db, run):
     """The plan this run already produced, if a previous attempt created one before losing its lease."""
     if run.plan_id:
         plan = db.get(models.Plan, run.plan_id)
-        if plan:
+        if plan and plan.org_id == run.org_id:
             return plan
     rows = (db.query(models.Plan)
-            .filter(models.Plan.workspace_id == run.workspace_id)
-            .order_by(models.Plan.id.desc()).limit(50))
-    for plan in rows:
-        tf = plan.tf if isinstance(plan.tf, dict) else {}
-        if (tf.get("origin") or {}).get("run_id") == run.id:
-            return plan
-    return None
+            .filter(models.Plan.org_id == run.org_id, models.Plan.tf["origin"]["run_id"].as_integer() == run.id)
+            .order_by(models.Plan.id.desc()))
+    return rows.first()
 
 
 def _assert_scope(db, run, definition):
@@ -562,9 +566,7 @@ def _plan(db, run, step, definition, acct) -> dict:
     # A retry re-adopts the plan it already made; a new plan is only drafted from inspections inside the
     # automation's declared scope.
     _assert_scope(db, run, definition)
-    user = db.get(models.User, db.get(models.Automation, run.automation_id).created_by)
-    if not user:
-        raise RuntimeError("the person who created this automation no longer exists, so a plan cannot be attributed")
+    user = _run_user(db, run)
     region = definition.get("region") or run_region(db, run) or acct.region
     drafted = automation_ai.plan_files(step["intent"], provider=acct.provider, region=region,
                                       facts=_facts(db, run))
@@ -876,7 +878,7 @@ def loop(stop, worker_id: str = "automation-worker"):
             tick(db)
             rid = claim(db, worker_id)
         except Exception as e:
-            print(f"[automation] scheduler error: {type(e).__name__}: {e}", flush=True)
+            print(f"[automation] scheduler error: {type(e).__name__}", flush=True)
             rid = None
         finally:
             db.close()
@@ -888,6 +890,6 @@ def loop(stop, worker_id: str = "automation-worker"):
             print(f"[automation] running run {rid}", flush=True)
             execute(db, rid, worker_id)
         except Exception as e:
-            print(f"[automation] run {rid} crashed: {type(e).__name__}: {e}", flush=True)
+            print(f"[automation] run {rid} crashed: {type(e).__name__}", flush=True)
         finally:
             db.close()

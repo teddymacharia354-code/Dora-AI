@@ -6,6 +6,7 @@ says so, instead of pretending an email was delivered. The raw link is never sto
 import html
 import logging
 import smtplib
+import ssl
 from email.message import EmailMessage
 
 from .config import settings
@@ -19,7 +20,7 @@ def configured() -> bool:
 
 def send(to: str, subject: str, text: str, html_body: str | None = None) -> dict:
     if not configured():
-        log.warning("email not sent (SMTP not configured): %s", subject)
+        log.warning("email not sent (SMTP not configured)")
         return {"sent": False, "configured": False, "error": "email_not_configured"}
     msg = EmailMessage()
     msg["From"] = settings.smtp_from
@@ -29,19 +30,20 @@ def send(to: str, subject: str, text: str, html_body: str | None = None) -> dict
     if html_body:
         msg.add_alternative(html_body, subtype="html")
     try:
+        context = ssl.create_default_context()
         if settings.smtp_tls == "ssl":
-            server = smtplib.SMTP_SSL(settings.smtp_host, settings.smtp_port, timeout=20)
+            server = smtplib.SMTP_SSL(settings.smtp_host, settings.smtp_port, timeout=20, context=context)
         else:
             server = smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=20)
         with server:
             if settings.smtp_tls == "starttls":
-                server.starttls()
+                server.starttls(context=context)
             if settings.smtp_user:
                 server.login(settings.smtp_user, settings.smtp_password)
             server.send_message(msg)
         return {"sent": True, "configured": True, "error": None}
     except Exception as e:  # never leak credentials or SMTP internals to the caller
-        log.error("email delivery failed: %s: %s", type(e).__name__, str(e)[:200])
+        log.error("email delivery failed: %s", type(e).__name__)
         return {"sent": False, "configured": True, "error": "email_delivery_failed"}
 
 

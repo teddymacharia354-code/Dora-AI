@@ -2,7 +2,9 @@
 stored inventory with an empty one when a cloud read fails. Synthetic data only; S3 is stubbed in memory, no real
 bucket or object is touched and nothing is ever deleted."""
 from app import aws, models, snapshots, storage
+from app.config import settings
 from app.db import SessionLocal
+from app.security import create_token
 from tests.test_hybrid import _fake_inspect, client  # noqa: F401  (pytest fixture)
 
 
@@ -43,6 +45,37 @@ def test_list_shows_the_real_stored_snapshot_with_counts(client, monkeypatch):
     assert it["summary"]["accounts"] == 1 and it["summary"]["resources"] == 1
     # never another user's snapshot
     assert c.get("/api/hybrid/snapshots", headers=other).json()["items"] == []
+
+
+def test_same_user_cannot_restore_saved_snapshot_from_another_context(client, monkeypatch):
+    c, primary, _ = client
+    _fake_inspect(monkeypatch)
+    _memory_s3(monkeypatch)
+    saved = c.post("/api/hybrid/snapshot", json={"reason": "first"}, headers=primary)
+    assert saved.status_code == 200
+    with SessionLocal.begin() as db:
+        user = db.query(models.User).filter_by(email="a@x.com").one()
+        alternate = db.query(models.Org).filter_by(name="o2").one()
+        db.add(models.Membership(user_id=user.id, org_id=alternate.id, role="viewer"))
+        alternate_token = create_token(user.id, alternate.id)
+    other_context = {"Authorization": f"Bearer {alternate_token}"}
+    assert c.get("/api/hybrid/snapshots", headers=other_context).json()["items"] == []
+    assert c.get("/api/hybrid/snapshot/latest", headers=other_context).status_code == 404
+    assert c.get("/api/hybrid/snapshot/latest", headers=primary).status_code == 200
+
+
+def test_existing_ec2_preserves_snapshot_reference_with_s3_disabled(client, monkeypatch):
+    c, headers, _ = client
+    _fake_inspect(monkeypatch)
+    blobs = _memory_s3(monkeypatch)
+    assert c.post("/api/hybrid/snapshot", json={"reason": "first"}, headers=headers).json()["location"] == "s3"
+    monkeypatch.setattr(settings, "existing_database_role", "dora_runtime")
+    monkeypatch.setattr(storage, "enabled", lambda: False)
+    response = c.post("/api/hybrid/snapshot", json={"reason": "manual"}, headers=headers)
+    assert response.json()["store_error"] == "snapshot_recovery_required"
+    with SessionLocal() as db:
+        row = db.query(models.WorkspaceSnapshot).one()
+        assert row.location == "s3" and row.s3_key in blobs
 
 
 def test_unreadable_s3_object_is_listed_with_its_error_not_hidden(client, monkeypatch):

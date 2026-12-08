@@ -255,6 +255,51 @@ def test_oauth_state_token_cannot_be_used_as_session(client):
     assert client.get("/api/me", headers={"Authorization": f"Bearer {st}"}).status_code == 401
 
 
+def test_removed_membership_overrides_primary_org_for_old_and_new_tokens(client):
+    token = _reg(client).json()["token"]
+    with SessionLocal.begin() as db:
+        u = db.query(models.User).filter_by(email="judge@example.com").one()
+        membership = db.query(models.Membership).filter_by(user_id=u.id, org_id=u.org_id).one()
+        membership.status = "removed"
+        old = jwt.encode({"sub": str(u.id), "exp": int(time.time()) + 60}, settings.jwt_secret, algorithm="HS256")
+    for candidate in (old, token):
+        response = client.get("/api/me", headers={"Authorization": f"Bearer {candidate}"})
+        assert response.status_code == 401
+        assert _code(response) == "context_forbidden"
+
+
+def test_plan_endpoints_require_workspace_visibility(client):
+    owner_token = _reg(client).json()["token"]
+    _reg(client, email="outside@example.com")
+    from app.security import create_token
+    with SessionLocal.begin() as db:
+        owner = db.query(models.User).filter_by(email="judge@example.com").one()
+        viewer = db.query(models.User).filter_by(email="outside@example.com").one()
+        workspace = models.Workspace(org_id=owner.org_id, name="Private", slug="private")
+        account = models.CloudAccount(org_id=owner.org_id, name="Synthetic", provider="aws", region="us-east-1")
+        db.add_all([workspace, account, models.Membership(user_id=viewer.id, org_id=owner.org_id, role="viewer")])
+        db.flush()
+        db.add(models.WorkspaceMember(workspace_id=workspace.id, user_id=owner.id, role="lead"))
+        state = models.TfWorkspace(id=workspace.id + 100, org_id=owner.org_id, account_id=account.id,
+                                   name="private-state", files={})
+        plan = models.Plan(org_id=owner.org_id, account_id=account.id, workspace_id=state.id,
+                           created_by=owner.id, title="Synthetic plan", actions=[], plan_hash="synthetic",
+                           kind="terraform", tf={"organization_workspace_id": workspace.id})
+        db.add_all([state, plan])
+        db.flush()
+        pid, wid, viewer_token = plan.id, state.id, create_token(viewer.id, owner.org_id)
+    owner_headers = {"Authorization": f"Bearer {owner_token}"}
+    viewer_headers = {"Authorization": f"Bearer {viewer_token}"}
+    assert client.get(f"/api/plans/{pid}/view", headers=owner_headers).status_code == 200
+    assert client.get("/api/plans", headers=viewer_headers).json() == []
+    for suffix in ("", "/view", "/requirements", "/job"):
+        assert client.get(f"/api/plans/{pid}{suffix}", headers=viewer_headers).status_code == 404
+    assert client.post(f"/api/plans/{pid}/approve", headers=viewer_headers,
+                       json={"plan_hash": "synthetic"}).status_code == 404
+    assert client.get("/api/projects", headers=viewer_headers).json() == []
+    assert client.get(f"/api/projects/{wid}/state", headers=viewer_headers).status_code == 404
+
+
 def test_unhandled_error_is_generic_and_logged(caplog):
     from fastapi import APIRouter
 

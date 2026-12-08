@@ -21,8 +21,8 @@ Fix:
   `{"detail": {"code": ..., "message": ..., "field": ...}}`.
 - `app/errors.py` replaces FastAPI's raw validation list everywhere with
   `{"code": "validation_failed", "message": ..., "fields": [...]}` (field names only, never input values), and turns
-  unhandled exceptions into a 500 `server_error` with a `request_id` (the traceback is logged server-side with the
-  same id) and database outages into 503 `service_unavailable`.
+  unhandled exceptions into a 500 `server_error` with a `request_id` and database outages into 503
+  `service_unavailable`. Development logs the traceback. Production logs the request ID and exception class.
 - The browser never displays a raw response body. It translates `code` (locale keys `auth.*`, `req.*`) and falls
   back to a generic message by HTTP status. `PW_MIN`/`PW_MAX` in `index.html` match the server (a test checks this).
 

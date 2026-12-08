@@ -15,6 +15,7 @@ from sqlalchemy import or_, select, update
 import io
 import tarfile
 from . import bindings, leastprivilege, permissions, plandiff, pricing, storage, tfpolicy
+from .config import settings
 from .db import SessionLocal
 from .models import CloudAccount, Job, Memory, Plan, Resource, TfArtifact, TfWorkspace, audit, now
 from .planning import config_hash, plan_digest
@@ -44,7 +45,7 @@ def provider_env(acct, creds, workdir, region=None):
     if acct.provider == "aws":
         rg = region or creds.get("region", "us-east-1")
         env.update(AWS_ACCESS_KEY_ID=creds["access_key_id"], AWS_SECRET_ACCESS_KEY=creds["secret_access_key"],
-                   AWS_REGION=rg, AWS_DEFAULT_REGION=rg)
+                   AWS_REGION=rg, AWS_DEFAULT_REGION=rg, AWS_EC2_METADATA_DISABLED="true")
         if creds.get("session_token"):
             env["AWS_SESSION_TOKEN"] = creds["session_token"]
         secrets = [creds["secret_access_key"], creds.get("session_token", "")]
@@ -109,7 +110,7 @@ def _save_state(db, ws_id, path, last_hash):
         from . import statebackup
         statebackup.backup(db, ws, "apply")
     except Exception as e:
-        print(f"[tf] state backup failed for workspace {ws_id}: {type(e).__name__}: {e}", flush=True)
+        print(f"[tf] state backup failed for workspace {ws_id}: {type(e).__name__}", flush=True)
     return h
 
 
@@ -292,6 +293,8 @@ def _block(db, job, plan, acct, creds, text, perms=None):
 
 # ---------- entry ----------
 def run_tf_job(job_id, lease_lost):
+    if settings.infra_execution_paused:
+        raise RuntimeError("OpenTofu is paused on this deployment.")
     db, workdir, ws_id = SessionLocal(), None, None
     try:
         job = db.get(Job, job_id)
@@ -459,10 +462,10 @@ def _do_plan(db, job, plan, workdir, lease_lost):
 
 
 def _do_apply(db, job, plan, workdir, lease_lost):
+    from .approvals import require_execution_approval
+    require_execution_approval(db, plan)
     ws, acct, art, env, secrets, assets, creds = _setup(db, job, plan, workdir)
     tf = plan.tf or {}
-    if not plan.approved_hash or plan_digest(plan) != plan.approved_hash:
-        raise RuntimeError("plan content does not match approved digest; aborting")
     if art.plan_key:
         plan_bytes = decrypt_bytes(storage.get(art.plan_key).decode())
     elif art.plan_enc:
@@ -634,4 +637,4 @@ def _record_success(db, plan, acct, ws, mode, outs, workdir, env, secrets):
         db.commit()
     except Exception as e:  # never fail a successful deploy because bookkeeping failed
         db.rollback()
-        print(f"[tf] bookkeeping failed for plan {plan.id}: {type(e).__name__}: {e}", flush=True)
+        print(f"[tf] bookkeeping failed for plan {plan.id}: {type(e).__name__}", flush=True)

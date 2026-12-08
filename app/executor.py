@@ -2,11 +2,10 @@
 catalog is idempotent, and progress (verified actions) is committed after each step."""
 import threading
 import time
-import traceback
+from . import approvals, bindings
 from .db import SessionLocal
 from .models import Job, Plan, CloudAccount, audit, now
 from .security import decrypt_json
-from .planning import plan_digest
 from .actions import validate_actions, run_action, verify_action
 
 
@@ -33,11 +32,9 @@ def run_job(job_id: int, lease_lost: threading.Event | None = None):
         db.commit()
 
         # ---- preflight: never run anything that differs from what was approved ----
-        if not plan.approved_hash or plan_digest(plan) != plan.approved_hash:
-            raise RuntimeError("plan content does not match approved hash; aborting")
+        approvals.require_execution_approval(db, plan)
         acct = db.get(CloudAccount, plan.account_id)
-        if not acct or acct.org_id != plan.org_id or acct.status != "active" or not acct.creds_enc:
-            raise RuntimeError("cloud account is not active")
+        bindings.assert_plan_binding(db, plan, acct)
         actions = validate_actions(plan.actions, acct.provider)
         from . import cloudauth
         creds = cloudauth.resolve(acct.provider, decrypt_json(acct.creds_enc))
@@ -115,7 +112,7 @@ def run_job(job_id: int, lease_lost: threading.Event | None = None):
             job.log = [*job.log, {"t": now().isoformat(), "level": "error", "msg": f"Aborted: {e}"}]
             audit(db, plan.org_id, plan.approved_by, "job.aborted", plan_id=plan.id, error=str(e))
             db.commit()
-        except Exception:
-            traceback.print_exc()
+        except Exception as exc:
+            print(f"[worker] failed to record job {job_id} failure: {type(exc).__name__}", flush=True)
     finally:
         db.close()

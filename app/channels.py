@@ -3,12 +3,11 @@ Identity model: a chat identity must be LINKED to a Dora user (one-time code iss
 permissions (org, role) come from that user. Approvals over chat are off by default (org setting), admin-only,
 non-destructive plans only, and bound to the plan digest the user was shown."""
 import json
-import traceback
 from datetime import timedelta
 import requests
 from sqlalchemy import and_, or_, select, update
 from sqlalchemy.exc import IntegrityError
-from . import approvals, models, permissions
+from . import approvals, contexts, models, permissions
 from .chanutil import LIMITS, hash_code, parse_command, split_text
 from .config import settings
 from .db import SessionLocal
@@ -114,8 +113,8 @@ def process_inbox(iid):
         except Exception as e:
             db.rollback()
             row = db.get(models.ChannelInbox, iid)
-            row.status, row.error = "failed", f"{type(e).__name__}: {str(e)[:300]}"
-            traceback.print_exc()
+            row.status, row.error = "failed", type(e).__name__
+            print(f"[inbox] message {iid} failed: {type(e).__name__}", flush=True)
             try:
                 send(row.channel, (row.meta or {}).get("target"), "Sorry, something went wrong handling that. Please try again.")
             except Exception:
@@ -131,7 +130,7 @@ def inbox_loop(stop):
         try:
             iid = claim_inbox(db)
         except Exception as e:
-            print(f"[inbox] claim error: {e}", flush=True)
+            print(f"[inbox] claim error: {type(e).__name__}", flush=True)
             iid = None
         finally:
             db.close()
@@ -175,7 +174,8 @@ def format_plan(p, can_approve_here: bool) -> str:
 
 def _can_approve_here(db, user, p) -> bool:
     org = db.get(models.Org, user.org_id)
-    return bool(org.chat_approvals and user.role == "admin" and not p.needs_confirm)
+    return bool(org and org.chat_approvals and contexts.role_of(db, user, org.id) in ("admin", "owner")
+                and not p.needs_confirm and contexts.can_approve(db, user, p)[0])
 
 
 def _do_link(db, row, args, reply):
@@ -198,13 +198,15 @@ def _do_link(db, row, args, reply):
 
 def _plan_status(db, user, pid):
     p = db.get(models.Plan, pid)
-    if not p or p.org_id != user.org_id:
+    if not contexts.can_see_plan(db, user, p):
         return "Plan not found."
     out = [f"Plan #{p.id} {p.title}: {p.status}"]
     j = db.query(models.Job).filter_by(plan_id=p.id).order_by(models.Job.id.desc()).first()
     if j:
         out.append(f"Job #{j.id}: {j.status}")
-        out += [f"{'PASS' if v.get('verified') else 'FAIL'} {v['type']}: {v['detail'][:160]}" for v in (j.verification or [])[:6]]
+        if contexts.can_see_plan_logs(db, user, p):
+            out += [f"{'PASS' if v.get('verified') else 'FAIL'} {v['type']}: {v['detail'][:160]}"
+                    for v in (j.verification or [])[:6]]
     return "\n".join(out)
 
 
@@ -219,6 +221,8 @@ def handle(db, row):
             return _do_link(db, row, args, reply)
         return reply(HELP_UNLINKED)
     user = db.get(models.User, link.user_id)
+    if not user or user.org_id != link.org_id or contexts.role_of(db, user, link.org_id) is None:
+        return reply("This chat link can no longer access its organization. Open Dora to manage the link.")
     if cmd == "help" or cmd == "start":
         return reply(HELP)
     if cmd == "link":
@@ -234,7 +238,8 @@ def handle(db, row):
         return reply("Started a new conversation.")
     if cmd == "plans":
         ps = db.query(models.Plan).filter_by(org_id=user.org_id, status="proposed").order_by(models.Plan.id.desc()).limit(5).all()
-        return reply("\n".join(f"#{p.id} {p.title} [digest {_short(p.plan_hash)}]" for p in ps) or "No plans awaiting approval.")
+        return reply("\n".join(f"#{p.id} {p.title} [digest {_short(p.plan_hash)}]"
+                               for p in ps if contexts.can_see_plan(db, user, p)) or "No plans awaiting approval.")
     if cmd == "status":
         return reply(_plan_status(db, user, int(args[0])) if args and args[0].isdigit() else "Usage: status <plan id>")
     if cmd in ("approve", "reject"):
@@ -251,7 +256,7 @@ def _approval_cmd(db, user, cmd, args, reply):
         return reply(f"Usage: {cmd} <plan id>" + (" <digest>" if cmd == "approve" else ""))
     pid = int(args[0])
     p = db.get(models.Plan, pid)
-    if not p or p.org_id != user.org_id:
+    if not contexts.can_see_plan(db, user, p):
         return reply("Plan not found.")
     try:
         if cmd == "reject":
@@ -301,11 +306,18 @@ def _terminal_text(db, p):
 def deliver(db, p):
     for link in _recipients(db, p):
         user = db.get(models.User, link.user_id)
-        text = format_plan(p, _can_approve_here(db, user, p)) if p.status == "proposed" else _terminal_text(db, p)
+        if not user or not contexts.can_see_plan(db, user, p):
+            continue
+        if p.status == "proposed":
+            text = format_plan(p, _can_approve_here(db, user, p))
+        elif contexts.can_see_plan_logs(db, user, p):
+            text = _terminal_text(db, p)
+        else:
+            text = f"Plan #{p.id} {p.title}: {p.status.upper()}"
         try:
             send(link.channel, (link.meta or {}).get("target"), text)
         except Exception as e:
-            print(f"[notify] {link.channel} to user {link.user_id} failed: {e}", flush=True)
+            print(f"[notify] {link.channel} to user {link.user_id} failed: {type(e).__name__}", flush=True)
 
 
 def notify_once():
@@ -330,4 +342,4 @@ def notify_loop(stop):
         try:
             notify_once()
         except Exception as e:
-            print(f"[notify] error: {e}", flush=True)
+            print(f"[notify] error: {type(e).__name__}", flush=True)

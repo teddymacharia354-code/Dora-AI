@@ -3,6 +3,8 @@ import os
 import re
 from urllib.parse import urlsplit
 from cryptography.fernet import Fernet
+from sqlalchemy.engine import make_url
+from sqlalchemy.exc import ArgumentError
 
 
 # Current, stable, general-use Gemini text models supported by Firebase AI Logic (Gemini Developer API), from
@@ -23,7 +25,7 @@ def _model(env: str, default: str) -> str:
     if not v:
         return default
     if v not in SUPPORTED_CLOUD_MODELS:
-        log.warning("%s=%r is not a supported Firebase AI Logic model; using %s", env, v, default)
+        log.warning("%s is not a supported Firebase AI Logic model; using %s", env, default)
         return default
     return v
 
@@ -64,6 +66,9 @@ def _secure_origin(o: str) -> bool:
 
 
 class Settings:
+    production = os.getenv("DORA_PRODUCTION", "").lower() == "true"
+    infra_execution_paused = os.getenv("DORA_INFRA_EXECUTION_PAUSED", "").lower() == "true"
+    existing_database_role = os.getenv("DORA_EXISTING_DATABASE_ROLE", "")
     database_url = os.getenv("DATABASE_URL", "sqlite:///./dora.db")
     jwt_secret = os.getenv("JWT_SECRET", "")
     fernet_key = os.getenv("FERNET_KEY", "")
@@ -175,7 +180,46 @@ class Settings:
             out.append(self.frontend_url)
         return list(dict.fromkeys(out))
 
+    def validate_database(self):
+        if not self.production:
+            return
+        try:
+            url = make_url(self.database_url)
+        except (ArgumentError, TypeError, ValueError):
+            raise RuntimeError("DATABASE_URL is invalid") from None
+        if url.drivername not in ("postgresql", "postgresql+psycopg2") or not all(
+                (url.host, url.database, url.username, url.password)):
+            raise RuntimeError("Production DATABASE_URL must identify a PostgreSQL host, database and login")
+        if self.existing_database_role:
+            if (url.host != "db" or url.database != "dora" or url.port not in (None, 5432)
+                    or url.query):
+                raise RuntimeError("The existing-EC2 configuration requires db:5432/dora without URL overrides")
+            if url.username != self.existing_database_role:
+                raise RuntimeError("Use a dedicated Dora database role on existing EC2")
+        if url.host != "db" and url.query.get("sslmode") != "verify-full":
+            raise RuntimeError("External PostgreSQL requires sslmode=verify-full and a trusted CA")
+
     def validate(self):
+        self.validate_database()
+        if self.production:
+            if any(not _secure_origin(o) or not o.startswith("https://")
+                   for o in (self.public_url, self.frontend_url, *self.allowed_origins())):
+                raise RuntimeError("Production public, frontend and CORS origins must be exact HTTPS origins")
+            if self.dev_email_links or self.allow_terminate_unmanaged:
+                raise RuntimeError("Production requires DORA_DEV_EMAIL_LINKS and ALLOW_TERMINATE_UNMANAGED to be false")
+            if self.smtp_host and self.smtp_tls not in ("starttls", "ssl"):
+                raise RuntimeError("Production SMTP requires TLS")
+            if self.s3_bucket and self.s3_sse not in ("", "s3", "kms"):
+                raise RuntimeError("Production S3 requires server-side encryption")
+            if self.s3_bucket and self.s3_sse == "kms" and not self.s3_kms_key_id:
+                raise RuntimeError("S3_KMS_KEY_ID is required for S3_SSE=kms")
+            if self.s3_bucket and self.s3_endpoint_url and not self.s3_endpoint_url.startswith("https://"):
+                raise RuntimeError("Production S3_ENDPOINT_URL requires HTTPS")
+            if self.appcheck_enforcement == "enforced" and not (
+                    self.appcheck_recaptcha_enterprise_key or self.appcheck_recaptcha_v3_key):
+                raise RuntimeError("Firebase App Check enforcement requires a reCAPTCHA site key")
+        if self.token_ttl <= 0:
+            raise RuntimeError("TOKEN_TTL_SECONDS must be positive")
         for o in self.allowed_origins():
             if "*" in o:
                 raise RuntimeError("CORS_ALLOWED_ORIGINS must list exact origins; wildcards are not allowed")

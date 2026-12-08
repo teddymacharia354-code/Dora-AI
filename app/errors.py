@@ -15,6 +15,7 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from sqlalchemy.exc import DBAPIError, OperationalError, TimeoutError as PoolTimeout
+from .config import settings
 
 log = logging.getLogger("dora.errors")
 
@@ -37,7 +38,7 @@ async def _validation(request: Request, exc: RequestValidationError):
 async def _database(request: Request, exc: Exception):
     rid = _rid()
     log.error("database_unavailable rid=%s path=%s error=%s", rid, request.url.path, type(exc).__name__,
-              exc_info=exc)
+              exc_info=None if settings.production else exc)
     return JSONResponse(status_code=503, headers={"Retry-After": "10"},
                         content={"detail": {"code": "service_unavailable", "message": UNAVAILABLE, "request_id": rid}})
 
@@ -49,8 +50,40 @@ async def _unhandled(request: Request, exc: Exception):
                         content={"detail": {"code": "server_error", "message": SERVER_ERROR, "request_id": rid}})
 
 
+class ProductionErrors:
+    """Catch unhandled HTTP errors before the server can log a raw exception."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        started = False
+
+        async def send_response(message):
+            nonlocal started
+            if message["type"] == "http.response.start":
+                started = True
+            await send(message)
+
+        try:
+            await self.app(scope, receive, send_response)
+        except Exception as exc:
+            rid = _rid()
+            log.error("unhandled_error rid=%s error=%s", rid, type(exc).__name__)
+            if started:
+                raise RuntimeError(f"Response interrupted, request {rid}") from None
+            response = JSONResponse(status_code=500, content={"detail": {
+                "code": "server_error", "message": SERVER_ERROR, "request_id": rid}})
+            await response(scope, receive, send)
+
+
 def install(app: FastAPI) -> None:
     app.add_exception_handler(RequestValidationError, _validation)
     for exc in (OperationalError, DBAPIError, PoolTimeout):
         app.add_exception_handler(exc, _database)
-    app.add_exception_handler(Exception, _unhandled)
+    if settings.production:
+        app.add_middleware(ProductionErrors)
+    else:
+        app.add_exception_handler(Exception, _unhandled)

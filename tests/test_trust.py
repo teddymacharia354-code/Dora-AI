@@ -12,7 +12,7 @@ os.environ.setdefault("DATABASE_URL", "sqlite:///" + os.path.join(tempfile.mkdte
 
 import pytest
 
-from app import approvals, contexts, leastprivilege, models, plandiff, pricing, statebackup, windows
+from app import approvals, bindings, contexts, leastprivilege, models, plandiff, pricing, statebackup, windows
 from app.db import Base, SessionLocal, engine
 from app.planning import plan_digest
 from app.security import encrypt_bytes
@@ -163,6 +163,86 @@ def test_state_backups_restore_and_export_round_trip(db):
         statebackup.import_payload(db, workspace, {"state": {"nope": True}})
     imported = statebackup.import_payload(db, workspace, {"state": {"version": 4, "serial": 9, "resources": []}})
     assert imported["serial"] == 9
+
+
+def test_saved_tofu_plan_uses_organization_workspace_for_approval(db):
+    org, production, account, users = _world(db, production=True, users=2)
+    state = models.TfWorkspace(id=production.id + 100, org_id=org.id, account_id=account.id,
+                               name="state-workspace", files={})
+    db.add(state)
+    db.flush()
+    plan = _plan(db, org, state, account, users[0], mode="apply")
+    db.add(models.TfArtifact(plan_id=plan.id, files={}, config_hash="synthetic"))
+    db.commit()
+    assert contexts.plan_workspace_id(db, plan) is None
+    assert contexts.can_see_plan(db, users[0], plan)
+
+    plan.tf = {**plan.tf, "organization_workspace_id": production.id}
+    assert plan_digest(plan) != plan.plan_hash
+    plan.plan_hash = plan_digest(plan)
+    db.commit()
+    _policy(db, org, "production_approvals_required", 2, workspace_id=production.id)
+    assert approvals.checks(db, plan)["production"] is True
+    first = approvals.approve(db, users[0], plan.id, plan.plan_hash)
+    assert first["pending"] and first["job_id"] is None
+    assert approvals.approve(db, users[1], plan.id, plan.plan_hash)["job_id"]
+
+
+def test_worker_binding_uses_active_membership_and_organization_workspace(db):
+    org, workspace, account, users = _world(db)
+    user = users[0]
+    personal = models.Org(name="Other context")
+    db.add(personal)
+    db.flush()
+    user.org_id = personal.id
+    account.workspace_id = workspace.id
+    state = models.TfWorkspace(id=workspace.id + 100, org_id=org.id, account_id=account.id,
+                               name="state-workspace", files={})
+    db.add_all([state, models.WorkspaceMember(workspace_id=workspace.id, user_id=user.id, role="lead")])
+    db.flush()
+    plan = _plan(db, org, state, account, user, organization_workspace_id=workspace.id)
+    bindings.assert_plan_binding(db, plan, account)
+    member = db.query(models.Membership).filter_by(org_id=org.id, user_id=user.id).one()
+    member.status = "removed"
+    db.commit()
+    with pytest.raises(bindings.BindingError, match="no longer in the organization"):
+        bindings.assert_plan_binding(db, plan, account)
+
+
+def test_paused_deployment_refuses_even_authorized_approval(db, monkeypatch):
+    org, workspace, account, users = _world(db)
+    plan = _plan(db, org, workspace, account, users[0])
+    assert contexts.can_approve(db, users[0], plan)[0]
+    monkeypatch.setattr(approvals.settings, "infra_execution_paused", True)
+    with pytest.raises(approvals.ApprovalError) as failure:
+        approvals.approve(db, users[0], plan.id, plan.plan_hash)
+    assert failure.value.status == 503
+    assert plan.status == "proposed"
+    assert db.query(models.PlanApproval).count() == 0
+    assert db.query(models.Job).count() == 0
+
+
+def test_execution_approval_stops_after_quorum_lost_or_org_block(db):
+    org, workspace, account, users = _world(db, production=True, users=2)
+    owner, admin = users
+    db.add(models.WorkspaceMember(workspace_id=workspace.id, user_id=owner.id, role="lead"))
+    _policy(db, org, "production_approvals_required", 2)
+    _policy(db, org, "production_approvals_required", 1, workspace_id=workspace.id)
+    plan = _plan(db, org, workspace, account, owner, mode="apply")
+    assert approvals.approve(db, owner, plan.id, plan.plan_hash)["pending"]
+    assert approvals.approve(db, admin, plan.id, plan.plan_hash)["job_id"]
+    approvals.require_execution_approval(db, plan)
+
+    member = db.query(models.Membership).filter_by(org_id=org.id, user_id=owner.id).one()
+    member.status = "removed"
+    db.commit()
+    with pytest.raises(RuntimeError, match="approval requirements"):
+        approvals.require_execution_approval(db, plan)
+
+    _policy(db, org, "block_production_changes", True)
+    _policy(db, org, "block_production_changes", False, workspace_id=workspace.id)
+    with pytest.raises(RuntimeError, match="no longer has permission"):
+        approvals.require_execution_approval(db, plan)
 
 
 def test_production_plan_needs_two_distinct_approvers(db):

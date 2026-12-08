@@ -153,7 +153,7 @@ def _run_tool(db, user, conv, name, args, plan_ids):
             ids = {a.id for a in bindings.usable_accounts(db, user)}
             return [{"name": w.name, "account_id": w.account_id, "region": w.region, "has_state": bool(w.state_enc),
                      "files": w.files} for w in db.query(models.TfWorkspace).filter_by(org_id=user.org_id).all()
-                    if w.account_id in ids]
+                    if w.account_id in ids and all(contexts.can_see_plan(db, user, p) for p in contexts.state_plans(db, w))]
         if name == "deploy":
             # Proposing a plan is a cloud action: the workspace/role policy must allow it, not just chatting.
             try:
@@ -180,6 +180,10 @@ def _run_tool(db, user, conv, name, args, plan_ids):
                     args.get("mode", "apply"), args.get("title", ""), args.get("summary", ""), args.get("risks"),
                     args.get("estimated_monthly_cost_usd"), args.get("cost_assumptions", ""),
                     args.get("required_permissions"))
+            except bindings.BindingError as e:
+                return {"error": str(e)}
+            except contexts.ContextError as e:
+                return {"error": e.detail["message"]}
             except ValueError as e:
                 msg = str(e)
                 if a is not None and "is not allowed for a" in msg:

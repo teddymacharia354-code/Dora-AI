@@ -1,4 +1,7 @@
-# What you must create (production)
+# Dora infrastructure
+
+For the existing Free Tier host, use the [existing-resource deployment runbook](ec2/free-tier.md).
+The managed architecture below is historical reference and is outside that deployment's budget.
 
 Everything below is created by you; Dora only needs the connection details. For local development none of it is
 needed: `docker compose up --build -d` starts Postgres for you. S3 is off by default (file uploads report that storage is not

@@ -4,12 +4,16 @@ import argparse
 import json
 from datetime import timedelta
 import logging
+import signal
+from threading import Event
 import time
 
 from sqlalchemy import delete, func, or_, select
 
 from .. import models
-from ..db import SessionLocal
+from ..config import settings
+from ..db import SessionLocal, require_schema
+from ..health import mark_healthy
 from . import projection, schema
 from .store import GraphStore
 
@@ -157,6 +161,12 @@ def main():
     mode.add_argument("--purge-closed", type=int, metavar="ORG_ID")
     args = parser.parse_args()
     store = GraphStore.configured()
+    if settings.production:
+        try:
+            require_schema()
+            store._private_directory(store.root, create=False)
+        except Exception:
+            raise RuntimeError("Graph worker requires the release database and a private graph directory") from None
     if args.reconcile is not None:
         with SessionLocal.begin() as db:
             reconcile(db, store, args.reconcile)
@@ -171,7 +181,11 @@ def main():
             purge_closed(db, store, args.purge_closed)
         return 0
     pruned_at = 0.0
-    while True:
+    stop = Event()
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        signal.signal(sig, lambda *_: stop.set())
+    log.warning("Graph worker started")
+    while not stop.is_set():
         if time.monotonic() - pruned_at >= PRUNE_INTERVAL_SECONDS:
             try:
                 with SessionLocal.begin() as db:
@@ -182,11 +196,13 @@ def main():
         try:
             with SessionLocal.begin() as db:
                 processed = process_one(db, store)
+            if settings.production:
+                mark_healthy("graph-worker")
         except Exception:
             log.error("Graph worker transaction failed")
             processed = False
         if not processed:
-            time.sleep(2)
+            stop.wait(2)
 
 
 if __name__ == "__main__":

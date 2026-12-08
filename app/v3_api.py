@@ -277,11 +277,14 @@ def projects(u: models.User = Depends(current_user), db: Session = Depends(get_d
     for w in db.query(models.TfWorkspace).filter(models.TfWorkspace.org_id == u.org_id).order_by(models.TfWorkspace.id.desc()).all():
         if w.account_id not in accts:
             continue
-        last = (db.query(models.Plan).filter_by(workspace_id=w.id).order_by(models.Plan.id.desc()).first())
-        done = (db.query(models.Plan).filter_by(workspace_id=w.id, status="completed").order_by(models.Plan.id.desc()).first())
+        plans = contexts.state_plans(db, w).all()
+        if any(not contexts.can_see_plan(db, u, p) for p in plans):
+            continue
+        last = plans[0] if plans else None
+        done = next((p for p in plans if p.status == "completed"), None)
         out.append({"id": w.id, "name": w.name, "account": accts[w.account_id].name, "provider": accts[w.account_id].provider,
                     "region": w.region, "deployed": bool(w.state_enc), "last_status": last.status if last else None,
-                    "resources": db.query(models.Resource).filter_by(workspace_id=w.id).count(),
+                    "resources": db.query(models.Resource).filter_by(org_id=u.org_id, workspace_id=w.id).count(),
                     "outputs": ((done.tf or {}).get("outputs") if done else None) or {},
                     "conversation_id": last.conversation_id if last else None})
     return out
@@ -297,18 +300,20 @@ def templates(db: Session = Depends(get_db), u: models.User = Depends(current_us
 @router.get("/plans/{pid}/view")
 def plan_view(pid: int, u: models.User = Depends(current_user), db: Session = Depends(get_db)):
     p = db.get(models.Plan, pid)
-    if not p or p.org_id != u.org_id:
+    if not contexts.can_see_plan(db, u, p):
         raise HTTPException(404, "plan not found")
     a = db.get(models.CloudAccount, p.account_id)
     j = db.query(models.Job).filter_by(plan_id=p.id).order_by(models.Job.id.desc()).first()
     art = db.get(models.TfArtifact, p.id) if p.kind == "terraform" else None
     t = p.tf or {}
     from . import approvals
+    allowed_logs = contexts.can_see_plan_logs(db, u, p)
     rows = (db.query(models.PlanApproval).filter_by(plan_id=p.id)
             .order_by(models.PlanApproval.id).all()) if a else []
     return {**_plan(p), "account_name": a.name if a else None,
-            "job": None if not j else {"id": j.id, "status": j.status, "verification": j.verification,
-                                       "log_tail": [l["msg"] for l in (j.log or [])[-6:]]},
+            "job": None if not j else {"id": j.id, "status": j.status,
+                                       "verification": j.verification if allowed_logs else [],
+                                       "log_tail": [l["msg"] for l in (j.log or [])[-6:]] if allowed_logs else []},
             "assets": sorted((art.assets or {}).keys()) if art else [],
             "outputs": t.get("outputs") or {}, "permission_fix": t.get("permission_fix"),
             "approvals": [{"user_id": r.user_id, "decision": r.decision,
@@ -317,14 +322,21 @@ def plan_view(pid: int, u: models.User = Depends(current_user), db: Session = De
 
 
 # ---------------- Terraform state: backups, export, restore ----------------
-def _state_ws(db, u, wid: int) -> models.TfWorkspace:
-    from . import bindings, statebackup
+def _state_ws(db, u, wid: int, perm: str = "view") -> models.TfWorkspace:
+    from . import statebackup
     ws = statebackup.find_workspace(db, u, wid)
     if not ws:
         raise HTTPException(404, "project not found")
     acct = db.get(models.CloudAccount, ws.account_id) if ws.account_id else None
-    if acct and not bindings.can_use(u, acct):
+    plans = contexts.state_plans(db, ws).all()
+    if (acct and not bindings.get_account(db, u, acct.id)) or any(
+            not contexts.can_see_plan(db, u, plan) for plan in plans):
         raise HTTPException(404, "project not found")
+    scopes = {contexts.plan_workspace_id(db, plan) for plan in plans}
+    if acct and acct.workspace_id is not None:
+        scopes.add(acct.workspace_id)
+    for scope in scopes or {None}:
+        contexts.require(db, u, perm, org=ws.org_id, workspace_id=scope)
     return ws
 
 
@@ -332,15 +344,13 @@ def _state_ws(db, u, wid: int) -> models.TfWorkspace:
 def state_backups(wid: int, u: models.User = Depends(current_user), db: Session = Depends(get_db)):
     from . import statebackup
     ws = _state_ws(db, u, wid)
-    contexts.require(db, u, "view", org=ws.org_id)
     return {"workspace": ws.name, "serial": ws.state_serial, "backups": statebackup.rows(db, ws.id)}
 
 
 @router.post("/projects/{wid}/backups")
 def state_backup_now(wid: int, u: models.User = Depends(current_user), db: Session = Depends(get_db)):
     from . import statebackup
-    ws = _state_ws(db, u, wid)
-    contexts.require(db, u, "use_cloud", org=ws.org_id)
+    ws = _state_ws(db, u, wid, "use_cloud")
     row = statebackup.backup(db, ws, "manual")
     if not row:
         raise HTTPException(409, "this project has no state to back up yet")
@@ -351,8 +361,7 @@ def state_backup_now(wid: int, u: models.User = Depends(current_user), db: Sessi
 def state_export(wid: int, u: models.User = Depends(current_user), db: Session = Depends(get_db)):
     """Download the real Terraform state so the customer is never locked in to Dora."""
     from . import statebackup
-    ws = _state_ws(db, u, wid)
-    contexts.require(db, u, "use_cloud", org=ws.org_id)
+    ws = _state_ws(db, u, wid, "use_cloud")
     try:
         payload = statebackup.export_payload(ws)
     except ValueError as e:
@@ -371,8 +380,7 @@ class StateImportIn(BaseModel):
 def state_import(wid: int, b: StateImportIn, u: models.User = Depends(current_user),
                  db: Session = Depends(get_db)):
     from . import statebackup
-    ws = _state_ws(db, u, wid)
-    contexts.require(db, u, "approve", org=ws.org_id)
+    ws = _state_ws(db, u, wid, "approve")
     try:
         return statebackup.import_payload(db, ws, b.model_dump())
     except ValueError as e:
@@ -382,8 +390,7 @@ def state_import(wid: int, b: StateImportIn, u: models.User = Depends(current_us
 @router.post("/projects/{wid}/backups/{bid}/restore")
 def state_restore(wid: int, bid: int, u: models.User = Depends(current_user), db: Session = Depends(get_db)):
     from . import statebackup
-    ws = _state_ws(db, u, wid)
-    contexts.require(db, u, "approve", org=ws.org_id)
+    ws = _state_ws(db, u, wid, "approve")
     try:
         out = statebackup.restore(db, ws, bid)
     except ValueError as e:
@@ -396,9 +403,9 @@ def state_restore(wid: int, bid: int, u: models.User = Depends(current_user), db
 @router.post("/plans/{pid}/retry")
 def plan_retry(pid: int, u: models.User = Depends(current_user), db: Session = Depends(get_db)):
     p = db.get(models.Plan, pid)
-    if not p or p.org_id != u.org_id:
+    if not contexts.can_see_plan(db, u, p):
         raise HTTPException(404, "plan not found")
-    contexts.require(db, u, "use_cloud", org=p.org_id, workspace_id=p.workspace_id)
+    contexts.require(db, u, "use_cloud", org=p.org_id, workspace_id=contexts.plan_workspace_id(db, p))
     acct = db.get(models.CloudAccount, p.account_id) if p.account_id else None
     if not acct or not bindings.can_use(u, acct):
         raise HTTPException(404, {"code": "account_not_usable", "message": "That cloud account is not available to you."})

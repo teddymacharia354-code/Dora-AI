@@ -1,13 +1,24 @@
 """Creating Terraform plans (DB side only). The actual `terraform plan` runs in the worker."""
 import re
-from . import models, tfpolicy
+from . import bindings, models, tfpolicy
 from .config import settings
 from .planning import config_hash
 
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{1,58}[a-z0-9]$")
 
 
+def _require_planning():
+    if settings.infra_execution_paused:
+        raise ValueError("OpenTofu planning is paused on this deployment.")
+
+
+def _check_project_scope(db, ws, scope):
+    if ws and any(contexts.plan_workspace_id(db, p) not in (None, scope) for p in contexts.state_plans(db, ws)):
+        raise ValueError("This OpenTofu project already belongs to a different organization workspace.")
+
+
 def propose(db, user, account, ws_name, files, mode="apply", title="", summary="", risks=None, conv_id=None):
+    _require_planning()
     if mode not in ("apply", "destroy"):
         raise ValueError("mode must be 'apply' or 'destroy'")
     if not NAME_RE.match(ws_name or ""):
@@ -15,6 +26,7 @@ def propose(db, user, account, ws_name, files, mode="apply", title="", summary="
     ws = db.query(models.TfWorkspace).filter_by(org_id=user.org_id, name=ws_name).first()
     if ws and ws.account_id != account.id:
         raise ValueError("this workspace belongs to a different cloud account")
+    _check_project_scope(db, ws, account.workspace_id)
     if mode == "destroy":
         if not ws or not ws.state_enc:
             raise ValueError("nothing to destroy: this workspace has no state")
@@ -29,7 +41,8 @@ def propose(db, user, account, ws_name, files, mode="apply", title="", summary="
         kind="terraform", workspace_id=ws.id, title=(title or f"Terraform {mode}: {ws_name}")[:200],
         summary=summary or "", actions=[], risks=list(risks or []),
         cost_assumptions="Terraform plans carry no cost estimate. Review resource sizes yourself.",
-        needs_confirm=(mode == "destroy"), plan_hash="pending", status="planning", tf={"mode": mode})
+        needs_confirm=(mode == "destroy"), plan_hash="pending", status="planning",
+        tf={"mode": mode, "organization_workspace_id": account.workspace_id})
     db.add(plan)
     db.flush()
     db.add(models.TfArtifact(plan_id=plan.id, files=files, config_hash=config_hash(files)))
@@ -98,6 +111,7 @@ def propose_bound(db, user, conv, binding: dict, ws_name, files, assets_in=None,
                   risks=None, est_cost=None, cost_assumptions="", required_permissions=None, origin=None):
     """Create an IaC plan bound to exactly one user + org + provider + account + region (hash v2).
     `binding` comes from bindings.resolve/switch, NEVER from the model's arguments."""
+    _require_planning()
     acct, region = binding["account"], binding["region"]
     if acct is None:
         raise ValueError("No cloud account is selected for this chat. Connect one in Cloud Accounts (website) or tell me which to use.")
@@ -109,8 +123,15 @@ def propose_bound(db, user, conv, binding: dict, ws_name, files, assets_in=None,
     if not NAME_RE.match(ws_name or ""):
         raise ValueError("workspace name: 3-60 chars, lowercase letters, digits, - and _")
     ws = db.query(models.TfWorkspace).filter_by(org_id=user.org_id, name=ws_name).first()
+    scope = getattr(conv, "workspace_id", None) or acct.workspace_id
+    if not bindings.can_use(user, acct, scope):
+        raise bindings.BindingError("This cloud account is unavailable in the plan's workspace.")
+    if scope is not None:
+        contexts.workspace(db, user, scope, org=user.org_id)
+        contexts.require(db, user, "use_cloud", org=user.org_id, workspace_id=scope)
     if ws and ws.account_id != acct.id:
         raise ValueError("this project belongs to a different cloud account; use another name or switch back to that account")
+    _check_project_scope(db, ws, scope)
     if ws and ws.region and ws.region != region:
         raise ValueError(f"this project lives in {ws.region}; this chat is on {region}. Use a new project name or switch region.")
     assets = {}
@@ -137,7 +158,7 @@ def propose_bound(db, user, conv, binding: dict, ws_name, files, assets_in=None,
     # Least privilege is derived from the configuration itself, not only from what the model remembered to declare.
     derived = leastprivilege.derive_files(files or {}, req) if mode == "apply" else {"actions": [], "types": [],
                                                                                     "underivable": [], "provider": acct.provider}
-    allow = contexts.policies(db, user.org_id, getattr(conv, "workspace_id", None)).get("allowed_actions") or []
+    allow = contexts.policies(db, user.org_id, scope).get("allowed_actions") or []
     leastprivilege.assert_allowed(derived["actions"], allow)
     lp = {**derived, "review": leastprivilege.review(acct.provider, derived)}
     if not ws:
@@ -150,6 +171,7 @@ def propose_bound(db, user, conv, binding: dict, ws_name, files, assets_in=None,
         actions=[], risks=list(risks or []), est_monthly_cost=est_cost, cost_assumptions=cost_assumptions or "",
         needs_confirm=(mode == "destroy"), plan_hash="pending", status="planning", provider=acct.provider,
         region=region, hash_v=2, tf={"mode": mode, "required_permissions": req, "least_privilege": lp,
+                                     "organization_workspace_id": scope,
                                      **({"origin": origin} if origin else {})})
     db.add(plan)
     db.flush()
@@ -164,11 +186,11 @@ def propose_bound(db, user, conv, binding: dict, ws_name, files, assets_in=None,
 
 def retry_plan(db, user, old):
     """Re-create a blocked/failed IaC plan (same files + assets, same binding) for a fresh approval."""
+    _require_planning()
     if old.kind != "terraform" or old.org_id != user.org_id or (old.created_by != user.id and user.role != "admin"):
         raise ValueError("plan not found")
     art = db.get(models.TfArtifact, old.id)
     acct = db.get(models.CloudAccount, old.account_id)
-    from . import bindings
     bindings.assert_plan_binding(db, old, acct)
     new = models.Plan(
         org_id=old.org_id, account_id=old.account_id, conversation_id=old.conversation_id, created_by=old.created_by,
@@ -176,7 +198,8 @@ def retry_plan(db, user, old):
         actions=[], risks=[], est_monthly_cost=old.est_monthly_cost, cost_assumptions=old.cost_assumptions,
         needs_confirm=old.tf.get("mode") == "destroy", plan_hash="pending", status="planning", provider=old.provider,
         region=old.region, hash_v=old.hash_v, retry_of=old.id,
-        tf={"mode": old.tf["mode"], "required_permissions": old.tf.get("required_permissions", [])})
+        tf={"mode": old.tf["mode"], "required_permissions": old.tf.get("required_permissions", []),
+            "organization_workspace_id": contexts.plan_workspace_id(db, old)})
     db.add(new)
     db.flush()
     db.add(models.TfArtifact(plan_id=new.id, files=art.files, assets=art.assets, config_hash=art.config_hash))

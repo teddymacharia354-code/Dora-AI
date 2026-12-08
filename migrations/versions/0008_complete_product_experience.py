@@ -33,7 +33,7 @@ def upgrade():
         b.add_column(sa.Column("deletion_requested_at", sa.DateTime(timezone=True), nullable=True))
         b.add_column(sa.Column("deletion_due_at", sa.DateTime(timezone=True), nullable=True))
     # Existing accounts are treated as verified (they predate verification) and their org is personal.
-    op.execute("UPDATE users SET email_verified = 1 WHERE auth_provider != 'email'")
+    op.execute("UPDATE users SET email_verified = TRUE WHERE auth_provider != 'email'")
     # ---- cloud accounts ----
     with op.batch_alter_table("cloud_accounts") as b:
         b.add_column(sa.Column("connection_method", sa.String(20), nullable=False, server_default="credentials"))

@@ -226,13 +226,13 @@ def callback(provider: str, request: Request, code: str = "", state: str = "", e
     if provider not in PROVIDERS or not _cfg(provider):
         return _fail(ERR_UNAVAILABLE)
     if error:  # e.g. access_denied when the user cancels on the consent screen
-        log.info("oauth.%s provider_error=%s", provider, error[:60])
+        log.info("oauth.%s provider rejected authorization", provider)
         return _fail(ERR_CANCELLED if error == "access_denied" else ERR_FAILED)
     try:
         cookie = request.cookies.get(_COOKIE) or ""
         nonce, _, verifier = cookie.partition(".")
         try:
-            st = jwt.decode(state, settings.jwt_secret, algorithms=["HS256"])
+            st = jwt.decode(state, settings.jwt_secret, algorithms=["HS256"], options={"require": ["exp"]})
         except jwt.PyJWTError:
             raise OAuthError(ERR_STATE, "state invalid or expired")
         if st.get("typ") != "oauth_state" or st.get("p") != provider or not nonce \
@@ -243,11 +243,11 @@ def callback(provider: str, request: Request, code: str = "", state: str = "", e
         email, name, _sub = (google_identity if provider == "google" else github_identity)(code, verifier)
         u = find_or_create_user(db, provider, email, name)
     except OAuthError as e:
-        log.warning("oauth.%s failed code=%s detail=%s", provider, e.code, e)
+        log.warning("oauth.%s failed code=%s", provider, e.code)
         return _fail(e.code)
     except Exception:  # database outage, unexpected provider payload: log it, show the user a clean message
         db.rollback()
-        log.exception("oauth.%s unexpected failure", provider)
+        log.error("oauth.%s unexpected failure", provider)
         return _fail(ERR_FAILED)
     r = _front(urlencode({"token": create_token(u.id)}))
     r.delete_cookie(_COOKIE, path="/api/auth")

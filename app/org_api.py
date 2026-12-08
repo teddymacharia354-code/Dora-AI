@@ -746,7 +746,7 @@ def purge_due(db: Session) -> int:
             count += 1
         except Exception as e:  # one broken account must not stop or roll back the others
             db.rollback()
-            print(f"[worker] deletion failed for user {u.id}: {type(e).__name__}: {e}", flush=True)
+            print(f"[worker] deletion failed for user {u.id}: {type(e).__name__}", flush=True)
     return count
 
 

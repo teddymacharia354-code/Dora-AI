@@ -1,0 +1,145 @@
+name: dora-production
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+x-app: &app
+  image: ${DORA_IMAGE:-dora-backend:production-local}
+  environment:
+    DORA_PRODUCTION: "true"
+  init: true
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  pids_limit: 128
+  logging: *logging
+  networks: [database, egress]
+  tmpfs:
+    - /tmp:rw,nosuid,nodev,noexec,size=64m,mode=1777
+
+x-runtime: &runtime
+  <<: *app
+  env_file:
+    - path: ${DORA_RUNTIME_ENV_FILE:-.env.production}
+      format: raw
+  restart: unless-stopped
+
+services:
+  api:
+    <<: *runtime
+    environment:
+      DORA_PRODUCTION: "true"
+      DORA_GRAPH_ROOT: ${DORA_GRAPH_ROOT:-}
+    command: [uvicorn, "app.main:app", --uds, /run/dora/api.sock, --proxy-headers,
+              --forwarded-allow-ips, "*", --no-access-log, --timeout-graceful-shutdown, "30"]
+    volumes:
+      - type: bind
+        source: ${DORA_SOCKET_DIR:-/run/dora}
+        target: /run/dora
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${DORA_GRAPH_DIR:-/srv/dora/graphs}
+        target: /var/lib/dora/graphs
+        read_only: true
+        bind: {create_host_path: false}
+    healthcheck:
+      test: [CMD, python, -m, app.health, api]
+      interval: 15s
+      timeout: 6s
+      retries: 3
+    stop_grace_period: 40s
+
+  worker:
+    <<: *runtime
+    command: [python, -m, app.worker]
+    environment:
+      DORA_PRODUCTION: "true"
+      TF_PLUGIN_CACHE_DIR: /var/cache/dora-tf
+    volumes:
+      - type: bind
+        source: ${DORA_TOFU_CACHE_DIR:-/srv/dora/tofu-cache}
+        target: /var/cache/dora-tf
+        bind: {create_host_path: false}
+    tmpfs:
+      # OpenTofu executes provider plugins from temporary workspaces.
+      - /tmp:rw,nosuid,nodev,exec,size=256m,mode=1777
+    healthcheck:
+      test: [CMD, python, -m, app.health, worker]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    stop_grace_period: 2m
+
+  graph-worker:
+    <<: *runtime
+    profiles: [dii]
+    command: [python, -m, app.graph.worker]
+    environment:
+      DORA_PRODUCTION: "true"
+      DORA_GRAPH_ROOT: ${DORA_GRAPH_ROOT:-}
+      AWS_EC2_METADATA_DISABLED: "true"
+    volumes:
+      - type: bind
+        source: ${DORA_GRAPH_DIR:-/srv/dora/graphs}
+        target: /var/lib/dora/graphs
+        bind: {create_host_path: false}
+    healthcheck:
+      test: [CMD, python, -m, app.health, graph-worker]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    stop_grace_period: 40s
+
+  migrate:
+    <<: *app
+    profiles: [ops]
+    env_file:
+      - path: ${DORA_MIGRATION_ENV_FILE:-.env.production.migrate}
+        required: false
+        format: raw
+    command: [alembic, upgrade, head]
+    restart: "no"
+
+  db:
+    profiles: [local-db]
+    image: postgres:16.16-alpine@sha256:f377d590e5474681d4d7838635031a2b50647923b7abfa803ce9b5ff35d5c663
+    user: "70:70"
+    env_file:
+      - path: ${DORA_DB_ENV_FILE:-.env.production.db}
+        required: false
+        format: raw
+    environment:
+      POSTGRES_INITDB_ARGS: "--auth-host=scram-sha-256 --auth-local=scram-sha-256"
+    command: [postgres, -c, password_encryption=scram-sha-256, -c, max_connections=40,
+              -c, shared_buffers=48MB, -c, log_statement=none]
+    volumes:
+      - type: bind
+        source: ${DORA_PGDATA_DIR:-/srv/dora/postgres}
+        target: /var/lib/postgresql/data
+        bind: {create_host_path: false}
+    networks: [database]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    read_only: true
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,noexec,size=32m,mode=1777
+      - /var/run/postgresql:rw,nosuid,nodev,noexec,size=4m,uid=70,gid=70,mode=0750
+    shm_size: 64m
+    init: true
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -h 127.0.0.1 -U "$${POSTGRES_USER:-postgres}" -d "$${POSTGRES_DB:-postgres}"']
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
+    stop_grace_period: 1m
+    restart: unless-stopped
+    logging: *logging
+
+networks:
+  database:
+    internal: true
+  egress:

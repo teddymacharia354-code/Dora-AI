@@ -1,0 +1,54 @@
+name: dora-existing-ec2
+
+services:
+  api:
+    extends:
+      file: compose.production.yml
+      service: api
+    image: ${DORA_IMAGE:?set the verified Dora image}
+    environment:
+      DORA_INFRA_EXECUTION_PAUSED: "true"
+      DORA_EXISTING_DATABASE_ROLE: dora_runtime
+      DORA_GRAPH_ROOT: ""
+      AWS_EC2_METADATA_DISABLED: "true"
+      S3_BUCKET: ""
+      GEMINI_API_KEY: ""
+      GROQ_API_KEY: ""
+      OPENROUTER_API_KEY: ""
+      OPENAI_API_KEY: ""
+      SMTP_HOST: ""
+      GOOGLE_CLIENT_ID: ""
+      GOOGLE_CLIENT_SECRET: ""
+      GITHUB_CLIENT_ID: ""
+      GITHUB_CLIENT_SECRET: ""
+      TELEGRAM_BOT_TOKEN: ""
+      SLACK_BOT_TOKEN: ""
+      WHATSAPP_TOKEN: ""
+    networks: !override [database]
+    volumes: !override
+      - type: bind
+        source: ${DORA_SOCKET_DIR:-/run/dora}
+        target: /run/dora
+        bind: {create_host_path: false}
+    mem_limit: 192m
+    cpus: 0.15
+    healthcheck:
+      start_period: 45s
+
+  migrate:
+    extends:
+      file: compose.production.yml
+      service: migrate
+    image: ${DORA_IMAGE:?set the verified Dora image}
+    environment:
+      DORA_INFRA_EXECUTION_PAUSED: "true"
+      DORA_EXISTING_DATABASE_ROLE: dora_owner
+      AWS_EC2_METADATA_DISABLED: "true"
+    networks: !override [database]
+    mem_limit: 128m
+    cpus: 0.15
+
+networks:
+  database:
+    external: true
+    name: dora-existing-ec2-private

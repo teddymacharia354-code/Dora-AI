@@ -35,7 +35,8 @@ ROLE_PERMS = {
 }
 
 WORKSPACE_ROLE_PERMS = {
-    "lead": {"view", "chat", "use_cloud", "connect_cloud", "approve", "manage_files", "manage_memory"},
+    "lead": {"view", "chat", "use_cloud", "connect_cloud", "approve", "approve_production",
+             "manage_files", "manage_memory"},
     "developer": {"view", "chat", "use_cloud", "approve", "manage_files", "manage_memory"},
     "viewer": {"view", "chat"},
 }
@@ -118,14 +119,17 @@ def org_id(user) -> int:
     return int(getattr(user, "org_id", 0) or 0)
 
 
-def role_of(db: Session, user, org: int | None = None) -> str:
+def role_of(db: Session, user, org: int | None = None) -> str | None:
     org = org or org_id(user)
-    m = db.query(models.Membership).filter_by(user_id=user.id, org_id=org, status="active").first()
+    organization = db.get(models.Org, org)
+    if not organization or organization.deleted_at:
+        return None
+    m = db.query(models.Membership).filter_by(user_id=user.id, org_id=org).first()
     if m:
-        return norm_role(m.role)
+        return norm_role(m.role) if m.status == "active" else None
     if org == user.org_id:
         return norm_role(user.role)
-    return "viewer"
+    return None
 
 
 def ensure_personal_org(db: Session, user) -> models.Org:
@@ -167,8 +171,7 @@ def context(db: Session, user, requested: int | None = None) -> models.Org:
     org = db.get(models.Org, target)
     if not org or org.deleted_at:
         raise ContextError(404, "context_not_found", "That context is not available.")
-    m = db.query(models.Membership).filter_by(user_id=user.id, org_id=org.id, status="active").first()
-    if not m and org.id != user.org_id:
+    if role_of(db, user, org.id) is None:
         raise ContextError(403, "context_forbidden", "You are not a member of that organization.")
     return org
 
@@ -181,9 +184,17 @@ def policies(db: Session, org: int, workspace_id: int | None = None) -> dict:
         if r.key in out and isinstance(r.value, dict) and "value" in r.value:
             out[r.key] = r.value["value"]
     if workspace_id:
+        baseline = out.copy()
         for r in db.query(models.Policy).filter_by(org_id=org, workspace_id=workspace_id).all():
             if r.key in out and isinstance(r.value, dict) and "value" in r.value:
                 out[r.key] = r.value["value"]
+        for key in ("block_production_changes", "segregation_of_duties"):
+            out[key] = baseline[key] or out[key]
+        if baseline["production_approvals"] == "owners":
+            out["production_approvals"] = "owners"
+        counts = (baseline["production_approvals_required"], out["production_approvals_required"])
+        out["production_approvals_required"] = max(
+            (value for value in counts if isinstance(value, (int, float))), default=1)
     return out
 
 
@@ -200,10 +211,9 @@ def workspace_role(db: Session, user, workspace_id: int) -> str | None:
 
 
 def can_see_workspace(db: Session, user, w: models.Workspace) -> bool:
-    if w.org_id not in {m.org_id for m in db.query(models.Membership).filter_by(user_id=user.id, status="active")} \
-            and w.org_id != org_id(user):
-        return False
     r = role_of(db, user, w.org_id)
+    if r is None:
+        return False
     if r in ("owner", "admin"):
         return True
     if db.query(models.WorkspaceMember).filter_by(workspace_id=w.id, user_id=user.id).first():
@@ -212,21 +222,64 @@ def can_see_workspace(db: Session, user, w: models.Workspace) -> bool:
     return db.query(models.WorkspaceMember).filter_by(workspace_id=w.id).first() is None
 
 
+def plan_workspace_id(db: Session, plan) -> int | None:
+    """Resolve the organization workspace separately from an OpenTofu state workspace."""
+    metadata = plan.tf or {}
+    if "organization_workspace_id" in metadata:
+        return metadata["organization_workspace_id"]
+    if plan.workspace_id is not None and (plan.kind != "terraform" or not db.get(models.TfArtifact, plan.id)):
+        return plan.workspace_id
+    if plan.conversation_id:
+        chat = db.get(models.Conversation, plan.conversation_id)
+        if chat and chat.org_id == plan.org_id and chat.workspace_id is not None:
+            return chat.workspace_id
+    run_id = (metadata.get("origin") or {}).get("run_id")
+    if run_id:
+        run = db.get(models.AutomationRun, run_id)
+        if run and run.org_id == plan.org_id:
+            return run.workspace_id
+    account = db.get(models.CloudAccount, plan.account_id) if plan.account_id else None
+    return account.workspace_id if account and account.org_id == plan.org_id else None
+
+
+def can_see_plan(db: Session, user, plan) -> bool:
+    if not plan or plan.org_id != user.org_id:
+        return False
+    scope = plan_workspace_id(db, plan)
+    if scope is None:
+        return role_of(db, user, plan.org_id) is not None
+    w = db.get(models.Workspace, scope)
+    return bool(w and w.org_id == plan.org_id and can_see_workspace(db, user, w))
+
+
+def can_see_plan_logs(db: Session, user, plan) -> bool:
+    return can_see_plan(db, user, plan) and (
+        user.id == plan.created_by or allows(db, user, "view_audit", org=plan.org_id,
+                                             workspace_id=plan_workspace_id(db, plan)))
+
+
+def state_plans(db: Session, state):
+    return (db.query(models.Plan).filter_by(org_id=state.org_id, account_id=state.account_id,
+                                           workspace_id=state.id, kind="terraform")
+            .order_by(models.Plan.id.desc()))
+
+
 def effective(db: Session, user, org: int | None = None, workspace_id: int | None = None) -> dict:
     """The permissions that actually apply, after organizations, workspaces and policies are combined."""
     org = org or org_id(user)
     p = policies(db, org, workspace_id)
     role = role_of(db, user, org)
-    perms = set(ROLE_PERMS.get(role, ROLE_PERMS["viewer"]))
+    perms = set(ROLE_PERMS.get(role, ()))
     org_obj = db.get(models.Org, org)
-    if org_obj and org_obj.is_personal:
+    if role and org_obj and org_obj.is_personal and (org_obj.owner_user_id == user.id or (
+            org_obj.owner_user_id is None and role in ("owner", "admin"))):
         perms |= ROLE_PERMS["owner"]  # you are always the owner of your personal context
     if workspace_id:
         w = db.get(models.Workspace, int(workspace_id))
         if not w or w.org_id != org:
             raise ContextError(404, "workspace_not_found", "That workspace is not available.")
         wm = db.query(models.WorkspaceMember).filter_by(workspace_id=w.id, user_id=user.id).first()
-        if wm:
+        if wm and role:
             perms &= set(WORKSPACE_ROLE_PERMS.get(norm_workspace_role(wm.role), WORKSPACE_ROLE_PERMS["viewer"]))
             perms |= {"view", "chat"}
         elif role not in ("owner", "admin"):
@@ -260,14 +313,15 @@ def require(db: Session, user, perm: str, *, org: int | None = None, workspace_i
 
 def can_approve(db: Session, user, plan) -> tuple[bool, str]:
     """Approval is separate from proposing. Production adds its own restriction."""
+    scope = plan_workspace_id(db, plan)
     try:
-        e = effective(db, user, plan.org_id, plan.workspace_id)
+        e = effective(db, user, plan.org_id, scope)
     except ContextError:
         return False, "This plan's workspace is no longer available."
     if "approve" not in e["permissions"]:
         return False, "Only an admin, owner or workspace lead can approve plans."
-    if plan.workspace_id:
-        w = db.get(models.Workspace, plan.workspace_id)
+    if scope:
+        w = db.get(models.Workspace, scope)
         if w and w.is_production:
             if e["policies"]["block_production_changes"]:
                 return False, "This organization blocks production changes."

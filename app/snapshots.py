@@ -14,7 +14,8 @@ import json
 import os
 from datetime import datetime, timezone
 from sqlalchemy import inspect as sa_inspect
-from . import aws, azure_cloud, bindings, gcp_cloud, models, secretscan, storage
+from . import aws, azure_cloud, bindings, contexts, gcp_cloud, models, secretscan, storage
+from .config import settings
 from .security import decrypt_bytes, decrypt_json, encrypt_bytes, encrypt_json
 
 VERSION = 2
@@ -124,12 +125,15 @@ def _projects(db, u, accts) -> list[dict]:
         a = accts.get(w.account_id)
         if not a:
             continue
-        last = db.query(models.Plan).filter_by(workspace_id=w.id).order_by(models.Plan.id.desc()).first()
-        done = db.query(models.Plan).filter_by(workspace_id=w.id, status="completed").order_by(models.Plan.id.desc()).first()
+        plans = contexts.state_plans(db, w).all()
+        if any(not contexts.can_see_plan(db, u, p) for p in plans):
+            continue
+        last = plans[0] if plans else None
+        done = next((p for p in plans if p.status == "completed"), None)
         outputs = ((done.tf or {}).get("outputs") if done else None) or {}
         out.append({"id": w.id, "name": w.name, "account": a.name, "provider": a.provider, "region": w.region or "",
                     "deployed": bool(w.state_enc), "last_status": last.status if last else None,
-                    "resources": db.query(models.Resource).filter_by(workspace_id=w.id).count(),
+                    "resources": db.query(models.Resource).filter_by(org_id=u.org_id, workspace_id=w.id).count(),
                     "outputs": {k: _clean(v if isinstance(v, str) else json.dumps(v, default=str), 300)
                                 for k, v in list(outputs.items())[:10]},
                     "conversation_id": last.conversation_id if last else None})
@@ -142,13 +146,14 @@ def _plans(db, u, accts) -> list[dict]:
             .order_by(P.id.desc()).limit(15).all())
     return [{"id": p.id, "title": _clean(p.title, 200), "status": p.status, "provider": p.provider or "",
              "region": p.region or "", "conversation_id": p.conversation_id,
-             "created": p.created.isoformat() if p.created else None} for p in rows]
+             "created": p.created.isoformat() if p.created else None}
+            for p in rows if contexts.can_see_plan(db, u, p)]
 
 
 def _chats(db, u) -> list[dict]:
     C, M = models.Conversation, models.Message
     out = []
-    convs = (db.query(C).filter(C.user_id == u.id, C.archived.is_(False))
+    convs = (db.query(C).filter(C.user_id == u.id, C.org_id == u.org_id, C.archived.is_(False))
              .order_by(C.updated.desc().nullslast(), C.id.desc()).limit(8).all())
     for c in convs:
         msgs = db.query(M).filter(M.conversation_id == c.id).order_by(M.id.desc()).limit(4).all()
@@ -207,7 +212,8 @@ def stable_key(u) -> str:
 
 
 def current(db, u) -> models.WorkspaceSnapshot | None:
-    return db.get(models.WorkspaceSnapshot, u.id) if table_ready(db) else None
+    row = db.get(models.WorkspaceSnapshot, u.id) if table_ready(db) else None
+    return row if row and row.org_id == u.org_id else None
 
 
 def store(db, u, snap: dict, reason: str) -> dict:
@@ -216,7 +222,11 @@ def store(db, u, snap: dict, reason: str) -> dict:
     if not table_ready(db):
         raise SnapshotStoreError("snapshot_store_unavailable", "database not migrated (alembic upgrade head)")
     row = db.get(models.WorkspaceSnapshot, u.id)
-    if row and failed_targets(snap):
+    if settings.existing_database_role and row and row.location == "s3" and not storage.enabled():
+        raise SnapshotStoreError("snapshot_recovery_required",
+                                 "The saved snapshot requires recovery from existing object storage.")
+    same_org = row and row.org_id == u.org_id
+    if same_org and failed_targets(snap):
         # A cloud read failed while building this snapshot (expired credentials, throttling, a network blip). Never
         # replace a good stored inventory with an empty one: carry the last known rows forward, marked stale.
         try:
@@ -224,7 +234,7 @@ def store(db, u, snap: dict, reason: str) -> dict:
         except SnapshotReadError as e:
             raise SnapshotStoreError("snapshot_incomplete", f"cloud inventory incomplete and previous copy unreadable: {e.code}")
         carry_forward(snap, prev)
-    if row and row.content_hash == snap["content_hash"]:
+    if same_org and row.content_hash == snap["content_hash"]:
         return {"changed": False, "stored_at": iso(row.stored_at), "location": row.location}
     data = json.dumps(snap, default=str).encode()
     location, key, enc = "db", None, None

@@ -1,5 +1,4 @@
-# Local/dev stack. Production: point DATABASE_URL at RDS Postgres and S3_* at your real bucket (see infra/README.md)
-# (or use `docker compose up --build -d api worker migrate` with an external .env).
+# Local/dev stack. For a production EC2 deployment see compose.production.yml and infra/ec2/README.md.
 # There is no bundled S3 service and no default bucket or credentials: with S3_BUCKET unset, snapshots are stored
 # encrypted in the database and file uploads report that storage is not configured. Set S3_* in .env to use S3.
 x-app: &app

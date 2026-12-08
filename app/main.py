@@ -1,10 +1,13 @@
+import asyncio
 import os
+import time
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from .config import settings
 from sqlalchemy import inspect
-from .db import engine
+from sqlalchemy.exc import OperationalError
+from .db import engine, require_schema
 from . import models  # noqa: F401  (register tables)
 from .api import router
 from .channels_api import router as channels_router
@@ -23,6 +26,23 @@ from . import errors
 @asynccontextmanager
 async def lifespan(app):
     settings.validate()
+    if settings.production:
+        # The existing PostgreSQL container can still be booting when Docker restarts this API.
+        boot_wait = 40 if settings.existing_database_role == "dora_runtime" else 0
+        deadline = time.monotonic() + boot_wait
+        while True:
+            try:
+                await asyncio.to_thread(require_schema)
+                break
+            except OperationalError:
+                if time.monotonic() < deadline:
+                    await asyncio.sleep(1)
+                    continue
+                raise RuntimeError("Production startup could not connect to PostgreSQL") from None
+            except Exception:
+                raise RuntimeError("Production startup requires PostgreSQL at this release's schema revision") from None
+        yield
+        return
     cols = {c["name"] for c in inspect(engine).get_columns("jobs")} if inspect(engine).has_table("jobs") else set()
     ins = inspect(engine)
     conv_cols = {c["name"] for c in ins.get_columns("conversations")} if ins.has_table("conversations") else set()
@@ -42,7 +62,7 @@ async def lifespan(app):
     yield
 
 
-app = FastAPI(title="Dora", lifespan=lifespan)
+app = FastAPI(title="Dora", lifespan=lifespan, debug=False)
 errors.install(app)
 # Cross-origin access only for the exact origins configured (Firebase Hosting frontend, see docs/DEPLOYMENT.md).
 # The API authenticates with an Authorization: Bearer header, not cookies, so credentials stay disabled and no
@@ -70,6 +90,15 @@ app.mount("/static", StaticFiles(directory=_STATIC), name="static")
 @app.get("/health")
 def health():
     return {"ok": True}
+
+
+@app.get("/ready", include_in_schema=False)
+def ready():
+    try:
+        require_schema()
+    except Exception:
+        return JSONResponse(status_code=503, content={"ok": False}, headers={"Cache-Control": "no-store"})
+    return JSONResponse(content={"ok": True}, headers={"Cache-Control": "no-store"})
 
 
 @app.get("/")

@@ -11,7 +11,7 @@ import os
 import re
 import threading
 import time
-from collections import deque
+from collections import OrderedDict, deque
 
 from fastapi import HTTPException
 
@@ -19,6 +19,7 @@ PASSWORD_MIN = 10
 PASSWORD_MAX = 200
 EMAIL_MAX = 254
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+RATE_LIMIT_MAX_KEYS = 50_000
 
 MESSAGES = {
     "missing_fields": "Please complete all required fields.",
@@ -83,7 +84,7 @@ class RateLimiter:
 
     def __init__(self, limit: int, window_s: float):
         self.limit, self.window = limit, window_s
-        self._hits: dict[str, deque] = {}
+        self._hits: OrderedDict[str, deque] = OrderedDict()
         self._lock = threading.Lock()
 
     def hit(self, key: str) -> bool:
@@ -92,15 +93,20 @@ class RateLimiter:
             return True
         now = time.monotonic()
         with self._lock:
-            q = self._hits.setdefault(key, deque())
+            q = self._hits.get(key)
+            if q is None:
+                while len(self._hits) >= RATE_LIMIT_MAX_KEYS:
+                    oldest = next(iter(self._hits.values()))
+                    if now - oldest[-1] <= self.window:
+                        return False
+                    self._hits.popitem(last=False)
+                q = self._hits[key] = deque()
             while q and now - q[0] > self.window:
                 q.popleft()
             if len(q) >= self.limit:
                 return False
             q.append(now)
-            if len(self._hits) > 50_000:  # bound memory under a flood of distinct keys
-                for k in [k for k, v in self._hits.items() if not v or now - v[-1] > self.window]:
-                    self._hits.pop(k, None)
+            self._hits.move_to_end(key)
             return True
 
     def reset(self):

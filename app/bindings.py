@@ -1,7 +1,7 @@
 """Per-user, per-chat provider + account + region binding.
 Rules: one plan = one user + one org + one provider + one account + one region. Bound at proposal, re-checked at execution.
 An account is usable by a user only if it is in their org AND (shared with the org OR owned by them OR legacy org-wide)."""
-from . import models
+from . import contexts, models
 from .regions import is_real_region, label, normalize_region
 
 
@@ -9,8 +9,8 @@ class BindingError(Exception):
     pass
 
 
-def can_use(user, acct, workspace_id=None) -> bool:
-    if not acct or acct.status != "active" or acct.org_id != user.org_id:
+def can_use(user, acct, workspace_id=None, *, org_id=None) -> bool:
+    if not acct or acct.status != "active" or acct.org_id != (user.org_id if org_id is None else org_id):
         return False
     if (acct.connection_state or "connected") != "connected":
         return False  # connecting, needs attention, disconnected, revoked or error connections are never used
@@ -30,12 +30,19 @@ def in_workspace(acct, workspace_id) -> bool:
 
 def usable_accounts(db, user, workspace_id=None) -> list:
     rows = db.query(models.CloudAccount).filter_by(org_id=user.org_id, status="active").order_by(models.CloudAccount.id).all()
-    return [a for a in rows if can_use(user, a, workspace_id)]
+    return [a for a in rows if can_use(user, a, workspace_id) and _can_see_account_workspace(db, user, a)]
 
 
 def get_account(db, user, account_id):
     a = db.get(models.CloudAccount, int(account_id)) if account_id else None
-    return a if can_use(user, a) else None
+    return a if can_use(user, a) and _can_see_account_workspace(db, user, a) else None
+
+
+def _can_see_account_workspace(db, user, account):
+    if account.workspace_id is None:
+        return True
+    workspace = db.get(models.Workspace, account.workspace_id)
+    return bool(workspace and workspace.org_id == account.org_id and contexts.can_see_workspace(db, user, workspace))
 
 
 def resolve(db, user, conv) -> dict:
@@ -53,7 +60,9 @@ def resolve(db, user, conv) -> dict:
             return {"account": None, "region": None, "source": "workspace_mismatch"}
         acct, source = candidate, "chat"
     if acct is None and user.default_account_id:
-        acct, source = get_account(db, user, user.default_account_id), "default"
+        candidate = get_account(db, user, user.default_account_id)
+        if candidate is not None and in_workspace(candidate, ws_id):
+            acct, source = candidate, "default"
     if acct is None:
         acc = usable_accounts(db, user, ws_id)
         if len(acc) == 1:
@@ -159,16 +168,20 @@ def assert_plan_binding(db, plan, acct):
     """Execution-time re-check (the proposal-time check is the policy + resolve). Raises BindingError."""
     if not acct or acct.org_id != plan.org_id or acct.status != "active" or not acct.creds_enc:
         raise BindingError("The cloud account for this plan is not active any more. Reconnect it in Cloud Accounts and ask me again.")
-    if (plan.hash_v or 1) < 2:
-        return  # legacy plan: org + account checks above are all that existed
-    if acct.id != plan.account_id or acct.provider != plan.provider:
+    if acct.id != plan.account_id or ((plan.hash_v or 1) >= 2 and acct.provider != plan.provider):
         raise BindingError(f"This plan was made for {label(plan.provider)} and a different account. I won't run it here.")
-    if not is_real_region(plan.region):
+    if (plan.hash_v or 1) >= 2 and not is_real_region(plan.region):
         raise BindingError("This plan has no region. Ask me to prepare it again.")
     creator = db.get(models.User, plan.created_by)
-    if not creator or creator.org_id != plan.org_id:
+    if not creator or contexts.role_of(db, creator, plan.org_id) is None:
         raise BindingError("The person who requested this plan is no longer in the organization.")
-    if not can_use(creator, acct, plan.workspace_id):
+    scope = contexts.plan_workspace_id(db, plan)
+    if acct.workspace_id not in (None, scope) or not can_use(creator, acct, scope, org_id=plan.org_id):
         raise BindingError(f"The person who requested this plan can't use account '{acct.name}' any more "
                            "(it is no longer shared with them, or it is not part of this plan's workspace). "
                            "Connect or switch accounts in the website and ask again.")
+    if scope is not None:
+        try:
+            contexts.require(db, creator, "use_cloud", org=plan.org_id, workspace_id=scope)
+        except contexts.ContextError as exc:
+            raise BindingError("The person who requested this plan no longer has access to use this workspace.") from exc
