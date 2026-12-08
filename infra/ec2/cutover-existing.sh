@@ -24,7 +24,7 @@ if [[ ! $public_ip =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]] ||
 fi
 
 probe_https() {
-    curl --silent --show-error --max-time 10 \
+    curl --noproxy '*' --silent --show-error --max-time 10 \
         --connect-to "$public_ip:443:127.0.0.1:443" "https://$public_ip$1" "${@:2}"
 }
 # Confirm the existing certificate matches the origin before making any changes.
@@ -50,13 +50,15 @@ rollback_nginx() {
     printf 'Cutover check failed. Restoring the previous Nginx configuration.\n' >&2
     sudo install -m 0644 "$saved_proxy" "$live_proxy_config"
     sudo nginx -t
-    sudo systemctl reload nginx
+    sudo nginx -s reload
 }
 cutover() {
     sudo install -m 0644 "$proxy_config" "$live_proxy_config" &&
-        sudo nginx -t && sudo systemctl reload nginx &&
-        [[ $(probe_https /health --fail) == '{"ok":true}' ]] &&
-        probe_https /api/auth/providers --fail --output /dev/null
+        sudo nginx -t && sudo nginx -s reload &&
+        # Reload signals the master asynchronously. Old workers can still answer with 502.
+        [[ $(probe_https /health --fail --retry 8 --retry-delay 1 --retry-max-time 15 \
+            --write-out $'\n%{http_code}') == $'{"ok":true}\n200' ]] &&
+        [[ $(probe_https /api/auth/providers --fail --output /dev/null --write-out '%{http_code}') == 200 ]]
 }
 if ! cutover; then
     rollback_nginx
