@@ -68,3 +68,6 @@
 .editorial .public-brand img { background:#080808; padding:.35rem .45rem; border-radius:.3rem; }
 .app-brand-mark { width:1.65rem; height:auto; vertical-align:middle; margin-inline-end:.4rem; }
 #login .auth-brand img { display:block; width:min(20rem,80vw); height:auto; border-radius:.45rem; }
+
+#chat-workspace { max-width:min(32vw,15rem); padding:.35rem; color:var(--tx); background:var(--panel);
+  border:1px solid var(--bd2); border-radius:.35rem; }

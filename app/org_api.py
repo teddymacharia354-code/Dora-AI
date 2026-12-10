@@ -8,6 +8,7 @@ from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
+from sqlalchemy import inspect
 from sqlalchemy.orm import Session
 
 from . import (authcore, catalogs, channels, contexts, mailer, models, secretscan, storage, terms)
@@ -928,6 +929,10 @@ def delete_workspace(org_id: int, wid: int, u: models.User = Depends(current_use
     if w.is_production:
         raise HTTPException(409, {"code": "production_workspace",
                                   "message": "A production workspace cannot be deleted while it is marked as production."})
+    if inspect(db.connection()).has_table("engineering_projects") and db.query(models.EngineeringProject.id).filter_by(
+        org_id=org.id, workspace_id=w.id
+    ).first():
+        raise HTTPException(409, "This workspace has engineering projects that must be retained.")
     db.query(models.WorkspaceMember).filter_by(workspace_id=w.id).delete(synchronize_session=False)
     db.delete(w)
     models.audit(db, org.id, u.id, "workspace.deleted", workspace_id=wid, name=w.name)

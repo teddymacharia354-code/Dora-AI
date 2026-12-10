@@ -3,7 +3,7 @@
 Every model call runs in the browser through Firebase AI Logic. The server never calls a model.
   * online  -> cloud Gemini (function calling) drives Dora's tools through /api/hybrid/tool
   * offline -> Gemini Nano on the device answers from the last snapshot and prepares drafts
-  * chat summaries -> hybrid (PREFER_ON_DEVICE): Gemini Nano when it is installed, otherwise cloud Gemini
+  * chat summaries -> cloud Gemini
 
 The server keeps every guarantee it had before: tools run here with the same per-user/per-org checks, the model
 never executes anything (deploy only proposes a plan) and a human still approves every plan.
@@ -16,7 +16,7 @@ from sqlalchemy import delete, update
 from sqlalchemy.orm import Session
 import time
 
-from . import agent, bindings, memory, models, secretscan, snapshots, storage
+from . import agent, bindings, contexts, memory, models, secretscan, snapshots, storage
 from .config import SUPPORTED_CLOUD_MODELS, settings
 from .db import get_db
 from .memwindow import title_from
@@ -137,6 +137,8 @@ def _conv(db, u, cid) -> models.Conversation:
     conv = db.get(models.Conversation, cid) if cid else None
     if not conv or conv.user_id != u.id or conv.org_id != u.org_id:
         raise err(404, "conversation_not_found", "conversation not found")
+    if conv.workspace_id is not None:
+        contexts.workspace(db, u, conv.workspace_id, org=u.org_id)
     return conv
 
 

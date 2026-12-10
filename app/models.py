@@ -648,3 +648,20 @@ class GraphObservedResource(Base):
     type: Mapped[str] = mapped_column(String(100))
     identifier: Mapped[str] = mapped_column(String(512))
     observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class EngineeringProject(Base):
+    """Engineering work context independent of infrastructure state."""
+
+    __tablename__ = "engineering_projects"
+    __table_args__ = (Index("ix_engineering_projects_scope", "org_id", "workspace_id", "owner_id"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    org_id: Mapped[int] = mapped_column(ForeignKey("orgs.id"))
+    workspace_id: Mapped[int | None] = mapped_column(ForeignKey("workspaces.id"))
+    owner_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    name: Mapped[str] = mapped_column(String(100))
+    description: Mapped[str] = mapped_column(String(1000))
+    kind: Mapped[str] = mapped_column(String(40))
+    archived: Mapped[bool] = mapped_column(Boolean, default=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)

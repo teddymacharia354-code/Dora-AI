@@ -158,3 +158,39 @@ def test_memory_remember_refuses_secrets_and_search_is_scoped(env):
     s.add(models.Message(conversation_id=cv.id, role="user", content="build a portfolio")); s.commit()
     assert memory.search(s, a, "portfolio")["chats"]
     assert not memory.search(s, b, "portfolio")["chats"]
+
+
+def test_workspace_account_never_becomes_an_unscoped_chat_default(env):
+    s, a, b, c, test, prod, other = env
+    ws = models.Workspace(org_id=a.org_id, name="Scoped", slug="scoped")
+    s.add(ws)
+    s.flush()
+    test.workspace_id = ws.id
+    a.default_account_id = test.id
+    chat = conv(s, a)
+    assert not bindings.in_workspace(test, None)
+    assert bindings.resolve(s, a, chat)["account"].id == prod.id
+    chat.account_id = test.id
+    assert bindings.resolve(s, a, chat)["source"] == "workspace_mismatch"
+    chat.workspace_id = ws.id
+    assert bindings.resolve(s, a, chat)["account"].id == test.id
+
+
+def test_new_conversations_respect_workspace_membership(env):
+    from fastapi import HTTPException
+
+    from app import v3_api
+
+    s, a, b, c, test, prod, other = env
+    ws = models.Workspace(org_id=a.org_id, name="Restricted", slug="restricted")
+    s.add(ws)
+    s.flush()
+    s.add(models.WorkspaceMember(workspace_id=ws.id, user_id=a.id, role="lead"))
+    s.commit()
+    body = v3_api.NewChatIn(workspace_id=ws.id, force_new=True)
+    with pytest.raises(HTTPException) as exc:
+        v3_api.new_chat(body, b, s)
+    assert exc.value.status_code == 404
+    created = v3_api.new_chat(body, a, s)
+    assert created["workspace_id"] == ws.id
+    assert v3_api.new_chat(v3_api.NewChatIn(force_new=True), a, s)["workspace_id"] is None

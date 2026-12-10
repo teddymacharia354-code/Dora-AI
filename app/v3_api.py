@@ -21,6 +21,8 @@ def _conv(db, u, cid) -> models.Conversation:
     c = db.get(models.Conversation, cid)
     if not c or c.user_id != u.id or c.org_id != u.org_id:
         raise HTTPException(404, "chat not found")
+    if c.workspace_id is not None:
+        contexts.workspace(db, u, c.workspace_id, org=u.org_id)
     return c
 
 
@@ -31,7 +33,8 @@ def _ago(dt):
 def _chat_row(db, u, c):
     b = bindings.resolve(db, u, c)
     return {"id": c.id, "title": c.title or "New chat", "pinned": c.pinned, "channel": c.channel,
-            "updated": _ago(c.updated or c.created), "created": _ago(c.created), "context": bindings.describe(b)}
+            "updated": _ago(c.updated or c.created), "created": _ago(c.created), "context": bindings.describe(b),
+            "workspace_id": c.workspace_id}
 
 
 # ---------------- chats ----------------
@@ -39,14 +42,17 @@ def _chat_row(db, u, c):
 def chats(q: str = "", limit: int = 30, offset: int = 0, u: models.User = Depends(current_user),
           db: Session = Depends(get_db)):
     C = models.Conversation
-    qry = db.query(C).filter(C.user_id == u.id, C.org_id == u.org_id, C.archived.is_(False),
+    allowed_workspaces = [workspace.id for workspace in db.query(models.Workspace).filter_by(org_id=u.org_id)
+                          if contexts.can_see_workspace(db, u, workspace)]
+    scope = C.workspace_id.is_(None) | C.workspace_id.in_(allowed_workspaces)
+    qry = db.query(C).filter(scope, C.user_id == u.id, C.org_id == u.org_id, C.archived.is_(False),
                              C.title.isnot(None))  # untitled = empty draft chats
     if q.strip():
         qry = qry.filter(C.title.ilike(like_pattern(q.strip()[:100]), escape="\\"))
     qry = qry.order_by(C.updated.desc(), C.id.desc())
     total = qry.count()
     rows = qry.offset(max(0, offset)).limit(min(max(1, limit), 100)).all()
-    pinned = [] if offset else db.query(C).filter(C.user_id == u.id, C.org_id == u.org_id, C.archived.is_(False),
+    pinned = [] if offset else db.query(C).filter(scope, C.user_id == u.id, C.org_id == u.org_id, C.archived.is_(False),
                                                  C.title.isnot(None), C.pinned.is_(True)) \
         .order_by(C.updated.desc()).limit(20).all()
     return {"total": total, "pinned": [_chat_row(db, u, c) for c in pinned],
@@ -58,19 +64,23 @@ class NewChatIn(BaseModel):
     region: str | None = None
     prompt: str | None = None
     force_new: bool = False
+    workspace_id: int | None = Field(default=None, gt=0)
 
 
 @router.post("/chats")
 def new_chat(b: NewChatIn, u: models.User = Depends(current_user), db: Session = Depends(get_db)):
+    if b.workspace_id is not None:
+        contexts.workspace(db, u, b.workspace_id, org=u.org_id)
+    contexts.require(db, u, "chat", org=u.org_id, workspace_id=b.workspace_id)
     # reuse the user's latest empty draft chat instead of piling up empty rows
     c = None if b.force_new else (db.query(models.Conversation)
-         .filter_by(user_id=u.id, org_id=u.org_id, archived=False, channel="web")
+         .filter_by(user_id=u.id, org_id=u.org_id, archived=False, channel="web", workspace_id=b.workspace_id)
          .filter(models.Conversation.title.is_(None)).order_by(models.Conversation.id.desc()).first())
     if c is not None and db.query(models.Message.id).filter_by(conversation_id=c.id).first() is None:
         c.account_id = c.region = None  # a fresh chat starts from the user's default again
         c.updated = now()
     else:
-        c = models.Conversation(org_id=u.org_id, user_id=u.id, updated=now())
+        c = models.Conversation(org_id=u.org_id, user_id=u.id, updated=now(), workspace_id=b.workspace_id)
         db.add(c)
     db.commit()
     if b.account_id or b.region:
@@ -152,7 +162,7 @@ def context(conversation_id: int | None = None, u: models.User = Depends(current
     b = bindings.resolve(db, u, c)
     return {"active": bindings.describe(b), "source": b["source"],
             "accounts": [{"id": a.id, "provider": a.provider, "name": a.name, "region": a.region, "shared": a.shared,
-                          "mine": a.owner_user_id == u.id} for a in bindings.usable_accounts(db, u)]}
+                          "mine": a.owner_user_id == u.id} for a in bindings.scoped_accounts(db, u, c.workspace_id if c else None)]}
 
 
 # ---------------- files ----------------

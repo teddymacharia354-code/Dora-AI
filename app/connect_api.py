@@ -24,6 +24,8 @@ def _world_conv(db, user, cid: int) -> models.Conversation:
     c = db.get(models.Conversation, cid)
     if not c or c.user_id != user.id or c.org_id != user.org_id or c.provider is None:
         raise HTTPException(404, {"code": "chat_not_found", "message": "That cloud chat was not found."})
+    if c.workspace_id is not None:
+        contexts.workspace(db, user, c.workspace_id, org=user.org_id)
     return c
 
 
@@ -221,16 +223,14 @@ def new_world_chat(provider: str, b: WorldChatIn, u: models.User = Depends(curre
         acc = bindings.get_account(db, u, b.account_id)
         if not acc or acc.provider != provider:
             raise HTTPException(404, {"code": "account_not_usable", "message": "That account is not usable for this world."})
-        if b.workspace_id and not bindings.in_workspace(acc, b.workspace_id):
+        if not bindings.in_workspace(acc, b.workspace_id):
             raise HTTPException(403, {"code": "account_not_in_workspace",
                                       "message": "That cloud account belongs to a different workspace."})
     else:
-        pool = [a for a in bindings.usable_accounts(db, u) if a.provider == provider]
-        if b.workspace_id:
-            pool = [a for a in pool if bindings.in_workspace(a, b.workspace_id)]
-            if not pool:
-                raise HTTPException(409, {"code": "no_connection_in_workspace",
-                                          "message": f"No verified {LABELS[provider]} connection is available in that workspace."})
+        pool = [a for a in bindings.scoped_accounts(db, u, b.workspace_id) if a.provider == provider]
+        if b.workspace_id and not pool:
+            raise HTTPException(409, {"code": "no_connection_in_workspace",
+                                      "message": f"No verified {LABELS[provider]} connection is available in that workspace."})
         acc = pool[0] if pool else None
     if not acc:
         raise HTTPException(409, {"code": "no_connection",
