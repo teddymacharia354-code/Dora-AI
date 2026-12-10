@@ -63,3 +63,8 @@
 .you { color:#fff; }
 .plan-ack { display:flex; align-items:center; gap:.6rem; margin:.75rem 0; }
 .plan-ack input { accent-color:var(--action); }
+
+.public-brand img { display:block; width:clamp(3.5rem,9vw,5.25rem); height:auto; }
+.editorial .public-brand img { background:#080808; padding:.35rem .45rem; border-radius:.3rem; }
+.app-brand-mark { width:1.65rem; height:auto; vertical-align:middle; margin-inline-end:.4rem; }
+#login .auth-brand img { display:block; width:min(20rem,80vw); height:auto; border-radius:.45rem; }

@@ -60,6 +60,19 @@ def test_public_pages_and_console_ship_with_hosting_bundle(out):
     assert '<meta name="dora-api" content="">' in (ROOT / "app/static/console.html").read_text()
 
 
+def test_brand_assets_ship_on_public_and_product_pages(out):
+    brand = out / "static" / "brand"
+    for name in ("dora-lockup.png", "dora-lockup-compact.webp", "dora-mascot.png", "dora-wordmark.png",
+                 "dora-favicon.ico", "dora-icon-512.png"):
+        assert (brand / name).is_file()
+    manifest = json.loads((out / "manifest.webmanifest").read_text())
+    for icon in manifest["icons"]:
+        assert (out / icon["src"].lstrip("/")).is_file()
+    assert "/static/brand/dora-lockup-compact.webp" in (out / "index.html").read_text()
+    assert "/static/brand/dora-mascot.png" in (out / "static" / "console.html").read_text()
+    assert not (out / "static" / "dora-hero.png").exists()
+
+
 def test_service_worker_versioned_per_release(out, tmp_path):
     sw = (out / "sw.js").read_text()
     assert 'const CACHE = "dora-shell-v4-test-1";' in sw

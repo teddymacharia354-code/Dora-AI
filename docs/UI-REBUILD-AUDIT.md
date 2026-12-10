@@ -18,4 +18,4 @@ Base: feature/dii-relate at 28d8986. The inspected worktree was clean. The stati
 
 Migrate in layers: establish shared theme tokens and public navigation; retain existing sign-in and app contracts while reshaping their surfaces; introduce additive domain models for missing capabilities after reviewing scope boundaries; extend the existing console with gated graph UX. Test the FastAPI and Hosting bundles with existing regression coverage before handoff.
 
-The checked-in Dora PNG files show a neon wolf. The approved cream mascot source is required for the locked asset family. Production feature availability in this audit is based on the brief; no production verification was performed.
+The checked-in Dora PNG files show a neon wolf. The owner subsequently supplied the approved cream mascot. See [Brand assets](BRAND.md) for the source and its derivative files. Production feature availability in this audit is based on the brief; no production verification was performed.
