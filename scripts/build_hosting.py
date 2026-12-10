@@ -101,13 +101,13 @@ def build(api_origin: str, out: pathlib.Path = OUT, release: str | None = None, 
         shutil.copy2(p, dst)
         copied.append("static/" + rel)
 
-    html = (SRC / "index.html").read_text(encoding="utf-8")
-    if len(META_RE.findall(html)) != 1:
-        raise BuildError('index.html must contain exactly one <meta name="dora-api" content="">')
-    html = META_RE.sub(f'<meta name="dora-api" content="{api_origin}">', html)
-    # Let the browser open the TLS connection to the API while the page is still loading.
-    html = html.replace('<meta name="dora-api"', f'<link rel="preconnect" href="{api_origin}">\n<meta name="dora-api"', 1)
-    (out / "index.html").write_text(html, encoding="utf-8")
+    for name, target in (("index.html", out / "index.html"), ("console.html", out / "static" / "console.html")):
+        html = (SRC / name).read_text(encoding="utf-8")
+        if len(META_RE.findall(html)) != 1:
+            raise BuildError(f'{name} must contain exactly one <meta name="dora-api" content="">')
+        html = META_RE.sub(f'<meta name="dora-api" content="{api_origin}">', html)
+        html = html.replace('<meta name="dora-api"', f'<link rel="preconnect" href="{api_origin}">\n<meta name="dora-api"', 1)
+        target.write_text(html, encoding="utf-8")
 
     sw = (SRC / "sw.js").read_text(encoding="utf-8")
     if len(CACHE_RE.findall(sw)) != 1:

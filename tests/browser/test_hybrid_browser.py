@@ -98,7 +98,8 @@ def test_unsupported_language_is_never_sent_to_nano(make_page, user, ui, text, e
     assert "cloud Gemini" in reply or "Gemini" in reply  # offers cloud Gemini instead
     n = nano(pg)
     assert n["create"] == [] and n["prompts"] == []  # no silent English fallback
-    assert pg.locator(".dcard").count() >= 1  # request kept as a draft
+    assert pg.locator("[data-save-draft]").count() == 1
+    assert pg.evaluate("DoraHybrid.Drafts.list()") == []
     assert pg.cloud_requests == []
 
 
@@ -202,15 +203,18 @@ def test_stop_cancels_a_streaming_reply(make_page, user, fake_gemini):
 
 # ---------- offline drafts, reconnection, snapshots ----------
 def test_offline_draft_then_reconnect_offers_it(make_page, user, fake_gemini):
-    pg = make_page(nano={"state": "available", "reply": {"intent": "build_request", "answer": "Saved as a draft for later.",
+    pg = make_page(nano={"state": "available", "reply": {"intent": "build_request", "answer": "Review this offline draft.",
                                                           "draft": {"title": "Backup bucket", "summary": "Add a backup bucket",
                                                                     "steps": ["Check accounts", "Plan bucket"]}}})
     open_app(pg, user)
     go_offline(pg)
     reply = send(pg, "please create a backup bucket for my photos")
-    assert "Saved as a draft for later." in reply
+    assert "Review this offline draft." in reply
     assert "Backup bucket" in pg.locator(".dcard").last.inner_text()
-    assert pg.evaluate("DoraHybrid.Drafts.list().then(l => l.length)") == 1
+    assert pg.evaluate("DoraHybrid.Drafts.list()") == []
+    pg.locator("[data-save-draft]").click()
+    pg.wait_for_function("DoraHybrid.Drafts.list().then(l => l.length === 1)")
+    pg.wait_for_function("DoraHybrid.OfflineTurns.keys().then(l => l.length > 0)")
     assert pg.cloud_requests == []  # zero cloud requests while offline
     pg.context.set_offline(False)
     pg.wait_for_selector("#rcm", timeout=30000)  # "You're back online" dialog
@@ -393,8 +397,9 @@ def test_unverified_inference_source_is_never_shown_as_nano(make_page, user, lab
     assert turns and turns[0]["source"] == "none" and turns[0]["failure"] == "device_unverified"
     assert any(e["kind"] == "device.error" and e["code"] == "device_unverified" for e in d["events"])
     assert not d["latency"]["nano"].get("first_chunk_ms")  # no Nano success metric recorded
-    drafts = pg.evaluate("DoraHybrid.Drafts.list()")
-    assert drafts and all(x["source"] == "none" and "UNVERIFIED" not in json.dumps(x) for x in drafts)
+    assert pg.evaluate("DoraHybrid.Drafts.list()") == []
+    pg.locator("[data-discard-draft]").click()
+    assert pg.evaluate("DoraHybrid.Drafts.list()") == []
     assert pg.cloud_requests == []
     st = pg.evaluate("DoraHybrid.selfTest('device', { lang: 'en' })")
     assert st["ok"] is False and st["code"] == "device_unverified"

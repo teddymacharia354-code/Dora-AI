@@ -50,6 +50,16 @@ def test_api_origin_injected_once(out):
     assert '<meta name="dora-api" content="">' in src, "the backend-served page must stay same-origin"
 
 
+def test_public_pages_and_console_ship_with_hosting_bundle(out):
+    landing = (out / "index.html").read_text()
+    for page in ("platform", "solutions", "resources"):
+        assert f'href="/static/{page}.html"' in landing
+        assert (out / f"static/{page}.html").is_file()
+    console = (out / "static/console.html").read_text()
+    assert console.count(f'<meta name="dora-api" content="{API}">') == 1
+    assert '<meta name="dora-api" content="">' in (ROOT / "app/static/console.html").read_text()
+
+
 def test_service_worker_versioned_per_release(out, tmp_path):
     sw = (out / "sw.js").read_text()
     assert 'const CACHE = "dora-shell-v4-test-1";' in sw

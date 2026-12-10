@@ -7,8 +7,7 @@
 //   OFFLINE       Gemini Nano on the device (InferenceMode.ONLY_ON_DEVICE), single turn, structured JSON output.
 //                 It reads the cached project snapshot plus the request and writes an answer and, for build
 //                 requests, a draft. No cloud call is attempted while offline.
-//   SUMMARIES     InferenceMode.PREFER_ON_DEVICE: the rolling chat summary runs on Gemini Nano when it is already
-//                 installed, otherwise on cloud Gemini. The response's inferenceSource is recorded.
+//   SUMMARIES     Cloud AI handles rolling chat summaries.
 //   SNAPSHOTS     First snapshot once the workspace has real state, then every 5 minutes while online and signed in,
 //                 and after important events (plan proposed / completed, reconnect). One snapshot per user at a
 //                 stable key on the server, the latest copy cached (AES-GCM, non-extractable key) in IndexedDB.
@@ -597,18 +596,8 @@ function deviceModel(lang, constraint = OFFLINE_SCHEMA) {
   }
   return H.models.get(id);
 }
-// Summaries: Gemini Nano when it is installed for this language, otherwise the fast cloud model. Languages Nano does
-// not support go straight to the cloud model, so the device is never asked for a language it cannot write.
-function summaryModel(lang) {
-  const l = nanoLang(lang);
-  if (!l) return cloudModel(modelName("fast"));
-  const id = "hybrid:" + l + ":" + modelName("fast");
-  if (!H.models.has(id)) {
-    const { getGenerativeModel, InferenceMode } = H.mods;
-    H.models.set(id, getGenerativeModel(H.ai, { mode: InferenceMode.PREFER_ON_DEVICE, onDeviceParams: { createOptions: nanoOptions(l) },
-                                                inCloudParams: { model: modelName("fast") } }, { timeout: T.firstByte }));
-  }
-  return H.models.get(id);
+function summaryModel() {
+  return cloudModel(modelName("fast"));
 }
 
 /* On-device model availability (Chrome Prompt API, used through Firebase AI Logic), per language. */
@@ -881,27 +870,27 @@ async function offlineTurn({ text, conversationId, lang, contentLang, signal }) 
     reply = `${I18n.t("offline.reply_head", { when }, uiLang)}\n\n${out.answer}`;
     if (out.intent === "build_request") {
       const d = out.draft || {};
-      draft = await Drafts.add({ title: String(d.title || text).slice(0, 80), summary: String(d.summary || ""), steps: (Array.isArray(d.steps) ? d.steps : []).slice(0, 6).map(String),
-                                 request: text, conversation_id: conversationId || null, snapshot_at: snap?.taken_at || null, lang: wrote, source });
+      draft = { title: String(d.title || text).slice(0, 80), summary: String(d.summary || ""), steps: (Array.isArray(d.steps) ? d.steps : []).slice(0, 6).map(String),
+                                 request: text, conversation_id: conversationId || null, snapshot_at: snap?.taken_at || null, lang: wrote, source };
     }
   } else {
     // No usable local model: say so honestly, keep the request for cloud Gemini, and show only facts copied from the snapshot.
-    draft = await Drafts.add({ title: text.slice(0, 80), summary: "", steps: [], request: text, conversation_id: conversationId || null,
-                               snapshot_at: snap?.taken_at || null, lang: wrote, source: "none" });
+    draft = { title: text.slice(0, 80), summary: "", steps: [], request: text, conversation_id: conversationId || null,
+              snapshot_at: snap?.taken_at || null, lang: wrote, source: "none" };
     const rows = snap ? snapshotMatches(snap, text) : [];
     const head = failure === "device_language_unsupported"
       ? I18n.t("offline.lang_unsupported", { language: langLabel(wrote, uiLang) }, uiLang)
       : I18n.t(snap ? "offline.no_model" : "offline.no_snapshot", {}, uiLang);
     reply = head + (rows.length ? `\n\n${I18n.t("offline.reply_head", { when }, uiLang)}\n` + rows.map((r) => "- " + r).join("\n") : "");
   }
-  // The UI renders the saved-draft card itself, so the note is not repeated in the reply text.
+  // Draft candidates remain in memory until the user accepts them.
   const turn = { id: crypto.randomUUID(), user_text: text, reply, at: new Date().toISOString(), source: source === "on_device" ? "on_device" : "snapshot",
-                 draft_id: draft?.id || null };
-  await OfflineTurns.add(conversationId, turn);
+                 draft_id: null };
+  if (!draft) await OfflineTurns.add(conversationId, turn);
   askNotifyPermission();
   log("turn.offline", { source, intent: out?.intent || null, failure, lang: wrote, ms: Math.round(performance.now() - t0), snapshot: !!snap });
   track("offline_turn", { source, intent: out?.intent || "none" });
-  return { offline: true, reply, plan_ids: [], source, draft, failure, snapshot_at: snap?.taken_at || null, conversation_id: conversationId };
+  return { offline: true, reply, plan_ids: [], source, draft, pendingTurn: draft ? turn : null, failure, snapshot_at: snap?.taken_at || null, conversation_id: conversationId };
 }
 function langLabel(code, uiLang) {
   try { return new Intl.DisplayNames([uiLang], { type: "language" }).of(code) || code; } catch { return code; }
@@ -922,7 +911,7 @@ NEW MESSAGES
 ${lines}`;
   const t0 = performance.now();
   try {
-    const resp = (await summaryModel(lang).generateContent(prompt)).response;
+    const resp = (await summaryModel().generateContent(prompt)).response;
     const text = textOf(resp).trim();
     const src = resp.inferenceSource === "on_device" ? "on_device" : "in_cloud";
     metric("summary", { source: src, lang: baseLang(lang), ms: Math.round(performance.now() - t0) });
@@ -1038,7 +1027,7 @@ export async function selfTest(kind, { lang = I18n.lang() } = {}) {
       metric("selftest", r); log("selftest", r); return r;
     } else {
       if (!isOnline()) return { ok: false, kind, code: "offline" };
-      model = summaryModel(lang);
+      model = summaryModel();
     }
     const resp = (await model.generateContent(prompt)).response;
     const r = { ok: true, kind, inferenceSource: resp.inferenceSource || null, text: textOf(resp).slice(0, 40), ms: Math.round(performance.now() - t0) };
