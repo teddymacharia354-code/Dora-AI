@@ -25,6 +25,8 @@ Usage:
   # local testing against a backend on this machine (never for a real deploy):
   python scripts/build_hosting.py --api-origin http://localhost:8000 --allow-localhost
 """
+from __future__ import annotations
+
 import argparse
 import hashlib
 import json
