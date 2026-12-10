@@ -267,6 +267,19 @@ body.offline{--nb:32px}
   <input class="f hide" id="org" name="organization" data-i18n-ph="login.workspace" placeholder="Workspace name (optional)" autocomplete="organization" maxlength="100">
   <div class="row"><button type="submit" class="lb g g1" id="dologin" style="height:50px;margin:6px 0;justify-content:center" data-i18n="login.signin">Sign in</button></div>
   <button type="button" class="mut sm linkbtn" id="swm" data-i18n="login.no_account">New here? Create a workspace</button></form>
+ <button type="button" id="forgot-password" class="mut sm linkbtn hide">Forgot password?</button>
+ <form id="recovery-request" class="card hide">
+  <h2>Reset your password</h2><label>Email <input class="f" name="email" type="email" maxlength="254" required></label>
+  <button class="sm-btn p" type="submit">Send reset link</button> <button class="sm-btn" type="button" data-recovery-back>Back to sign in</button>
+  <p role="status"></p>
+ </form>
+ <form id="recovery-reset" class="card hide">
+  <h2>Choose a new password</h2>
+  <label>New password <input class="f" name="password" type="password" minlength="10" maxlength="200" autocomplete="new-password" required></label>
+  <label>Confirm password <input class="f" name="password_confirm" type="password" minlength="10" maxlength="200" autocomplete="new-password" required></label>
+  <button class="sm-btn p" type="submit">Update password</button> <button class="sm-btn" type="button" data-recovery-back>Back to sign in</button>
+  <p role="status"></p>
+ </form>
  <div id="lerr" role="alert" aria-live="polite" style="color:#f87171;margin-top:6px;text-align:center;max-width:580px"></div>
  <a class="sl" id="signin">Sign in</a><div class="lock"> Your cloud keys are encrypted.</div>
 </div>
@@ -331,7 +344,7 @@ I.cloud='<path d="M7 18a4 4 0 0 1-.5-8 5.5 5.5 0 0 1 10.5 1A3.5 3.5 0 0 1 17 18z
 I.paint='<circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 0 0 18z" fill="currentColor"/>';I.snap='<path d="M4 7c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3z"/><path d="M4 7v10c0 1.7 3.6 3 8 3s8-1.3 8-3V7M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/>';
 I.shield='<path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6z"/>';I.chev='<path d="m9 6 6 6-6 6"/>';I.back='<path d="m15 6-6 6 6 6"/>';
 // Distinct destinations, each with its own address (#/chat/12, #/projects, #/settings/snapshots ...).
-const NAV=[["chat","nav.chat","chat"],["projects","nav.projects","prj"],["library","nav.library","lib"],["files","nav.files","prj"],["memories","nav.memories","mem"],["explore","nav.explore","exp"],["settings","nav.settings","settings"]];
+const NAV=[["chat","nav.chat","chat"],["projects","nav.projects","prj"],["library","nav.library","lib"],["files","nav.files","prj"],["memories","nav.memories","mem"],["explore","nav.explore","exp"],["resources","nav.resources","cld"],["operations","nav.operations","exp"],["settings","nav.settings","settings"]];
 
 /* ---------- theme ---------- */
 // Dark (Dora's night-sky palette) is the default; Light and System are real alternatives, chosen in Settings.
@@ -362,7 +375,7 @@ function oauthGo(provider,btn){if(!navigator.onLine){lerr(tr("login.offline"));r
 $("#bgoogle").onclick=e=>oauthGo("google",e.currentTarget);$("#bgithub").onclick=e=>oauthGo("github",e.currentTarget);
 // Coming back with the browser's Back button restores the page from cache: re-enable the buttons.
 addEventListener("pageshow",()=>{$("#bgoogle").disabled=false;$("#bgithub").disabled=false});
-const showEmail=(reg,keep)=>{REG=reg;$("#emailbox").classList.remove("hide");$("#signin").classList.add("hide");$("#org").classList.toggle("hide",!reg);$("#pw2w").classList.toggle("hide",!reg);$("#pwhint").classList.toggle("hide",!reg);$("#pw").autocomplete=reg?"new-password":"current-password";
+const showEmail=(reg,keep)=>{REG=reg;$("#forgot-password").classList.toggle("hide",reg);$("#emailbox").classList.remove("hide");$("#signin").classList.add("hide");$("#org").classList.toggle("hide",!reg);$("#pw2w").classList.toggle("hide",!reg);$("#pwhint").classList.toggle("hide",!reg);$("#pw").autocomplete=reg?"new-password":"current-password";
  if(!reg){$("#pw2").value=""}
  $("#dologin").textContent=tr(reg?"login.register":"login.signin");$("#swm").textContent=tr(reg?"login.have_account":"login.no_account");if(!keep)lerr("");fieldErr(null)};
 $("#bemail").onclick=()=>showEmail(false);$("#signin").onclick=()=>showEmail(false);$("#swm").onclick=()=>showEmail(!REG);
@@ -404,6 +417,44 @@ $("#emailbox").addEventListener("submit",async e=>{e.preventDefault();
   if(!reg&&er.status===401){$("#pw").value="";$("#pw").focus()}}
  finally{LOGIN_BUSY=false;btn.disabled=false;btn.removeAttribute("aria-busy");btn.textContent=label}});
 
+let recoveryToken="";
+function recoveryScreen(mode){
+ for(const id of ["emailbox","bemail","bgoogle","bgithub","signin","forgot-password","recovery-request","recovery-reset"]){
+  $("#"+id).classList.add("hide");
+ }
+ lerr("");
+ const form=$("#recovery-"+mode);
+ form.classList.remove("hide");
+ form.querySelector("[role=status]").textContent="";
+ form.querySelector("input").focus();
+}
+$("#forgot-password").onclick=()=>{recoveryScreen("request");$("#recovery-request").elements.email.value=$("#em").value};
+$$("[data-recovery-back]").forEach(button=>button.onclick=()=>{
+ recoveryToken="";
+ $("#recovery-request").classList.add("hide");$("#recovery-reset").classList.add("hide");
+ loginInit();showEmail(false);
+});
+for(const mode of ["request","reset"]){
+ const form=$("#recovery-"+mode);
+ form.onsubmit=async event=>{
+  event.preventDefault();
+  const submit=form.querySelector("[type=submit]"),status=form.querySelector("[role=status]");
+  submit.disabled=true;
+  try{
+   const body=Object.fromEntries(new FormData(form));
+   if(mode==="reset")body.token=recoveryToken;
+   await api("/auth/password-recovery/"+mode,{method:"POST",body});
+   form.reset();
+   if(mode==="request"){status.textContent="If this account can be recovered by email, a reset link will arrive shortly."}
+   else{
+    recoveryToken="";T="";localStorage.removeItem("t");localStorage.removeItem("dora_me");
+    form.classList.add("hide");await loginInit();showEmail(false);
+    lerr("Password updated. Sign in with your new password.");
+   }
+  }catch(error){status.textContent=error.message}
+  finally{submit.disabled=false}
+ };
+}
 /* ---------- public landing page ---------- */
  
 function showLanding(){
@@ -480,7 +531,7 @@ async function handleEmailLink(){
 // Every destination has its own address. Moving to a new destination pushes one history entry; redirects and
 // "where am I" corrections replace the current entry, so Back and Forward always step through real destinations.
 let ROUTE="",NAVSEQ=0;
-const ALIAS={"#/accounts":"#/settings/accounts","#/channels":"#/settings/integrations","#/diagnostics":"#/settings/diagnostics",
+const ALIAS={"#/managed-resources":"#/resources","#/accounts":"#/settings/accounts","#/channels":"#/settings/integrations","#/diagnostics":"#/settings/diagnostics",
  "#/audit":"#/settings/activity","#/snapshots":"#/settings/snapshots","#/appearance":"#/settings/appearance"};
 function go(h){if(location.hash!==h)history.pushState(null,"",h);return route()}
 function commit(h,replace){ROUTE=h;if(location.hash!==h)history[replace?"replaceState":"pushState"](null,"",h);renderNav()}
@@ -492,6 +543,8 @@ async function route(){let h=location.hash||"#/chat";closeDialogs();
  if(m){if(!m[1])return openLatestChat();
   if(CONV&&CONV.id===+m[1]&&$("#msgs")){setRoute(h);setTitle(CONV.title||tr("chat.new"));return}
   return openChat(+m[1],{replace:true}).catch(e=>{toast(e.status===404?tr("chat.not_found"):e.message);return openLatestChat()})}
+ const resource=h.match(/^#\/resources\/(\d+)$/);
+ if(resource)return openRecordedResource(+resource[1]);
  const project=h.match(/^#\/projects\/(\d+)$/);
  if(project)return openProject(+project[1]);
  const k=h.slice(2);if(PAGE_FNS[k])return openPage(k);
@@ -788,7 +841,7 @@ function drawPlan(d,p,run){const pc=d.querySelector(".pc"),admin=ME.role==="admi
 
 /* ---------- pages ---------- */
 // Pages render inside #pg. Each shows a loading state, and a retryable error state if its data can't be loaded.
-const PAGE_TITLE={projects:"nav.projects",environments:"nav.projects",files:"nav.files",library:"nav.library",memories:"nav.memories",explore:"nav.explore",plans:"nav.plans",settings:"nav.settings",
+const PAGE_TITLE={projects:"nav.projects",environments:"nav.projects",files:"nav.files",resources:"nav.resources",operations:"nav.operations",library:"nav.library",memories:"nav.memories",explore:"nav.explore",plans:"nav.plans",settings:"nav.settings",
  "settings/accounts":"nav.accounts","settings/integrations":"nav.integrations","settings/appearance":"nav.appearance","settings/snapshots":"nav.snapshots",
  "settings/diagnostics":"nav.diagnostics","settings/activity":"nav.activity"};
 async function openPage(k){const seq=++NAVSEQ;closeDrawer();setRoute("#/"+k);setTitle(tr(PAGE_TITLE[k]||"nav.settings"));
@@ -854,8 +907,34 @@ async function pSnapshots(el){const H=await hyb();
   const pb=el.querySelector("#snprevuse");if(pb)pb.onclick=async()=>{busy(pb,"snapshots.restoring");await H.Snapshots.usePrevious();draw({ok:true,text:tr("snapshots.previous_used")})}};
  await draw()}
 const openFromChat=id=>id?openChat(id):0;
-async function pLibrary(el){const r=await api("/library");el.innerHTML=`<h1>${esc(tr("nav.library"))}</h1><p class="mut">Resources Dora has built for you.</p>`+(r.map(x=>`<div class="card"><div class="row"><b class="g">${esc(x.name)}</b><span class="tag">${esc(x.type)}</span><span class="tag">${esc(LBL[x.provider]||x.provider)} \u2022 ${esc(x.region)}</span></div><div class="mut sm" style="word-break:break-all">${esc(x.identifier)}</div>${x.conversation_id?`<a class="sm" style="color:var(--ac);cursor:pointer" data-c="${x.conversation_id}">Open the chat</a>`:""}</div>`).join("")||'<div class="card mut">Nothing built yet. Start a chat and ask for something.</div>');
- el.querySelectorAll("[data-c]").forEach(a=>a.onclick=()=>openChat(+a.dataset.c))}
+async function pResources(el){
+ const module=await import("/static/resource-inventory.js");
+ await module.inventory(el,{api,esc});
+}
+async function askAboutResource(resource){
+ if(SENDING)throw new Error("Wait for your current response before starting this investigation.");
+ if(HST.net!=="online")throw new Error("Reconnect to start an investigation with the selected account.");
+ const chat=await api("/chats",{method:"POST",body:{force_new:true,workspace_id:resource.workspace_id,
+  account_id:resource.account_id}});
+ await openChat(chat.id);
+ if(CONV?.id!==chat.id || !$("#in"))return;
+ const evidence={record_id:resource.id,identifier:resource.identifier,provider:resource.provider,region:resource.region,
+  resource_type:resource.type,recorded_at:resource.recorded_at,source:resource.source};
+ $("#in").value="Investigate this recorded resource using read-only evidence. Explain its purpose and any uncertainties. Do not propose or execute changes. Resource record: "+JSON.stringify(evidence);
+ await send();
+}
+async function openRecordedResource(id){
+ const seq=++NAVSEQ;
+ closeDrawer();setRoute("#/resources/"+id);setTitle(tr("nav.resources"));
+ $("#view").innerHTML='<div class="page"><div class="pgw" id="pg"><p role="status">Loading resource…</p></div></div>';
+ const el=$("#pg");
+ try{const module=await import("/static/resource-inventory.js");await module.resource(el,id,{api,esc,ask:askAboutResource})}
+ catch(e){if(seq===NAVSEQ){el.innerHTML='<a href="#/resources">Back to Resource Explorer</a><p role="alert"></p>';el.querySelector("p").textContent=e.message}}
+}
+async function pLibrary(el){
+ const module=await import("/static/knowledge.js");
+ await module.library(el,{api,esc,orgId:ME.org_id});
+}
 async function pMemories(el){const m=await api("/memories");const g={pref:"Preferences",deploy:"Past deploys",note:"Notes"};
  el.innerHTML=`<h1>${esc(tr("nav.memories"))}</h1><p class="mut">What I remember about your cloud setup. You can edit or delete anything.</p><div class="card"><div class="row"><input class="f g" id="mk" placeholder="Topic (e.g. default region)"><input class="f g" id="mv" placeholder="What to remember"><button class="sm-btn p" id="ma">Add</button></div><div class="err sm" id="me"></div></div>`+
  Object.keys(g).map(k=>{const r=m.filter(x=>x.kind===k);return r.length?`<div class="sec">${g[k]}</div>`+r.map(x=>`<div class="card"><div class="row"><b class="g">${esc(x.key)}</b><button class="sm-btn" data-e="${x.id}">Edit</button><button class="sm-btn" data-d="${x.id}">Delete</button></div><div class="mut">${esc(x.value)}</div></div>`).join(""):""}).join("")||'<div class="mut">Nothing yet.</div>';
@@ -893,18 +972,8 @@ async function pAccounts(el){const as=await api("/accounts");const mine=a=>a.own
  el.querySelectorAll("[data-df]").forEach(b=>b.onclick=async()=>{try{if(!CONV)await newChat(true);await api("/chats/"+CONV.id+"/context",{method:"PUT",body:{account_id:+b.dataset.df,make_default:true}});toast("Saved as your default");refreshCtx()}catch(e){toast(e.message)}});
  el.querySelectorAll("[data-s]").forEach(c=>c.onchange=()=>api(`/accounts/${c.dataset.s}/share`,{method:"PUT",body:{shared:c.checked}}).catch(e=>{toast(e.message);c.checked=!c.checked}));
  el.querySelectorAll("[data-r]").forEach(b=>b.onclick=async()=>{if(confirm("Revoke this account? Stored credentials are deleted.")){await api("/accounts/"+b.dataset.r,{method:"DELETE"}).catch(e=>toast(e.message));pAccounts(el);refreshCtx()}});
- if(ME.role!=="admin")return el.insertAdjacentHTML("beforeend",'<p class="mut sm">Only admins can connect new accounts.</p>');
- el.insertAdjacentHTML("beforeend",`<div class="card"><h3 style="margin-top:0">Connect a cloud account</h3><p class="mut sm">Use a dedicated least-privilege identity. Keys are encrypted and never shown again.</p>
- <select class="f" id="pv"><option value="aws">AWS</option><option value="azure">Azure</option><option value="gcp">Google Cloud</option></select><input class="f" id="an" placeholder="Name (e.g. AWS prod)">
- <div id="f-aws"><input class="f" id="ar" value="us-east-1" placeholder="Default region"><input class="f" id="ak" placeholder="Access key ID" autocomplete="off"><input class="f" id="as" type="password" placeholder="Secret access key" autocomplete="off"><input class="f" id="at" type="password" placeholder="Session token (optional)" autocomplete="off"></div>
- <div id="f-azure" class="hide"><input class="f" id="zt" placeholder="Tenant ID"><input class="f" id="zc" placeholder="Client (app) ID"><input class="f" id="zs" type="password" placeholder="Client secret" autocomplete="off"><input class="f" id="zb" placeholder="Subscription ID"></div>
- <div id="f-gcp" class="hide"><textarea class="f" id="gj" rows="5" placeholder="Paste service account JSON key" autocomplete="off"></textarea></div>
- <label class="sm"><input type="checkbox" id="sh"> Share with my organization</label><div class="err sm" id="ce"></div><button class="sm-btn p" id="cn" style="margin-top:8px">Validate and connect</button></div>`);
- const sw=()=>["aws","azure","gcp"].forEach(k=>$("#f-"+k).classList.toggle("hide",$("#pv").value!==k));$("#pv").onchange=sw;
- $("#cn").onclick=async()=>{try{$("#ce").textContent="";const v=$("#pv").value,body={provider:v,name:$("#an").value,shared:$("#sh").checked};
-  if(v==="aws")Object.assign(body,{region:$("#ar").value,access_key_id:$("#ak").value,secret_access_key:$("#as").value,session_token:$("#at").value});
-  if(v==="azure")Object.assign(body,{tenant_id:$("#zt").value,client_id:$("#zc").value,client_secret:$("#zs").value,subscription_id:$("#zb").value});
-  if(v==="gcp")body.service_account_json=$("#gj").value;await api("/accounts",{method:"POST",body});hyb().then(H=>H.event("account_connected"));await refreshCtx();pAccounts(el)}catch(e){$("#ce").textContent=e.message}}}
+ el.insertAdjacentHTML("beforeend",'<p><a href="/static/console.html#/clouds">Open guided cloud connections</a></p>');
+}
 async function pChannels(el){const c=await api("/channels");const n={telegram:"Telegram",slack:"Slack (DMs only)",whatsapp:"WhatsApp"};
  el.innerHTML=`<h1>${esc(tr("nav.integrations"))}</h1><p class="mut">Talk to Dora from WhatsApp, Telegram or Slack. They use the same account, region and approvals as the website.</p>
  <div class="card">${Object.keys(n).map(k=>`<div class="row"><b class="g">${n[k]}</b><span class="tag">${c.configured[k]?"enabled":"not set up on this server"}</span></div>`).join("")}
@@ -914,6 +983,10 @@ async function pChannels(el){const c=await api("/channels");const n={telegram:"T
  $("#lc").onclick=async()=>{try{const d=await api("/channels/link-code",{method:"POST"});$("#lco").innerHTML=`Send this to the bot within ${d.expires_minutes} minutes (one-time):<pre id="lk">link ${esc(d.code)}</pre><button class="sm-btn" id="lcp">Copy</button> ${c.telegram_bot?`<a style="color:var(--ac)" href="https://t.me/${esc(c.telegram_bot)}?start=${esc(d.code)}" target="_blank" rel="noopener">Open Telegram bot</a>`:""}`;$("#lcp").onclick=()=>navigator.clipboard.writeText("link "+d.code).then(()=>toast("Copied"))}catch(e){toast(e.message)}};
  el.querySelectorAll("[data-u]").forEach(b=>b.onclick=async()=>{await api("/channels/links/"+b.dataset.u,{method:"DELETE"}).catch(e=>toast(e.message));pChannels(el)});
  const ca=$("#ca");if(ca)ca.onchange=()=>api("/channels/settings",{method:"PUT",body:{chat_approvals:ca.checked}}).catch(e=>{toast(e.message);ca.checked=!ca.checked})}
+async function pOperations(el){
+ const module=await import("/static/operations.js");
+ await module.operations(el,{api,esc,orgId:ME.org_id});
+}
 async function pPlans(el){const ps=await api("/plans");el.innerHTML=`<h1>${esc(tr("nav.plans"))}</h1>`+(ps.map(p=>`<div class="card"><div class="row"><b class="g">#${p.id} ${esc(p.title)}</b><span class="tag">${esc(p.status)}</span></div><div class="mut sm">${esc(LBL[p.provider]||"")} ${esc(p.region||"")} \u2022 ${ago(p.created)}</div>${p.conversation_id?`<a class="sm" style="color:var(--ac);cursor:pointer" data-c="${p.conversation_id}">Open the chat</a>`:""}</div>`).join("")||'<div class="card mut">No plans yet.</div>');
  el.querySelectorAll("[data-c]").forEach(a=>a.onclick=()=>openChat(+a.dataset.c))}
 async function pAudit(el){const a=await api("/audit");el.innerHTML=`<h1>${esc(tr("nav.activity"))}</h1>`+a.map(x=>`<div class="card mut sm">${esc(x.ts)} \u2022 <b>${esc(x.event)}</b> \u2022 user ${esc(x.user_id)}<pre>${esc(JSON.stringify(x.detail))}</pre></div>`).join("")}
@@ -967,7 +1040,7 @@ async function pNotifications(el){
   catch(e){button.disabled=false;toast(e.message)}
  });
 }
-const PAGE_FNS={notifications:pNotifications,projects:pProjects,environments:pEnvironments,files:pFiles,library:pLibrary,memories:pMemories,explore:pExplore,plans:pPlans,settings:pSettings,
+const PAGE_FNS={notifications:pNotifications,projects:pProjects,environments:pEnvironments,files:pFiles,resources:pResources,operations:pOperations,library:pLibrary,memories:pMemories,explore:pExplore,plans:pPlans,settings:pSettings,
  "settings/accounts":pAccounts,"settings/integrations":pChannels,"settings/appearance":pAppearance,"settings/snapshots":pSnapshots,
  "settings/diagnostics":pDiag,"settings/activity":pAudit};
 
@@ -976,6 +1049,11 @@ const PAGE_FNS={notifications:pNotifications,projects:pProjects,environments:pEn
 // sent to a server and is removed from the address bar (and history) at once. Unknown codes get a generic message.
 const OAUTH_ERRS=["oauth_unavailable","oauth_cancelled","oauth_state","oauth_expired","oauth_unverified","oauth_failed"];
 (function(){const h=location.hash,q=new URLSearchParams(h.slice(1));
+ const reset=h.match(/^#\/reset=([A-Za-z0-9_-]{32,80})$/);
+ if(reset){
+  recoveryToken=reset[1];history.replaceState(null,"",location.pathname);
+  $("#login").classList.remove("hide");recoveryScreen("reset");return;
+ }
  if(q.get("token")){T=q.get("token");localStorage.t=T;history.replaceState(null,"",location.pathname)}
  else if(q.has("auth_error")||h.startsWith("#error=")){history.replaceState(null,"",location.pathname);const c=q.get("auth_error");window._e=OAUTH_ERRS.includes(c)?c:"oauth_failed"}
  if(window._e){loginInit().then(()=>i18nReady()).then(()=>lerr(tr("auth."+window._e)))}

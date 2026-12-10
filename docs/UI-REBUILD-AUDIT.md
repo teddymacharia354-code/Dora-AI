@@ -19,3 +19,13 @@ Base: feature/dii-relate at 28d8986. The inspected worktree was clean. The stati
 Migrate in layers: establish shared theme tokens and public navigation; retain existing sign-in and app contracts while reshaping their surfaces; introduce additive domain models for missing capabilities after reviewing scope boundaries; extend the existing console with gated graph UX. Test the FastAPI and Hosting bundles with existing regression coverage before handoff.
 
 The checked-in Dora PNG files show a neon wolf. The owner subsequently supplied the approved cream mascot. See [Brand assets](BRAND.md) for the source and its derivative files. Production feature availability in this audit is based on the brief; no production verification was performed.
+
+## Authenticated rebuild checkpoints
+
+- Engineering Projects use a separate table from OpenTofu environments. New chat workspace selection validates membership server-side, and account bindings stay within the conversation's scope.
+- Files has a dedicated owner-scoped list. The Library has separate curated records, immutable revisions, private drafts, and explicit publication to a workspace. The original managed-resource API remains available.
+- Resource Explorer exposes the resources Dora has recorded during deployment, with search, filters, pagination, and a detail view. It labels live configuration and status as unknown. The existing optional Relate view remains the destination for graph evidence.
+- Operations lists existing infrastructure jobs and automation runs without combining their storage models. The feed links users to the existing plan, run and audit workflows.
+- Password recovery uses the existing email token and delivery systems. It applies to verified email/password accounts when email is configured. A successful reset invalidates older sessions.
+
+Apply additive migrations through 0016 before running this branch against an existing database. Deployment, production worker activation and a live SMTP check remain outside the verified local work.

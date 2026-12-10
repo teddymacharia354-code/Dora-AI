@@ -82,12 +82,15 @@ def new_chat(b: NewChatIn, u: models.User = Depends(current_user), db: Session =
     else:
         c = models.Conversation(org_id=u.org_id, user_id=u.id, updated=now(), workspace_id=b.workspace_id)
         db.add(c)
-    db.commit()
     if b.account_id or b.region:
+        db.flush()
         try:
             bindings.switch(db, u, c, account_id=b.account_id, region=b.region)
         except bindings.BindingError as e:
-            raise HTTPException(422, str(e))
+            db.rollback()
+            raise HTTPException(422, str(e)) from e
+    else:
+        db.commit()
     return _chat_row(db, u, c)
 
 

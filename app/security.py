@@ -25,7 +25,9 @@ def verify_password(p: str, h: str) -> bool:
 
 
 def create_token(user_id: int, org_id: int | None = None) -> str:
-    payload = {"sub": str(user_id), "typ": "session", "exp": int(time.time()) + settings.token_ttl}
+    issued_at = time.time()
+    payload = {"sub": str(user_id), "typ": "session", "exp": int(issued_at) + settings.token_ttl,
+               "issued_at": issued_at}
     if org_id:
         payload["org"] = int(org_id)  # the context this session entered; never trusted without a membership check
     return jwt.encode(payload, settings.jwt_secret, algorithm="HS256")
@@ -46,6 +48,10 @@ def current_user(creds: HTTPAuthorizationCredentials | None = Depends(bearer),
         raise _unauth("session_expired", "Your session has expired. Please sign in again.")
     if not user:
         raise _unauth("session_expired", "Your session has expired. Please sign in again.")
+    if user.sessions_revoked_at is not None:
+        issued_at = data.get("issued_at")
+        if type(issued_at) not in (int, float) or issued_at <= models.as_utc(user.sessions_revoked_at).timestamp():
+            raise _unauth("session_expired", "Your session has expired. Please sign in again.")
     # The token can carry an organization context. It is honoured only for an active membership, and the value is
     # applied with set_committed_value so a later commit never persists the switch into the user's primary row.
     claim = data.get("org")

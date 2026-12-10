@@ -77,6 +77,8 @@
  "chat.copied": "Copiado",
  "nav.chat": "Chat",
  "nav.projects": "Proyectos",
+ "nav.operations": "Operaciones",
+ "nav.resources": "Infraestructura",
  "nav.files": "Archivos",
  "nav.library": "Biblioteca",
  "nav.accounts": "Cuentas en la nube",

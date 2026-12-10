@@ -8,13 +8,14 @@ from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
-from sqlalchemy import inspect
+from sqlalchemy import inspect, select
 from sqlalchemy.orm import Session
 
 from . import (authcore, catalogs, channels, contexts, mailer, models, secretscan, storage, terms)
 from .config import settings
 from .db import get_db
 from .security import create_token, current_user, hash_password, verify_password
+from .recovery_api import revoke_links
 
 router = APIRouter(prefix="/api")
 INVITE_TTL_DAYS = 7
@@ -222,10 +223,13 @@ class PasswordIn(BaseModel):
 
 @router.put("/me/password")
 def change_password(b: PasswordIn, u: models.User = Depends(current_user), db: Session = Depends(get_db)):
+    db.execute(select(models.User.id).where(models.User.id == u.id).with_for_update())
+    db.refresh(u, attribute_names=["password_hash", "auth_provider"])
     if u.auth_provider == "email" and not verify_password(b.current_password, u.password_hash):
         raise authcore.auth_error(403, "invalid_credentials", "Your current password is not correct.")
     p = authcore.check_new_password(b.password, b.password_confirm, require_confirm=True)
     u.password_hash = hash_password(p)
+    revoke_links(db, u.id)
     models.audit(db, u.org_id, u.id, "account.password_changed")
     db.commit()
     return {"ok": True, "sessions": "Existing sessions remain valid until they expire."}
@@ -239,11 +243,14 @@ class EmailIn(BaseModel):
 @router.put("/me/email")
 def change_email(b: EmailIn, request: Request, u: models.User = Depends(current_user),
                  db: Session = Depends(get_db)):
+    db.execute(select(models.User.id).where(models.User.id == u.id).with_for_update())
+    db.refresh(u, attribute_names=["password_hash", "auth_provider"])
     if u.auth_provider == "email" and not verify_password(b.password, u.password_hash):
         raise authcore.auth_error(403, "invalid_credentials", "Confirm your password to change your email.")
     email = authcore.normalize_email(b.email)
     if db.query(models.User).filter(models.User.email == email, models.User.id != u.id).first():
         raise authcore.auth_error(409, "account_exists", "That email is already used by another Dora account.")
+    revoke_links(db, u.id)
     u.email, u.email_verified = email, False
     models.audit(db, u.org_id, u.id, "account.email_changed")
     db.commit()
@@ -933,6 +940,10 @@ def delete_workspace(org_id: int, wid: int, u: models.User = Depends(current_use
         org_id=org.id, workspace_id=w.id
     ).first():
         raise HTTPException(409, "This workspace has engineering projects that must be retained.")
+    if inspect(db.connection()).has_table("knowledge_items") and db.query(models.KnowledgeItem.id).filter_by(
+        org_id=org.id, workspace_id=w.id
+    ).first():
+        raise HTTPException(409, "This workspace has library items that must be retained.")
     db.query(models.WorkspaceMember).filter_by(workspace_id=w.id).delete(synchronize_session=False)
     db.delete(w)
     models.audit(db, org.id, u.id, "workspace.deleted", workspace_id=wid, name=w.name)

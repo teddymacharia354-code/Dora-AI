@@ -71,3 +71,6 @@
 
 #chat-workspace { max-width:min(32vw,15rem); padding:.35rem; color:var(--tx); background:var(--panel);
   border:1px solid var(--bd2); border-radius:.35rem; }
+.knowledge-row { display:block; margin-block:.35rem; text-align:left; overflow-wrap:anywhere; }
+.knowledge-content { white-space:pre-wrap; overflow-wrap:anywhere; }
+.resource-filters { display:grid; grid-template-columns:repeat(auto-fit,minmax(9rem,1fr)); gap:.65rem; align-items:end; }

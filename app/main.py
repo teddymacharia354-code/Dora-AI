@@ -16,6 +16,10 @@ from .connect_api import router as connect_router
 from .automation_api import router as automation_router
 from .graph.api import router as dii_router
 from .projects_api import router as projects_router
+from .knowledge_api import router as knowledge_router
+from .resource_inventory import router as inventory_router
+from .operations_api import router as operations_router
+from .recovery_api import router as recovery_router
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 from . import errors
@@ -63,6 +67,10 @@ app.include_router(connect_router)
 app.include_router(automation_router)
 app.include_router(dii_router)
 app.include_router(projects_router)
+app.include_router(knowledge_router)
+app.include_router(inventory_router)
+app.include_router(operations_router)
+app.include_router(recovery_router)
 _STATIC = os.path.join(os.path.dirname(__file__), "static")
 
 

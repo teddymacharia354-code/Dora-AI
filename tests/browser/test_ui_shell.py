@@ -19,7 +19,7 @@ def raw_keys(text):
     return [k for k in re.findall(r"\b[a-z]+\.[a-z_0-9]{3,}\b", text) if k in EN]
 
 ROUTES = {
-    "projects": "Projects", "library": "Library", "memories": "Memories", "explore": "Explore", "plans": "Plans",
+    "projects": "Projects", "library": "Library", "files": "Files", "resources": "Resource Explorer", "operations": "Operations", "memories": "Memories", "explore": "Explore", "plans": "Plans",
     "settings": "Settings", "settings/accounts": None, "settings/integrations": "Connected apps",
     "settings/appearance": "Appearance & language", "settings/snapshots": "Workspace snapshots",
     "settings/diagnostics": None, "settings/activity": None,
@@ -60,7 +60,9 @@ def test_every_destination_renders_its_page(make_page, user):
 def test_sidebar_items_navigate_and_mark_active(make_page, user):
     pg = errors_of(make_page())
     open_app(pg, user)
-    for k in ["projects", "library", "memories", "explore", "settings"]:
+    assert pg.get_attribute("#workspaceMenu", "aria-expanded") == "false"
+    pg.click("#workspaceMenu")
+    for k in ["projects", "library", "files", "memories", "explore", "resources", "operations", "settings"]:
         pg.click(f'#items .it[data-k="{k}"]')
         pg.wait_for_function(f"location.hash === '#/{k}'")
         wait_page(pg)
@@ -136,7 +138,9 @@ def test_desktop_sidebar_collapse_persists(make_page, user, browser):
     ctx = browser.new_context(viewport={"width": 1366, "height": 768}, service_workers="block")
     pg = errors_of(make_page(context=ctx))
     open_app(pg, user)
-    assert pg.locator("#side").is_visible()
+    assert pg.get_attribute("#workspaceMenu", "aria-expanded") == "false"
+    pg.click("#workspaceMenu")
+    pg.wait_for_function("!document.body.classList.contains('side-collapsed')")
     pg.click("#workspaceMenu")
     pg.wait_for_function("document.body.classList.contains('side-collapsed')")
     assert pg.evaluate("localStorage.dora_side") == "0"
@@ -255,4 +259,26 @@ def test_dialogs_close_on_escape_and_navigation(make_page, user):
     pg.evaluate("location.hash = '#/settings'")
     wait_page(pg)
     assert pg.locator(".mask").count() == 0
+    assert pg.page_errors == []
+
+
+def test_create_project_and_publish_private_library_item(make_page, user):
+    pg = errors_of(make_page())
+    open_app(pg, user)
+    pg.evaluate("location.hash = '#/projects'")
+    wait_page(pg)
+    pg.get_by_text("New project", exact=True).click()
+    pg.locator('#project-create [name="name"]').fill("Engineering work")
+    pg.get_by_role("button", name="Create in selected scope").click()
+    pg.get_by_role("heading", name="Engineering work").wait_for()
+
+    pg.evaluate("location.hash = '#/library'")
+    wait_page(pg)
+    pg.get_by_text("New library item", exact=True).click()
+    pg.locator('#knowledge-create [name="title"]').fill("Synthetic runbook")
+    pg.locator('#knowledge-create [name="content"]').fill("Review the plan and its warnings.")
+    pg.get_by_role("button", name="Save draft in selected scope").click()
+    pg.get_by_role("button", name="Submit for review").click()
+    pg.get_by_role("button", name="Publish", exact=True).click()
+    pg.locator("#knowledge-detail").get_by_text("Document · published · Revision 1").wait_for()
     assert pg.page_errors == []

@@ -35,6 +35,7 @@ class User(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     email: Mapped[str] = mapped_column(String(255), unique=True, index=True)
     password_hash: Mapped[str] = mapped_column(String(100))
+    sessions_revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     org_id: Mapped[int] = mapped_column(ForeignKey("orgs.id"), index=True)
     role: Mapped[str] = mapped_column(String(20), default="member")  # admin | member
     name: Mapped[str | None] = mapped_column(String(120), nullable=True)
@@ -665,3 +666,27 @@ class EngineeringProject(Base):
     kind: Mapped[str] = mapped_column(String(40))
     archived: Mapped[bool] = mapped_column(Boolean, default=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class KnowledgeItem(Base):
+    __tablename__ = "knowledge_items"
+    __table_args__ = (Index("ix_knowledge_items_scope", "org_id", "workspace_id", "owner_id"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    org_id: Mapped[int] = mapped_column(ForeignKey("orgs.id"))
+    workspace_id: Mapped[int | None] = mapped_column(ForeignKey("workspaces.id"))
+    owner_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    status: Mapped[str] = mapped_column(String(16), default="draft")
+    revision: Mapped[int] = mapped_column(Integer, default=1)
+
+
+class KnowledgeRevision(Base):
+    __tablename__ = "knowledge_revisions"
+
+    item_id: Mapped[int] = mapped_column(ForeignKey("knowledge_items.id"), primary_key=True)
+    revision: Mapped[int] = mapped_column(Integer, primary_key=True)
+    author_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    title: Mapped[str] = mapped_column(String(140))
+    kind: Mapped[str] = mapped_column(String(32))
+    content: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
