@@ -263,6 +263,10 @@ body.offline{--nb:32px}
   <div class="hint hide" id="pwhint" data-i18n="login.password_rule">Use at least 10 characters.</div>
   <label class="srl" for="pw2" data-i18n="login.confirm_password">Confirm password</label>
   <div class="pwf hide" id="pw2w"><input class="f" id="pw2" name="password_confirm" type="password" data-i18n-ph="login.confirm_password" placeholder="Confirm password" autocomplete="new-password" maxlength="200" aria-describedby="lerr"><button type="button" class="eye" data-for="pw2" aria-controls="pw2" aria-pressed="false" aria-label="Show password" data-i18n-al="login.show_password"><svg class="on" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg><svg class="off" viewBox="0 0 24 24" aria-hidden="true"><path d="M10.6 5.1A10.4 10.4 0 0 1 12 5c6.4 0 10 7 10 7a17.6 17.6 0 0 1-3.2 4.1M6.6 6.6C3.8 8.4 2 12 2 12s3.6 7 10 7a9.7 9.7 0 0 0 5.4-1.6"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/><path d="m3 3 18 18"/></svg></button></div>
+  <div id="sign-up-options" class="hide">
+   <label for="signup-name">Name</label><input class="f" id="signup-name" name="name" maxlength="120" autocomplete="name">
+   <label><input type="checkbox" id="signup-terms"> I accept the <a href="/static/terms.html" target="_blank" rel="noopener">Terms and Conditions</a>.</label>
+  </div>
   <label class="srl" for="org" data-i18n="login.workspace">Workspace name (optional)</label>
   <input class="f hide" id="org" name="organization" data-i18n-ph="login.workspace" placeholder="Workspace name (optional)" autocomplete="organization" maxlength="100">
   <div class="row"><button type="submit" class="lb g g1" id="dologin" style="height:50px;margin:6px 0;justify-content:center" data-i18n="login.signin">Sign in</button></div>
@@ -297,6 +301,7 @@ body.offline{--nb:32px}
   <button id="newb" class="ibtn" type="button" aria-label="New chat" title="New chat"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg></button>
   <span id="apptitle"></span>
   <select id="chat-workspace" class="hide" aria-label="Workspace for new conversations"><option value="">Outside a workspace</option></select>
+  <button id="topSearch" class="ibtn" type="button" aria-label="Search" title="Search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6"/><path d="m15 15 5 5"/></svg></button>
   <button id="notificationsButton" class="ibtn" type="button" aria-label="Notifications" title="Notifications"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-2 7-2 9h16c0-2-2-2-2-9M10 21h4"/></svg></button>
   <button id="profileMenu" class="ibtn" type="button" aria-haspopup="menu" aria-label="Account menu"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="19" cy="12" r="1.3"/></svg></button>
  </header><div id="view"></div></section>
@@ -375,7 +380,7 @@ function oauthGo(provider,btn){if(!navigator.onLine){lerr(tr("login.offline"));r
 $("#bgoogle").onclick=e=>oauthGo("google",e.currentTarget);$("#bgithub").onclick=e=>oauthGo("github",e.currentTarget);
 // Coming back with the browser's Back button restores the page from cache: re-enable the buttons.
 addEventListener("pageshow",()=>{$("#bgoogle").disabled=false;$("#bgithub").disabled=false});
-const showEmail=(reg,keep)=>{REG=reg;$("#forgot-password").classList.toggle("hide",reg);$("#emailbox").classList.remove("hide");$("#signin").classList.add("hide");$("#org").classList.toggle("hide",!reg);$("#pw2w").classList.toggle("hide",!reg);$("#pwhint").classList.toggle("hide",!reg);$("#pw").autocomplete=reg?"new-password":"current-password";
+const showEmail=(reg,keep)=>{REG=reg;$("#sign-up-options").classList.toggle("hide",!reg);$("#forgot-password").classList.toggle("hide",reg);$("#emailbox").classList.remove("hide");$("#signin").classList.add("hide");$("#org").classList.toggle("hide",!reg);$("#pw2w").classList.toggle("hide",!reg);$("#pwhint").classList.toggle("hide",!reg);$("#pw").autocomplete=reg?"new-password":"current-password";
  if(!reg){$("#pw2").value=""}
  $("#dologin").textContent=tr(reg?"login.register":"login.signin");$("#swm").textContent=tr(reg?"login.have_account":"login.no_account");if(!keep)lerr("");fieldErr(null)};
 $("#bemail").onclick=()=>showEmail(false);$("#signin").onclick=()=>showEmail(false);$("#swm").onclick=()=>showEmail(!REG);
@@ -408,7 +413,7 @@ $("#emailbox").addEventListener("submit",async e=>{e.preventDefault();
  const bad=validateAuth(em,pw,pw2);if(bad){fieldErr(bad[1]);lerr(tr(bad[0]));return}
  if(!navigator.onLine){lerr(tr("login.offline"));return}
  LOGIN_BUSY=true;btn.disabled=true;btn.setAttribute("aria-busy","true");btn.innerHTML=`<span class="spin"></span>${esc(tr(reg?"login.creating":"login.signing_in"))}`;lerr("");fieldErr(null);
- try{const body=reg?{email:em,password:pw,password_confirm:pw2,org_name:$("#org").value.trim()}:{email:em,password:pw};
+ try{const body=reg?{email:em,password:pw,password_confirm:pw2,org_name:$("#org").value.trim(),name:$("#signup-name").value.trim(),accept_terms:$("#signup-terms").checked}:{email:em,password:pw};
   const d=await api("/auth/"+(reg?"register":"login"),{method:"POST",body});
   T=d.token;localStorage.t=T;$("#pw").value="";$("#pw2").value="";resetPwVisibility();
   if(reg)sessionStorage.dora_welcome="1";$("#login").classList.add("hide");boot()}
@@ -497,13 +502,14 @@ async function boot(){
   return bootOffline(JSON.parse(cached))}
  await lang;applyI18n();
  showApp();renderNav();
- await handleEmailLink();
+ const linked=await handleEmailLink();
  await loadChatWorkspaces();
  if(sessionStorage.dora_welcome){sessionStorage.removeItem("dora_welcome");toast(tr("login.welcome"),5000)}
  // Background work: none of it blocks the first page. Each part renders its own loading and error state.
  hyb().then(wireStatus).catch(()=>{});
  templates().catch(()=>{});
  refreshLists();
+ if(linked)return;
  const pending=sessionStorage.getItem("dora_pending_prompt");
  if(location.hash.startsWith("#/")&&!pending)await route();
  else await newChat(true,{replace:true});
@@ -521,12 +527,35 @@ async function handleEmailLink(){
    toast("Email verified. You can now connect cloud accounts, approve changes and join organizations.",7000)
   }else{
    const p=await api("/invitations/"+m[2]);
-   const r=await api("/invitations/accept",{method:"POST",body:{token:m[2]}});
-   toast("You joined "+((r.org&&r.org.name)||p.org)+" as "+(r.role||p.role)+". Open the Dora Console to switch to it.",8000)
+   showInvitation(p,m[2]);
+   return true;
   }
  }catch(e){toast(e.message||"That link could not be used.",9000)}
 }
 
+function showInvitation(invitation,token){
+ const view=$("#view");
+ setTitle("Organization invitation");
+ view.innerHTML=`<div class="page"><div class="pgw"><h1>Organization invitation</h1>
+  <p>Invitation to <b>${esc(invitation.org)}</b> as ${esc(invitation.role)}.</p>
+  <p class="mut">Sent to ${esc(invitation.email_hint)}.</p>
+  ${invitation.expired||invitation.status!=="pending"?'<p>This invitation is no longer available. Ask the organization to send another.</p>':
+      '<button type="button" class="sm-btn p" data-accept>Accept invitation</button>'}
+  <a href="#/chat">Back to chat</a><p role="status"></p></div></div>`;
+ const accept=view.querySelector("[data-accept]");
+ if(accept)accept.onclick=async()=>{
+  accept.disabled=true;
+  const status=view.querySelector("[role=status]");
+  try{
+   const result=await api("/invitations/accept",{method:"POST",body:{token}});
+   status.textContent="Invitation accepted. Your current workspace is still active.";
+   const enter=document.createElement("button");
+   enter.type="button";enter.className="sm-btn p";enter.textContent="Switch organization";
+   enter.onclick=()=>{localStorage.t=result.token;location.replace("/")};
+   accept.replaceWith(enter);
+  }catch(e){status.textContent=e.message;accept.disabled=false}
+ };
+}
 /* ---------- navigation: one address per destination ---------- */
 // Every destination has its own address. Moving to a new destination pushes one history entry; redirects and
 // "where am I" corrections replace the current entry, so Back and Forward always step through real destinations.
@@ -554,9 +583,19 @@ async function openLatestChat(){if(CONV&&CONV.id){if(!$("#msgs"))return openChat
  return c?openChat(c.id,{replace:true}):newChat(true,{replace:true})}
 window.addEventListener("popstate",()=>{closeDrawer();$$(".pop").forEach(p=>p.remove());if(ME&&!BOOTED_OFFLINE)route()});
 $("#notificationsButton").onclick=()=>go("#/notifications");
+$("#topSearch").onclick=()=>{
+ if(!sideOpen())setSide(true);
+ requestAnimationFrame(()=>$("#q").focus({preventScroll:true}));
+};
 function navKey(){const r=ROUTE||location.hash||"#/chat";const k=(r.match(/^#\/([a-z]+)/)||[])[1]||"chat";return k==="plans"?"settings":k}
 function renderNav(){const cur=navKey();
- $("#items").innerHTML=NAV.map(([k,lab,ic])=>`<button type="button" class="it${cur===k?" on":""}" data-k="${k}"${cur===k?' aria-current="page"':""}><span class="ic"><svg viewBox="0 0 24 24" aria-hidden="true">${I[ic]}</svg></span><b>${esc(tr(lab))}</b></button>`).join("");
+ const item=([k,lab,ic])=>`<button type="button" class="it${cur===k?" on":""}" data-k="${k}"${cur===k?' aria-current="page"':""}><span class="ic"><svg viewBox="0 0 24 24" aria-hidden="true">${I[ic]}</svg></span><b>${esc(tr(lab))}</b></button>`;
+ const groups = [[null,["chat"]],["nav.group_workspace",["projects","library","files","memories"]],
+  ["nav.group_infrastructure",["resources","operations","explore"]],[null,["settings"]]];
+ $("#items").innerHTML=groups.map(([label,keys])=>
+  (label?`<div class="sec navgroup">${esc(tr(label))}</div>`:"")+
+  NAV.filter(([key])=>keys.includes(key)).map(item).join("")
+ ).join("");
  $$("#items .it").forEach(b=>b.onclick=()=>{closeDrawer();const k=b.dataset.k;go(k==="chat"?(CONV&&CONV.id?"#/chat/"+CONV.id:"#/chat"):"#/"+k)});
  markActiveChat()}
 function markActiveChat(){const on=ROUTE.startsWith("#/chat")&&CONV&&CONV.id;$$("#lists .ch").forEach(r=>{const a=!!on&&+r.dataset.id===CONV.id;r.classList.toggle("on",a);a?r.setAttribute("aria-current","page"):r.removeAttribute("aria-current")})}
@@ -652,12 +691,32 @@ function renderChat(d,empty){const v=$("#view");v.innerHTML=`<div class="chat">
  $("#ctxb").onclick=ctxMenu;$("#hst").onclick=hybridPanel;$("#hst").onkeydown=e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();hybridPanel()}};drawHybrid();$("#plus").onclick=pasteModal;
  const m=$("#msgs");
  if(!d.messages.length){m.innerHTML=`<div class="empty"><h2>${esc(tr("chat.empty_title"))}</h2><div class="mut">${esc(tr("chat.empty_body"))}</div><div class="sug" id="sug"></div></div>`;
-  fillSuggestions()}
+  fillSuggestions();renderOnboardingPanel(m)}
  if(d.has_more)m.insertAdjacentHTML("afterbegin",'<div class="mut sm" style="text-align:center">Showing the latest messages</div>');
  let lastUser=null;d.messages.forEach(x=>{if(x.role==="user"){lastUser=x;m.append(youEl(x.content,x.created,(x.attachment_ids||[]).map(i=>d.attachments[i]).filter(Boolean)))}else{const answer=doraEl(x.content,x.created,false,x.offline);m.append(answer);if(x.turn_status==="failed"&&x.hybrid_turn_id){answer.append(errorCard("unknown",{message:"This response was interrupted. Your message has been saved."},{text:lastUser?.content||"",ids:lastUser?.attachment_ids||[],el:answer,lang:DoraI18n.lang(),retryTurnId:x.hybrid_turn_id}))}}
   (x.plan_ids||[]).forEach(id=>d.plans[id]&&m.append(planEl(id)))});
  m.scrollTop=m.scrollHeight;drawStaged();applyI18n($("#view"));
  const ta=$("#in");ta.oninput=()=>{ta.style.height="auto";ta.style.height=Math.min(ta.scrollHeight,160)+"px"};ta.onkeydown=e=>{if(e.key==="Enter"&&!e.shiftKey&&!e.isComposing){e.preventDefault();send()}};setSendBtn(!!SENDING)}
+function renderOnboardingPanel(messages){
+ if(!ME?.is_personal || ME.onboarding_step==="ready" || BOOTED_OFFLINE)return;
+ const box=document.createElement("section");
+ box.className="card";
+ box.innerHTML=`<h3>Set up your environment</h3><div class="row">
+  <button type="button" class="sm-btn p" data-personal>Continue with a personal environment</button>
+  <a href="/static/console.html#/start">Create an organization</a>
+  <a href="/static/console.html#/org">Review invitations</a></div>
+  ${ME.email_verified?"":'<p>Verify your email to join organizations and connect cloud accounts. <a href="/static/console.html#/start">Verification options</a></p>'}
+  <p role="status"></p>`;
+ messages.querySelector(".empty").append(box);
+ const button=box.querySelector("[data-personal]");
+ button.onclick=async()=>{
+  button.disabled=true;
+  try{
+   await api("/onboarding/type",{method:"POST",body:{account_type:"personal"}});
+   ME.onboarding_step="ready";localStorage.dora_me=JSON.stringify(ME);box.remove();
+  }catch(e){box.querySelector("[role=status]").textContent=e.message;button.disabled=false}
+ };
+}
 // Suggestion chips: real templates from the server. Placeholders show only while the request is running; if it
 // fails the row is simply left out (the chat itself works without it).
 function fillSuggestions(){const box=$("#sug");if(!box)return;const draw=()=>{if(!$("#sug"))return;$("#sug").innerHTML=TPL.slice(0,4).map(t=>`<button type="button" data-p="${esc(t.prompt)}">${esc(t.title)}</button>`).join("");
@@ -1047,7 +1106,7 @@ const PAGE_FNS={notifications:pNotifications,projects:pProjects,environments:pEn
 /* ---------- start ---------- */
 // Google/GitHub return here: #token=<session> on success, #auth_error=<fixed code> on failure. The fragment is never
 // sent to a server and is removed from the address bar (and history) at once. Unknown codes get a generic message.
-const OAUTH_ERRS=["oauth_unavailable","oauth_cancelled","oauth_state","oauth_expired","oauth_unverified","oauth_failed"];
+const OAUTH_ERRS=["oauth_unavailable","oauth_cancelled","oauth_state","oauth_expired","oauth_unverified","oauth_link_verification_required","oauth_failed"];
 (function(){const h=location.hash,q=new URLSearchParams(h.slice(1));
  const reset=h.match(/^#\/reset=([A-Za-z0-9_-]{32,80})$/);
  if(reset){
@@ -1058,9 +1117,10 @@ const OAUTH_ERRS=["oauth_unavailable","oauth_cancelled","oauth_state","oauth_exp
  else if(q.has("auth_error")||h.startsWith("#error=")){history.replaceState(null,"",location.pathname);const c=q.get("auth_error");window._e=OAUTH_ERRS.includes(c)?c:"oauth_failed"}
  if(window._e){loginInit().then(()=>i18nReady()).then(()=>lerr(tr("auth."+window._e)))}
  else if(T)boot();
- else if(sessionStorage.dora_auth_notice || h==="#sign-in" || h==="#get-started"){
+ else if(sessionStorage.dora_auth_notice || h==="#sign-in" || h==="#get-started" || /^#\/(invite|verify)=/.test(h)){
   loginInit();
   if(h==="#get-started")showEmail(true);
+  else if(/^#\/(invite|verify)=/.test(h))showEmail(false);
  }
  else showLanding()})();
 </script></body></html>

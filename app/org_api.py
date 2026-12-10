@@ -327,6 +327,10 @@ def create_org(b: OrgIn, request: Request, u: models.User = Depends(current_user
     db.add(org)
     db.flush()
     db.add(models.Membership(user_id=u.id, org_id=org.id, role="owner", status="active"))
+    workspace = models.Workspace(org_id=org.id, name="General", slug="general", created_by=u.id)
+    db.add(workspace)
+    db.flush()
+    models.audit(db, org.id, u.id, "workspace.created", workspace_id=workspace.id, name=workspace.name)
     u.account_type = "organization"
     u.onboarding_step = "ready"
     models.audit(db, org.id, u.id, "org.created", name=org.name, slug=slug)
@@ -348,7 +352,7 @@ def create_org(b: OrgIn, request: Request, u: models.User = Depends(current_user
                 sent.append(invite_member(db, u, org, email, role, request))
             except HTTPException as e:
                 sent.append({"email": email, "error": e.detail})
-    return {"id": org.id, "name": org.name, "slug": org.slug, "role": "owner", "invitations": sent,
+    return {"id": org.id, "name": org.name, "slug": org.slug, "role": "owner", "invitations": sent, "workspace_id": workspace.id,
             "token": create_token(u.id, org.id)}
 
 

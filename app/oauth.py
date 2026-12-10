@@ -211,6 +211,8 @@ def find_or_create_user(db: Session, provider: str, email: str, name: str) -> mo
         db.add(models.Membership(user_id=u.id, org_id=org.id, role="owner"))
         models.audit(db, org.id, u.id, "org.created", via=provider)
     else:
+        if not u.email_verified:
+            raise OAuthError("oauth_link_verification_required", "existing Dora email is unverified")
         if name and not u.name:
             u.name = name
         if u.auth_provider != provider:

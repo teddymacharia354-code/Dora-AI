@@ -12,8 +12,8 @@
       <li><b>${esc(resource.identifier)}</b> <span class="mut">${esc(resource.kind)}</span>
         <ol class="sm">${path.map((edge) => `<li>
           ${esc(edge.type.replaceAll("_", " ").toLowerCase())}
-          · ${esc(edge.evidence.confidence || "unknown")}
-          ${edge.evidence.field ? " · " + esc(edge.evidence.field) : ""}
+          · ${esc(edge.evidence?.confidence || "unknown")}
+          ${edge.evidence?.field ? " · " + esc(edge.evidence.field) : ""}
           · ${esc(edge.observed_at)}
         </li>`).join("")}</ol>
       </li>`).join("");
@@ -28,7 +28,7 @@
     const result = await api("/dii/accounts");
     if (window.location.hash !== route) return;
     view.innerHTML = `<div class="wrap dii"><h2>Infrastructure intelligence</h2>
-      ${!result.enabled ? '<p class="mut">Infrastructure intelligence is disabled for this deployment.</p>' :
+      ${!result.enabled ? '<p class="mut">The graph projection worker is disabled for this deployment. Relationship traversal and advanced Impact Analysis are unavailable.</p>' :
         !result.accounts.length ? '<p class="mut">Connect a cloud account to explore infrastructure.</p>' :
         `<div class="row dii-filters"><label for="dii-account">Cloud account</label><select id="dii-account">
           ${result.accounts.map((a) => `<option value="${a.id}">${esc(a.name)} · ${esc(a.provider)}
@@ -54,24 +54,45 @@
       const ticket = ++selection;
       const selected = account();
       const map = find("map");
+      let depth = 1;
+      let traversal = 0;
       map.innerHTML = `<h3>Dependency map</h3><b>${esc(resource.identifier)}</b>
         <p class="mut">${esc(resource.kind)} · ${esc(resource.region)} · Observed ${esc(resource.observed_at)}</p>
         <label for="dii-direction">Direction</label> <select id="dii-direction">
           <option value="downstream">Dependents</option><option value="upstream">Dependencies</option>
-        </select><div id="dii-paths" role="status">Loading…</div>`;
+        </select><div class="row"><button type="button" class="btn" id="dii-expand">Expand one hop</button>
+        <button type="button" class="btn" id="dii-export" disabled>Export evidence</button></div>
+        <p class="mut" id="dii-depth"></p><div id="dii-paths" role="status">Loading…</div>`;
       const render = async () => {
+        const requestId = ++traversal;
         const direction = find("direction").value;
         const paths = find("paths");
+        const expand = find("expand"), exportButton = find("export");
+        expand.disabled = exportButton.disabled = true;
+        find("depth").textContent = `Loading up to ${depth} ${depth === 1 ? "hop" : "hops"}. Each request returns at most 25 paths.`;
         paths.textContent = "Loading…";
         try {
           const data = await api(`/dii/accounts/${selected.id}/resources/${resource.key}/dependencies?` +
-            scoped(selected, { direction }));
-          if (ticket === selection && find("direction").value === direction) paths.innerHTML = pathList(data, esc);
+            scoped(selected, { direction, depth, limit:25 }));
+          if (ticket !== selection || requestId !== traversal) return;
+          paths.innerHTML = pathList(data, esc);
+          find("depth").textContent = `Showing up to ${depth} ${depth === 1 ? "hop" : "hops"}.`;
+          expand.disabled = depth >= 4 || !data.paths?.length;
+          exportButton.disabled = !data.paths?.length;
+          exportButton.onclick = () => {
+            const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], {type:"application/json"}));
+            const link = document.createElement("a");
+            link.href = url;
+            link.download = "dora-relationship-evidence.json";
+            link.click();
+            setTimeout(() => URL.revokeObjectURL(url), 1000);
+          };
         } catch {
-          if (ticket === selection) paths.textContent = "Dependencies are unavailable or waiting for projection.";
+          if (ticket === selection && requestId === traversal) paths.textContent = "Dependencies are unavailable or waiting for projection.";
         }
       };
-      find("direction").onchange = render;
+      find("direction").onchange = () => { depth = 1; render(); };
+      find("expand").onclick = () => { if (depth < 4) { depth += 1; render(); } };
       await render();
     }
 

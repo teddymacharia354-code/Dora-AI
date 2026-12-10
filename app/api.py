@@ -20,6 +20,8 @@ class RegisterIn(BaseModel):
     password: str = ""
     password_confirm: str | None = None  # required; compared with password, then discarded (never stored/logged)
     org_name: str = ""
+    name: str = Field(default="", max_length=120)
+    accept_terms: bool = False
 
 
 class LoginIn(BaseModel):
@@ -43,13 +45,17 @@ def register(b: RegisterIn, request: Request, db: Session = Depends(get_db)):
     db.add(org)
     db.flush()
     u = models.User(email=email, password_hash=hash_password(password), org_id=org.id, role="admin",
-                    email_verified=False, account_type="personal", personal_org_id=org.id,
+                    email_verified=False, name=b.name.strip() or None, account_type="personal", personal_org_id=org.id,
                     onboarding_step="verify")
     db.add(u)
     db.flush()
     org.owner_user_id = u.id
     db.add(models.Membership(user_id=u.id, org_id=org.id, role="owner"))
     models.audit(db, org.id, u.id, "org.created")
+    if b.accept_terms:
+        from . import terms
+
+        terms.record(db, u, org_id=org.id, context_type="personal", event="signup", request=request)
     db.commit()
     from .org_api import issue_verification
     verification = issue_verification(db, u, request)

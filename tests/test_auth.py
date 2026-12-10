@@ -359,6 +359,14 @@ def test_google_success_creates_then_links_without_duplicates(client, google):
     google.setattr(oauth, "google_identity", lambda c, v: ("both@example.com", "Both", "sub-2"))
     _, q = _start(client)
     r = client.get(f"/api/auth/google/callback?code=abc&state={q['state'][0]}", follow_redirects=False)
+    assert _frag(r)["auth_error"] == ["oauth_link_verification_required"]
+    assert "token" not in _frag(r)
+    with SessionLocal() as s:
+        existing = s.query(models.User).filter_by(email="both@example.com").one()
+        existing.email_verified = True
+        s.commit()
+    _, q = _start(client)
+    r = client.get(f"/api/auth/google/callback?code=abc&state={q['state'][0]}", follow_redirects=False)
     assert "token" in _frag(r)
     with SessionLocal() as s:
         assert s.query(models.User).filter_by(email="both@example.com").count() == 1

@@ -186,15 +186,15 @@ def test_policies_are_scoped_and_enforced(client):
 def test_workspace_creation_does_not_fail(client):
     t = register(client, "ws@example.com")
     org = client.post("/api/orgs", headers=auth(t), json={"name": "WS Co", "accept_terms": True}).json()
-    with SessionLocal() as s:
-        org_id = s.query(models.User).filter_by(email="ws@example.com").one().org_id
+    org_id = org["id"]
     body = {"name": "Production", "description": "Live", "is_production": True}
     r = client.post(f"/api/orgs/{org_id}/workspaces", headers=auth(org["token"]), json=body)
     assert r.status_code == 200, r.text
     assert r.json()["is_production"] is True
     items = client.get(f"/api/orgs/{org_id}/workspaces", headers=auth(org["token"])).json()["items"]
-    assert [w["name"] for w in items] == ["Production"]
-    assert items[0]["members"][0]["role"] == "lead"
+    assert [w["name"] for w in items] == ["General", "Production"]
+    assert items[0]["id"] == org["workspace_id"]
+    assert items[1]["members"][0]["role"] == "lead"
 
 
 def _workspace_org(org_id: int):

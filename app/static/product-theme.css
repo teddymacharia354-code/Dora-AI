@@ -74,3 +74,11 @@
 .knowledge-row { display:block; margin-block:.35rem; text-align:left; overflow-wrap:anywhere; }
 .knowledge-content { white-space:pre-wrap; overflow-wrap:anywhere; }
 .resource-filters { display:grid; grid-template-columns:repeat(auto-fit,minmax(9rem,1fr)); gap:.65rem; align-items:end; }
+#items { max-height:48dvh; overflow-y:auto; flex-shrink:0; }
+#items .it { min-height:38px; flex-shrink:0; }
+#items .navgroup { margin-top:.45rem; }
+@media(max-width:480px) {
+  #appbar { gap:5px; }
+  #appbar .ibtn { width:36px; height:40px; }
+  #chat-workspace { max-width:23vw; }
+}
