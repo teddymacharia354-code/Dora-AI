@@ -329,6 +329,22 @@ def test_google_cancel(client, google):
     assert _frag(r)["auth_error"] == ["oauth_cancelled"]
 
 
+@pytest.mark.parametrize("requested,allowed", [("https://preview.example.test", True),
+                                              ("https://preview.example.test.attacker.test", False),
+                                              ("https://preview.example.test/path", False)])
+def test_oauth_returns_only_to_the_signed_allowlisted_origin(client, google, requested, allowed):
+    preview = "https://preview.example.test"
+    google.setattr(settings, "cors_allowed_origins", (preview,))
+    google.setattr(oauth, "google_identity", lambda *_: ("preview@example.com", "Preview", "sub-preview"))
+    start = client.get("/api/auth/google/start", params={"return_origin": requested}, follow_redirects=False)
+    state = parse_qs(urlparse(start.headers["location"]).query)["state"][0]
+    response = client.get("/api/auth/google/callback", params={"code": "test", "state": state,
+                          "return_origin": "https://untrusted.example.test"}, follow_redirects=False)
+    assert response.status_code == 303
+    expected = preview if allowed else settings.frontend_url
+    assert response.headers["location"].startswith(expected + "/#token=")
+
+
 def test_google_bad_state(client, google):
     _, q = _start(client)
     forged = jwt.encode({"typ": "oauth_state", "p": "google", "n": "attacker", "exp": int(time.time()) + 60},

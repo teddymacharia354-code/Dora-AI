@@ -16,7 +16,7 @@ Base `feature/dii-relate` · Head `feature/complete-dora-ui-rebuild`
 
 - Migrations 0014–0016 add engineering projects, the knowledge library, and password recovery and session revocation support. The follow-up changes require no additional migration.
 - The Relate graph backend and migrations 0011–0013 are unchanged from the base branch. Production graph integration and advanced Impact Analysis remain deferred.
-- Human approval remains mandatory for infrastructure changes. No worker enablement, infrastructure execution, or deployment is part of this branch.
+- Human approval remains mandatory for infrastructure changes. The Firebase deployment is scoped to a preview channel. It does not enable workers or infrastructure execution.
 - The SQLite test database is created in a fresh temporary directory before the application imports. The Chromium server also creates and migrates its own separate SQLite database.
 
 ## Automated verification
@@ -31,3 +31,9 @@ Base `feature/dii-relate` · Head `feature/complete-dora-ui-rebuild`
 - Recorded inventory is distinct from live provider inventory. Live account discovery, configuration verification, and cross-cloud relationship coverage require separate integration validation.
 - The dependency tree does not yet provide a freeform graph canvas, graph image export, relationship history, or relationship-specific chat handoff.
 - Automation retries cover eligible read-only runs. Live schedulers, notification delivery, provider APIs, Neo4j, and PostgreSQL have not been exercised in this environment.
+
+## Firebase preview
+
+Build with `python3 scripts/build_hosting.py --api-origin https://54.237.29.24`. The bundle uses the existing Hosting site and serves `/console`, `/terms`, and the three public product pages at exact paths. Authenticated views retain their hash routes through sign-in and refresh. OAuth returns to a requested frontend origin only when it is configured on the API and included in the signed, browser-bound state.
+
+The live API answered health checks, but rejected the preview origin in a CORS preflight. It reports PostgreSQL revision `0013` and its OpenAPI document does not include the new Projects, Library, Resource Explorer, or Operations endpoints. Enabling live sign-in requires allowing the exact preview origin. Preview access to those new workflows additionally requires deploying the compatible backend and rehearsing migrations through `0016`. The live backend and database have been left unchanged under the downtime and data-preservation restrictions.

@@ -252,6 +252,7 @@ body.offline{--nb:32px}
 
 <div id="login" class="hide">
  <h1 class="auth-brand"><img src="/static/brand/dora-lockup-compact.webp" width="760" height="277" alt="Dora"></h1><p class="tag1">Your infrastructure engineering workspace.</p>
+ <p id="signin-service-status" class="mut sm hide" role="status" data-i18n="auth.service_unavailable">The sign-in service is unavailable. Try again in a moment.</p>
  <button type="button" class="lb g hide" id="bgoogle"><svg viewBox="0 0 48 48"><path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9 3.6l6.7-6.7C35.6 2.4 30.2 0 24 0 14.6 0 6.5 5.4 2.6 13.3l7.8 6.1C12.3 13.6 17.7 9.5 24 9.5z"/><path fill="#4285F4" d="M46.1 24.5c0-1.6-.1-3.1-.4-4.5H24v9h12.4c-.5 2.9-2.2 5.3-4.6 7l7.4 5.7c4.3-4 6.9-9.9 6.9-17.2z"/><path fill="#FBBC05" d="M10.4 28.6c-.5-1.4-.8-2.9-.8-4.6s.3-3.2.8-4.6l-7.8-6.1C.9 16.5 0 20.1 0 24s.9 7.5 2.6 10.7l7.8-6.1z"/><path fill="#34A853" d="M24 48c6.5 0 11.9-2.1 15.9-5.8l-7.4-5.7c-2.1 1.4-4.8 2.3-8.5 2.3-6.3 0-11.7-4.1-13.6-9.9l-7.8 6.1C6.5 42.6 14.6 48 24 48z"/></svg>Continue with Google</button>
  <button type="button" class="lb hide" id="bgithub"><svg viewBox="0 0 24 24" fill="#fff"><path d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"/></svg>Continue with GitHub</button>
  <button type="button" class="lb" id="bemail"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.8"><rect x="2.500" y="5" width="19" height="14" rx="2.500"/><path d="m3 7 9 6 9-6"/></svg>Continue with Email</button>
@@ -372,11 +373,16 @@ function authMessage(er){
 const AUTH_FIELD={email_required:"em",email_invalid:"em",password_required:"pw",password_too_short:"pw",password_too_long:"pw",password_mismatch:"pw2",workspace_name_too_long:"org"};
 async function loginInit(){$("#landing").classList.add("hide");$("#login").classList.remove("hide");i18nReady().then(()=>{applyI18n($("#login"));if(!$("#emailbox").classList.contains("hide"))showEmail(REG,true)});
  const n=sessionStorage.dora_auth_notice;if(n){sessionStorage.removeItem("dora_auth_notice");i18nReady().then(()=>{showEmail(false,true);lerr(tr("auth."+n))})}
- try{PROV=await api("/auth/providers")}catch{}
+ const status=$("#signin-service-status");
+ try{PROV=await api("/auth/providers");status.classList.add("hide")}
+ catch{PROV={};status.classList.remove("hide")}
  $("#bgoogle").classList.toggle("hide",!PROV.google);$("#bgithub").classList.toggle("hide",!PROV.github)}
 // Google/GitHub: a top-level navigation to the backend, which runs the whole OAuth exchange (the client secret
 // never reaches the browser). The button is disabled while the browser leaves so a double tap can't start two flows.
-function oauthGo(provider,btn){if(!navigator.onLine){lerr(tr("login.offline"));return}btn.disabled=true;lerr("");location.href=API+"/api/auth/"+provider+"/start"}
+function oauthGo(provider,btn){if(!navigator.onLine){lerr(tr("login.offline"));return}btn.disabled=true;lerr("");
+ const url=new URL(API+"/api/auth/"+provider+"/start",location.origin);
+ if(url.origin!==location.origin)url.searchParams.set("return_origin",location.origin);
+ location.href=url.href}
 $("#bgoogle").onclick=e=>oauthGo("google",e.currentTarget);$("#bgithub").onclick=e=>oauthGo("github",e.currentTarget);
 // Coming back with the browser's Back button restores the page from cache: re-enable the buttons.
 addEventListener("pageshow",()=>{$("#bgoogle").disabled=false;$("#bgithub").disabled=false});
@@ -500,6 +506,9 @@ async function boot(){
    // Backend unreachable or failing: say so on the sign-in screen instead of showing an unexplained empty form.
    await loginInit();if(e.network||e.status>=500){await lang;showEmail(false,true);lerr(e.network?authMessage(e):tr("req.unavailable"))}return}
   return bootOffline(JSON.parse(cached))}
+ const consoleRoute=sessionStorage.getItem("dora_console_return");
+ if(consoleRoute!==null){sessionStorage.removeItem("dora_console_return");
+  location.replace("/static/console.html"+(consoleRoute.startsWith("#/")?consoleRoute:""));return}
  await lang;applyI18n();
  showApp();renderNav();
  const linked=await handleEmailLink();
@@ -1117,7 +1126,9 @@ const OAUTH_ERRS=["oauth_unavailable","oauth_cancelled","oauth_state","oauth_exp
  else if(q.has("auth_error")||h.startsWith("#error=")){history.replaceState(null,"",location.pathname);const c=q.get("auth_error");window._e=OAUTH_ERRS.includes(c)?c:"oauth_failed"}
  if(window._e){loginInit().then(()=>i18nReady()).then(()=>lerr(tr("auth."+window._e)))}
  else if(T)boot();
- else if(sessionStorage.dora_auth_notice || h==="#sign-in" || h==="#get-started" || /^#\/(invite|verify)=/.test(h)){
+ else if(sessionStorage.dora_auth_notice || h==="#sign-in" || h==="#get-started" || /^#\/(invite|verify)=/.test(h) ||
+         /^#\/(chat(?:\/\d+)?|(?:projects|resources)\/\d+)$/.test(h) ||
+         (h.startsWith("#/") && (Object.hasOwn(PAGE_FNS,h.slice(2)) || Object.hasOwn(ALIAS,h)))){
   loginInit();
   if(h==="#get-started")showEmail(true);
   else if(/^#\/(invite|verify)=/.test(h))showEmail(false);

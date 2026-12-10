@@ -232,6 +232,7 @@
  "auth.not_authenticated": "Please sign in to continue.",
  "auth.forbidden": "You don't have permission to do that.",
  "auth.network": "Unable to connect to Dora. Check your internet connection and try again.",
+ "auth.service_unavailable": "The sign-in service is unavailable. Try again in a moment.",
  "auth.validation_failed": "Please check the information you entered and try again.",
  "auth.service_unavailable": "Dora is temporarily unavailable. Please try again in a moment.",
  "auth.oauth_unavailable": "Google sign-in isn't available right now. Please continue with email.",

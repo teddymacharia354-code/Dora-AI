@@ -21,6 +21,11 @@ function errText(e) {
   return e && e.message ? e.message : "Something went wrong.";
 }
 
+function signInForConsole() {
+  sessionStorage.setItem("dora_console_return", location.hash);
+  location.replace("/#sign-in");
+}
+
 async function api(path, opts = {}) {
   let r;
   try {
@@ -35,7 +40,8 @@ async function api(path, opts = {}) {
   const data = await r.json().catch(() => ({}));
   if (r.status === 401 && TOKEN) {
     localStorage.removeItem("t");
-    location.replace("/");
+    sessionStorage.dora_auth_notice = "session_expired";
+    signInForConsole();
     return new Promise(() => {});
   }
   if (!r.ok) {
@@ -91,7 +97,7 @@ $("#themeb").onclick = () => {
 
 /* ---------------------------------------------------------------- boot */
 async function boot() {
-  if (!TOKEN) { location.replace("/"); return; }
+  if (!TOKEN) { signInForConsole(); return; }
   try {
     STATE.me = await api("/me");
   } catch (e) {

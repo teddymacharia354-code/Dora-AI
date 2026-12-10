@@ -68,6 +68,21 @@ def test_password_toggle_shows_and_hides_without_submitting(anon):
     assert pg.get_attribute("#pw2", "type") == "text" and pg.get_attribute("#pw", "type") == "password"
 
 
+@pytest.mark.parametrize("path,destination", [("/#/projects", "**/#/projects"),
+                                             ("/console#/org", "**/static/console.html#/org")])
+def test_protected_deep_link_returns_after_sign_in(anon, user, path, destination):
+    pg = anon(path)
+    pg.click("#bemail")
+    pg.fill("#em", user["email"])
+    pg.fill("#pw", "Passw0rd!long-enough")
+    pg.click("#dologin")
+    pg.wait_for_url(destination, timeout=15000)
+    pg.wait_for_function("!!localStorage.t")
+    pg.reload()
+    pg.wait_for_url(destination, timeout=15000)
+    assert not pg.errors
+
+
 @pytest.mark.parametrize("email,pw,pw2,expect", [
     ("", "", "", "Please complete all required fields."),
     ("not-an-email", PW, PW, "Please enter a valid email address."),
