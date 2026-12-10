@@ -8,6 +8,7 @@ from datetime import timedelta
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
+from sqlalchemy import update as sql_update
 from sqlalchemy.orm import Session
 
 from . import (automation_ai, automation_engine, automation_spec, automation_templates, bindings, contexts, models)
@@ -432,6 +433,10 @@ def resume(aid: int, u: models.User = Depends(current_user), db: Session = Depen
 @router.post("/automations/{aid}/run")
 def run_now(aid: int, u: models.User = Depends(current_user), db: Session = Depends(get_db)):
     a = _auto(db, u, aid)
+    return _queue_manual_run(db, u, a)
+
+
+def _queue_manual_run(db, u, a, retry_of=None):
     _enabled(db, a.org_id, a.workspace_id)
     contexts.require(db, u, "use_cloud", org=a.org_id, workspace_id=a.workspace_id)
     if a.status == "draft":
@@ -440,19 +445,29 @@ def run_now(aid: int, u: models.User = Depends(current_user), db: Session = Depe
         raise HTTPException(409, {"code": "already_running",
                                   "message": "This automation already has a run in progress (or one waiting for "
                                              "approval). Wait for it to finish."})
-    r = db.execute(__import__("sqlalchemy").update(models.Automation)
-                   .where(models.Automation.id == a.id, models.Automation.active_run_id.is_(None))
-                   .values(active_run_id=-1, last_run_at=models.now(), updated=models.now()))
+    reservation = sql_update(models.Automation).where(
+        models.Automation.id == a.id, models.Automation.active_run_id.is_(None))
+    if retry_of:
+        acct = _account(db, u, a.account_id)
+        if not bindings.in_workspace(acct, a.workspace_id):
+            raise HTTPException(404, {"code": "account_not_usable", "message": "That account belongs to a different workspace."})
+        if not contexts.provider_allowed(db, a.org_id, acct.provider, a.workspace_id):
+            raise HTTPException(403, {"code": "provider_forbidden", "message": "This provider is unavailable in this workspace."})
+        reservation = reservation.where(models.Automation.version == retry_of.version,
+                                        models.Automation.permission_level == 1,
+                                        models.Automation.status == a.status)
+    r = db.execute(reservation.values(active_run_id=-1, last_run_at=models.now(), updated=models.now()))
     if r.rowcount != 1:
         db.rollback()
-        raise HTTPException(409, {"code": "already_running", "message": "A run has just started."})
+        raise HTTPException(409, {"code": "already_running", "message": "The automation changed or another run started. Refresh and try again."})
     run = models.AutomationRun(automation_id=a.id, org_id=a.org_id, workspace_id=a.workspace_id,
                                account_id=a.account_id, version=a.version, trigger="manual", status="queued",
                                findings=[])
     db.add(run)
     db.flush()
     a.active_run_id = run.id
-    models.audit(db, a.org_id, u.id, "automation.run_requested", automation_id=a.id, run_id=run.id)
+    detail = {"retry_of": retry_of.id} if retry_of else {}
+    models.audit(db, a.org_id, u.id, "automation.run_requested", automation_id=a.id, run_id=run.id, **detail)
     db.commit()
     return {"run": _run_row(run), "note": "Queued. The worker will run it; you can close this page."}
 
@@ -525,7 +540,27 @@ def run_detail(rid: int, u: models.User = Depends(current_user), db: Session = D
     contexts.require(db, u, "view", org=r.org_id, workspace_id=r.workspace_id)
     a = db.get(models.Automation, r.automation_id)
     return {**_run_row(r, with_steps=True, db=db),
+            "can_retry": bool(a and _retryable(r, a)
+                              and contexts.allows(db, u, "use_cloud", org=r.org_id, workspace_id=r.workspace_id)),
             "automation": None if not a else {"id": a.id, "name": a.name, "status": a.status}}
+
+
+def _retryable(run, automation):
+    return (run.status == "failed" and not run.plan_id and automation.permission_level == 1
+            and automation.status in ("active", "failed", "needs_attention")
+            and not automation.active_run_id and run.version == automation.version
+            and run.workspace_id == automation.workspace_id and run.account_id == automation.account_id)
+
+
+@router.post("/automation-runs/{rid}/retry")
+def retry_run(rid: int, u: models.User = Depends(current_user), db: Session = Depends(get_db)):
+    previous = _run(db, u, rid)
+    a = _auto(db, u, previous.automation_id)
+    contexts.require(db, u, "use_cloud", org=a.org_id, workspace_id=a.workspace_id)
+    if not _retryable(previous, a):
+        raise HTTPException(409, {"code": "not_retryable",
+                                  "message": "Only a failed read-only run of the current automation version can be retried."})
+    return _queue_manual_run(db, u, a, retry_of=previous)
 
 
 @router.post("/automation-runs/{rid}/cancel")

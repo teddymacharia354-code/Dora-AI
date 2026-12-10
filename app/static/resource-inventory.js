@@ -13,6 +13,9 @@ export async function inventory(el, { api, esc }) {
       </select></label>
       <label>Region <input class="f" name="region" maxlength="40"></label>
       <label>Resource type <input class="f" name="kind" maxlength="100"></label>
+      <label>Sort <select class="f" name="sort"><option value="newest">Newest recorded</option>
+        <option value="oldest">Oldest recorded</option><option value="name">Name</option>
+        <option value="type">Resource type</option></select></label>
       <button class="sm-btn">Apply filters</button>
     </form>
     <p role="status"></p><div id="inventory-rows"></div><div class="row">
@@ -61,6 +64,7 @@ export async function resource(el, ident, { api, esc, ask }) {
   el.innerHTML = `<a href="#/resources">Back to Resource Explorer</a><h1>${esc(row.name)}</h1>
     <dl class="card"><dt>Resource type</dt><dd>${esc(row.type)}</dd><dt>Identifier</dt>
     <dd>${esc(row.identifier || "Unavailable")}</dd><dt>Cloud account</dt><dd>${esc(row.account_name)}</dd>
+    <dt>Provider</dt><dd>${esc(row.provider)}</dd>
     <dt>Region</dt><dd>${esc(row.region || "Unknown")}</dd><dt>Recorded</dt>
     <dd>${esc(new Date(row.recorded_at).toLocaleString())}</dd></dl>
     <p class="mut">Source: ${esc(row.source)}. Live status and configuration are unknown.</p>

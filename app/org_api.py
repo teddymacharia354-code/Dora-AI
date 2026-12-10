@@ -446,11 +446,13 @@ def members(org_id: int, u: models.User = Depends(current_user), db: Session = D
     contexts.require(db, u, "view", org=org.id)
     rows = (db.query(models.Membership, models.User).join(models.User, models.User.id == models.Membership.user_id)
             .filter(models.Membership.org_id == org.id, models.Membership.status == "active").all())
+    can_manage = contexts.allows(db, u, "manage_members", org=org.id)
     return {"members": [{"user_id": usr.id, "name": usr.name or "", "email": usr.email,
                          "role": contexts.norm_role(m.role), "role_label": contexts.display_role(contexts.norm_role(m.role)),
                          "joined": _iso(m.created), "is_owner": contexts.norm_role(m.role) == "owner",
                          "email_verified": bool(usr.email_verified)} for m, usr in rows],
-            "pending": invitation_rows(db, org.id, "pending"), "role": contexts.role_of(db, u, org.id)}
+            "pending": invitation_rows(db, org.id, "pending") if can_manage else [],
+            "can_manage": can_manage, "role": contexts.role_of(db, u, org.id)}
 
 
 def invitation_rows(db: Session, org_id: int, status: str | None = None) -> list[dict]:
@@ -553,6 +555,8 @@ def accept_invitation(b: AcceptInviteIn, u: models.User = Depends(current_user),
     if not org or org.deleted_at:
         raise HTTPException(409, {"code": "org_unavailable", "message": "That organization is no longer available."})
     m = db.query(models.Membership).filter_by(user_id=u.id, org_id=org.id).first()
+    if m and m.status == "active":
+        raise HTTPException(409, {"code": "already_member", "message": "You already belong to this organization."})
     if m:
         m.role, m.status = inv.role, "active"
     else:
@@ -568,10 +572,19 @@ class RoleIn(BaseModel):
     role: str
 
 
+class OwnershipIn(BaseModel):
+    user_id: int
+
+
+def _lock_membership_org(db: Session, user: models.User, org_id: int) -> models.Org:
+    _org(db, user, org_id)
+    return db.query(models.Org).filter_by(id=org_id).populate_existing().with_for_update().one()
+
+
 @router.patch("/orgs/{org_id}/members/{user_id}")
 def change_role(org_id: int, user_id: int, b: RoleIn, u: models.User = Depends(current_user),
                 db: Session = Depends(get_db)):
-    org = _org(db, u, org_id)
+    org = _lock_membership_org(db, u, org_id)
     contexts.require(db, u, "manage_members", org=org.id)
     m = db.query(models.Membership).filter_by(org_id=org.id, user_id=user_id, status="active").first()
     if not m:
@@ -587,10 +600,31 @@ def change_role(org_id: int, user_id: int, b: RoleIn, u: models.User = Depends(c
     return {"ok": True, "role": role}
 
 
+@router.post("/orgs/{org_id}/ownership")
+def transfer_ownership(org_id: int, b: OwnershipIn, u: models.User = Depends(current_user),
+                       db: Session = Depends(get_db)):
+    org = _lock_membership_org(db, u, org_id)
+    if org.is_personal or org.deleted_at or org.owner_user_id != u.id:
+        raise HTTPException(403, {"code": "owner_required", "message": "Only the current organization owner can transfer ownership."})
+    if b.user_id == u.id:
+        raise HTTPException(422, {"code": "invalid_owner", "message": "Choose another active administrator."})
+    owner = db.query(models.Membership).filter_by(org_id=org_id, user_id=u.id, status="active", role="owner").first()
+    successor = db.query(models.Membership).filter_by(
+        org_id=org_id, user_id=b.user_id, status="active", role="admin"
+    ).with_for_update().first()
+    recipient = db.query(models.User).filter_by(id=b.user_id).populate_existing().with_for_update().first() if successor else None
+    if not owner or not recipient or not recipient.email_verified or recipient.deletion_requested_at:
+        raise HTTPException(409, {"code": "invalid_owner", "message": "Choose an active administrator with a verified email and no pending account deletion."})
+    owner.role, successor.role, org.owner_user_id = "admin", "owner", recipient.id
+    models.audit(db, org.id, u.id, "org.ownership_transferred", new_owner_id=recipient.id)
+    db.commit()
+    return {"ok": True, "owner_user_id": recipient.id}
+
+
 @router.delete("/orgs/{org_id}/members/{user_id}")
 def remove_member(org_id: int, user_id: int, u: models.User = Depends(current_user),
                   db: Session = Depends(get_db)):
-    org = _org(db, u, org_id)
+    org = _lock_membership_org(db, u, org_id)
     contexts.require(db, u, "manage_members", org=org.id)
     m = db.query(models.Membership).filter_by(org_id=org.id, user_id=user_id).first()
     if not m:
@@ -609,7 +643,7 @@ def remove_member(org_id: int, user_id: int, u: models.User = Depends(current_us
 
 @router.post("/orgs/{org_id}/leave")
 def leave_org(org_id: int, u: models.User = Depends(current_user), db: Session = Depends(get_db)):
-    org = _org(db, u, org_id)
+    org = _lock_membership_org(db, u, org_id)
     m = db.query(models.Membership).filter_by(org_id=org.id, user_id=u.id).first()
     if not m:
         raise HTTPException(404, {"code": "member_not_found", "message": "You are not a member."})
@@ -633,6 +667,12 @@ def deletion_state(u: models.User) -> dict:
             "cancellable": True, "days": DELETION_DAYS}
 
 
+def _owns_shared_org(db: Session, user_id: int) -> bool:
+    return db.query(models.Org.id).filter_by(
+        owner_user_id=user_id, is_personal=False, deleted_at=None
+    ).first() is not None
+
+
 class DeleteIn(BaseModel):
     confirm: str = ""
     password: str = ""
@@ -645,6 +685,9 @@ def request_deletion(b: DeleteIn, u: models.User = Depends(current_user), db: Se
                                   "message": "Type DELETE to confirm that you want to delete your account."})
     if u.auth_provider == "email" and not verify_password(b.password, u.password_hash):
         raise HTTPException(403, {"code": "invalid_credentials", "message": "Confirm your password."})
+    db.query(models.User.id).filter_by(id=u.id).with_for_update().one()
+    if _owns_shared_org(db, u.id):
+        raise HTTPException(409, {"code": "owner_role", "message": "Transfer organization ownership before deleting your account."})
     if u.deletion_requested_at:
         return {"deletion": deletion_state(u)}
     u.deletion_requested_at = models.now()
@@ -754,6 +797,11 @@ def purge_due(db: Session) -> int:
     count = 0
     for u in due:
         try:
+            db.query(models.User.id).filter_by(id=u.id).with_for_update().one()
+            db.refresh(u)
+            if u.deletion_due_at is None or models.as_utc(u.deletion_due_at) > models.now() or _owns_shared_org(db, u.id):
+                db.rollback()
+                continue
             _purge_user(db, u)
             count += 1
         except Exception as e:  # one broken account must not stop or roll back the others
@@ -786,7 +834,7 @@ def teams(org_id: int, u: models.User = Depends(current_user), db: Session = Dep
               .filter(models.TeamMember.team_id == t.id).all())
         out.append({"id": t.id, "name": t.name, "description": t.description, "created": _iso(t.created),
                     "members": [{"user_id": usr.id, "name": usr.name or "", "email": usr.email} for _, usr in ms]})
-    return {"items": out}
+    return {"items": out, "can_manage": contexts.allows(db, u, "manage_teams", org=org.id)}
 
 
 @router.post("/orgs/{org_id}/teams")
@@ -1061,11 +1109,15 @@ def effective_perms(org_id: int, workspace_id: int | None = None, user_id: int |
     target = u
     if user_id and user_id != u.id:
         contexts.require(db, u, "manage_members", org=org.id)
-        target = db.get(models.User, user_id)
+        target = db.query(models.User).join(models.Membership, models.Membership.user_id == models.User.id).filter(
+            models.User.id == user_id, models.Membership.org_id == org.id, models.Membership.status == "active"
+        ).first()
         if not target:
             raise HTTPException(404, {"code": "member_not_found", "message": "That member was not found."})
     if workspace_id:
-        contexts.workspace(db, u, workspace_id, org=org.id)
+        workspace = contexts.workspace(db, u, workspace_id, org=org.id)
+        if not contexts.can_see_workspace(db, target, workspace):
+            raise HTTPException(403, {"code": "workspace_forbidden", "message": "This member has no access to that workspace."})
     return contexts.effective(db, target, org.id, workspace_id)
 
 

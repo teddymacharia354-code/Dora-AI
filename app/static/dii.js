@@ -22,6 +22,41 @@
       : freshness + '<p class="mut">No dependency paths were observed in this scope.</p>';
   }
 
+  function relationshipTree(result, esc) {
+    const nodes = new Map([[result.resource.key, { resource: result.resource, children: [] }]]);
+    for (const item of result.paths) {
+      const edge = item.path.at(-1);
+      if (edge) nodes.set(edge.to, { resource: item.resource, edge, children: [] });
+    }
+    for (const node of nodes.values()) {
+      if (node.edge) nodes.get(node.edge.from)?.children.push(node);
+    }
+    function branch(node) {
+      const edge = node.edge;
+      const evidence = edge?.evidence || {};
+      const classification = evidence.confidence === "confirmed" ? "Observed" :
+        evidence.confidence === "inferred" ? "Inferred" : "Unclassified";
+      const label = `${esc(node.resource.identifier)} <span class="mut">${esc(node.resource.kind)}</span>`;
+      return `<li>${edge ? `<details class="dii-edge" data-evidence="${classification.toLowerCase()}"><summary>${label}
+        <span class="tag">${classification}</span></summary><dl>
+        <dt>Relationship</dt><dd>${esc(edge.type.replaceAll("_", " "))}</dd>
+        <dt>Connected resources</dt><dd>${esc(nodes.get(edge.from)?.resource.identifier || "Unavailable")}
+          · ${esc(node.resource.identifier)}</dd>
+        <dt>Source</dt><dd>${esc(evidence.source || "Unavailable")}</dd>
+        <dt>Method</dt><dd>${esc(evidence.method || "Unavailable")}</dd>
+        <dt>Evidence field</dt><dd>${esc(evidence.field || "Unavailable")}</dd>
+        <dt>Observed at</dt><dd>${esc(edge.observed_at)}</dd>
+        <dt>Freshness</dt><dd>${edge.freshness === "stale" ? "Stale" : "Recent observation"}</dd>
+        </dl></details>` : `<b>${label}</b>`}
+        ${node.children.length ? `<ul>${node.children.map(branch).join("")}</ul>` : ""}</li>`;
+    }
+    const freshness = result.freshness === "stale" ? '<p class="warnbox">Some observations are more than 24 hours old.</p>' : "";
+    return freshness + (result.paths.length
+      ? `<ul class="dii-tree" aria-label="Dependency tree">${branch(nodes.get(result.resource.key))}</ul>`
+        + (result.truncated ? '<p class="mut">The displayed tree reached the traversal limit. Other relationships may exist.</p>' : "")
+      : '<p class="mut">No dependency paths were observed in this scope.</p>');
+  }
+
   async function page({ api, esc, view, setTitle }) {
     const route = window.location.hash;
     setTitle("Infrastructure intelligence");
@@ -75,7 +110,7 @@
           const data = await api(`/dii/accounts/${selected.id}/resources/${resource.key}/dependencies?` +
             scoped(selected, { direction, depth, limit:25 }));
           if (ticket !== selection || requestId !== traversal) return;
-          paths.innerHTML = pathList(data, esc);
+          paths.innerHTML = relationshipTree(data, esc);
           find("depth").textContent = `Showing up to ${depth} ${depth === 1 ? "hop" : "hops"}.`;
           expand.disabled = depth >= 4 || !data.paths?.length;
           exportButton.disabled = !data.paths?.length;

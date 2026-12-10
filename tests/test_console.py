@@ -126,6 +126,27 @@ def test_invitation_lifecycle(client, monkeypatch):
     assert {m["email"] for m in members["members"]} == {"owner@example.com", "dev@example.com"}
 
 
+def test_ownership_transfer_preserves_an_active_owner(client):
+    token = register(client)
+    org = client.post("/api/orgs", headers=auth(token), json={"name": "Ownership Co", "accept_terms": True}).json()
+    register(client, "successor@example.com")
+    verify("successor@example.com")
+    with SessionLocal() as s:
+        owner = s.query(models.User).filter_by(email="owner@example.com").one()
+        successor = s.query(models.User).filter_by(email="successor@example.com").one()
+        oid, owner_id, successor_id = org["id"], owner.id, successor.id
+        s.add(models.Membership(org_id=oid, user_id=successor_id, role="admin"))
+        s.commit()
+    path = f"/api/orgs/{oid}"
+    headers = auth(org["token"])
+    assert client.delete(f"{path}/members/{owner_id}", headers=headers).status_code == 409
+    assert client.post(f"{path}/ownership", headers=headers, json={"user_id": successor_id}).status_code == 200
+    assert client.delete(f"{path}/members/{successor_id}", headers=headers).status_code == 409
+    assert client.post(f"{path}/ownership", headers=headers, json={"user_id": owner_id}).status_code == 403
+    roles = client.get(f"{path}/members", headers=headers).json()["members"]
+    assert {row["user_id"]: row["role"] for row in roles} == {owner_id: "admin", successor_id: "owner"}
+
+
 def test_elevated_permissions_require_terms_acceptance(client):
     t = register(client)
     verify("owner@example.com")

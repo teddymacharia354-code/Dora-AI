@@ -334,12 +334,21 @@
       <div class="row" style="gap:6px;margin:8px 0">
         <a class="btn sm2" href="#/automation/a/${r.automation_id}">Automation</a>
         ${r.plan_id ? `<a class="btn sm2" href="#/plans?plan=${r.plan_id}">Related plan</a>` : ""}
+        ${r.can_retry ? '<button class="btn sm2" id="retry-run">Retry read-only run</button>' : ""}
         ${["queued", "running", "waiting_approval"].includes(r.status) ? `<button class="btn sm2 danger" id="cancel">Cancel run</button>` : ""}</div>
       <h3>Steps</h3>${(r.steps || []).map(stepRow).join("") || `<div class="sm mut">No steps recorded.</div>`}
       ${r.report ? `<h3 style="margin-top:14px">Report</h3><pre class="card sm" style="white-space:pre-wrap;max-height:520px;overflow:auto">${esc(r.report)}</pre>` : ""}</div>`;
     if ($("#cancel")) $("#cancel").onclick = async () => {
       try { await api(`/automation-runs/${r.id}/cancel`, { method: "POST" }); toast("Cancellation requested"); route(); }
       catch (e) { toast(errText(e), 6000); }
+    };
+    const retry = $("#retry-run");
+    if (retry) retry.onclick = async () => {
+      retry.disabled = true;
+      try {
+        const out = await api(`/automation-runs/${r.id}/retry`, {method:"POST"});
+        location.hash = "#/automation/run/" + out.run.id;
+      } catch (e) { toast(errText(e), 6000); retry.disabled = false; }
     };
   }
 

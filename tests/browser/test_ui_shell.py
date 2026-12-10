@@ -282,3 +282,34 @@ def test_create_project_and_publish_private_library_item(make_page, user):
     pg.get_by_role("button", name="Publish", exact=True).click()
     pg.locator("#knowledge-detail").get_by_text("Document · published · Revision 1").wait_for()
     assert pg.page_errors == []
+
+
+def test_relationship_tree_expands_only_on_request_and_shows_evidence(make_page, user):
+    pg = errors_of(make_page())
+    url = user["base"] + "/static/console.html#/infrastructure"
+    pg.goto(url)
+    pg.get_by_text("The graph projection worker is disabled", exact=False).wait_for()
+    root = {"key": "a", "identifier": "test-instance", "kind": "instance", "region": "test-region",
+            "observed_at": "2026-01-01T00:00:00Z"}
+    item = {**root, "key": "b", "identifier": "test-volume", "kind": "volume"}
+    edge = {"from": "a", "to": "b", "type": "ATTACHED_TO", "observed_at": root["observed_at"],
+            "freshness": "stale", "evidence": {"confidence": "confirmed", "source": "aws", "field": "volumeId"}}
+    pg.route("**/api/dii/accounts", lambda route: route.fulfill(json={"enabled": True, "accounts": [
+        {"id": 1, "name": "Synthetic graph", "provider": "aws", "region": "test-region"}]}))
+    pg.route("**/api/dii/accounts/1/resources?*", lambda route: route.fulfill(json={"resources": [root], "next": None}))
+    requests = []
+
+    def dependencies(route):
+        requests.append(route.request.url)
+        route.fulfill(json={"resource": root, "paths": [{"resource": item, "path": [edge]}], "freshness": "stale"})
+
+    pg.route("**/api/dii/accounts/1/resources/a/dependencies?*", dependencies)
+    pg.reload()
+    pg.get_by_role("button", name="test-instance · instance").click()
+    pg.locator(".dii-edge summary").click()
+    pg.get_by_text("volumeId", exact=True).wait_for()
+    assert len(requests) == 1 and "depth=1" in requests[0]
+    pg.get_by_role("button", name="Expand one hop").click()
+    pg.get_by_text("Showing up to 2 hops.").wait_for()
+    assert len(requests) == 2 and "depth=2" in requests[1]
+    assert pg.page_errors == []

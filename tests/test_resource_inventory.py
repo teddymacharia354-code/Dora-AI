@@ -34,3 +34,5 @@ def test_inventory_excludes_resources_from_hidden_workspaces():
             resource_inventory.detail(hidden.id, reader, db)
         assert exc.value.status_code == 404
         assert resource_inventory.detail(hidden.id, owner, db)["conversation_id"] == chat.id
+        ordered = resource_inventory.resources(None, "", None, "", "", "", 1, owner, db, sort="name")
+        assert [row["name"] for row in ordered["items"]] == ["Hidden", "Visible"]

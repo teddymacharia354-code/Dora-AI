@@ -1,5 +1,7 @@
 """Read-only inventory of resources Dora recorded during infrastructure work."""
 
+from typing import Literal
+
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
@@ -28,7 +30,9 @@ def _scope(db, user, workspace_id):
     )
     stmt = stmt.where(Resource.org_id == user.org_id, Resource.account_id.in_(accounts))
     if workspace_id is not None:
-        stmt = stmt.where(Conversation.workspace_id == workspace_id)
+        scoped_accounts = [account.id for account in accounts.values() if account.workspace_id == workspace_id]
+        stmt = stmt.where(or_(Conversation.workspace_id == workspace_id,
+                              (Resource.conversation_id.is_(None) & Resource.account_id.in_(scoped_accounts))))
     else:
         stmt = stmt.where(or_(Resource.conversation_id.is_(None),
                               (Conversation.id.is_not(None) & or_(Conversation.workspace_id.is_(None),
@@ -55,7 +59,8 @@ def resources(workspace_id: int | None = Query(default=None, gt=0),
               provider: str = Query(default="", max_length=20), account_id: int | None = Query(default=None, gt=0),
               region: str = Query(default="", max_length=40), kind: str = Query(default="", max_length=100),
               q: str = Query(default="", max_length=100), page: int = Query(default=1, ge=1, le=1000),
-              user: models.User = Depends(current_user), db: Session = Depends(get_db)):
+              user: models.User = Depends(current_user), db: Session = Depends(get_db),
+              sort: Literal["newest", "oldest", "name", "type"] = "newest"):
     stmt, accounts = _scope(db, user, workspace_id)
     for field, value in ((Resource.provider, provider), (Resource.account_id, account_id),
                          (Resource.region, region), (Resource.type, kind)):
@@ -65,7 +70,13 @@ def resources(workspace_id: int | None = Query(default=None, gt=0),
         pattern = like_pattern(q.strip())
         stmt = stmt.where(or_(*(field.ilike(pattern, escape="\\") for field in
                                (Resource.name, Resource.identifier, Resource.type))))
-    records = db.execute(stmt.order_by(Resource.id.desc()).offset((page - 1) * PAGE_SIZE)
+    order = {
+        "newest": (Resource.created.desc(), Resource.id.desc()),
+        "oldest": (Resource.created.asc(), Resource.id.asc()),
+        "name": (Resource.name.asc(), Resource.id.asc()),
+        "type": (Resource.type.asc(), Resource.name.asc(), Resource.id.asc()),
+    }
+    records = db.execute(stmt.order_by(*order[sort]).offset((page - 1) * PAGE_SIZE)
                          .limit(PAGE_SIZE + 1)).all()
     return {"items": [_row(row, chat, accounts[row.account_id], user) for row, chat in records[:PAGE_SIZE]],
             "has_more": len(records) > PAGE_SIZE,
