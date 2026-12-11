@@ -159,10 +159,10 @@ def test_firebase_project_and_public_dir():
     assert rc["projects"]["default"] == "dora-ai-6ccc9"
     cfg = json.loads((ROOT / "firebase.json").read_text())
     assert cfg["hosting"]["public"] == "hosting/public"
-    assert cfg["hosting"]["rewrites"] == [
-        {"source": f"/{name}", "destination": f"/static/{name}.html"}
-        for name in ("console", "terms", "platform", "solutions", "resources")
-    ]
+    assert {item["source"]: item["destination"] for item in cfg["hosting"]["rewrites"]} == {
+        **{f"/{name}": f"/static/{name}.html" for name in ("console", "terms", "platform", "solutions", "resources")},
+        "/infrastructure": "/static/console.html",
+    }
     assert "hosting/public/" in (ROOT / ".gitignore").read_text()
 
 

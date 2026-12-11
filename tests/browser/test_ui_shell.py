@@ -22,7 +22,7 @@ ROUTES = {
     "projects": "Projects", "library": "Library", "files": "Files", "resources": "Resource Explorer", "operations": "Operations", "memories": "Memories", "explore": "Explore", "plans": "Plans",
     "settings": "Settings", "settings/accounts": None, "settings/integrations": "Connected apps",
     "settings/appearance": "Appearance & language", "settings/snapshots": "Workspace snapshots",
-    "settings/diagnostics": None, "settings/activity": None,
+    "settings/activity": None,
 }
 
 
@@ -94,12 +94,27 @@ def test_back_forward_and_alias_redirects(make_page, user):
     pg.go_forward()
     pg.wait_for_function("location.hash === '#/settings'")
     wait_page(pg)
-    # Old addresses redirect in place: Back from the new address does not bounce through the old one.
-    pg.evaluate("location.hash = '#/diagnostics'")
-    pg.wait_for_function("location.hash === '#/settings/diagnostics'")
+    # Public aliases redirect in place so Back does not bounce through the old address.
+    pg.evaluate("location.hash = '#/appearance'")
+    pg.wait_for_function("location.hash === '#/settings/appearance'")
     wait_page(pg)
     pg.go_back()
     pg.wait_for_function("location.hash === '#/settings'")
+    assert pg.page_errors == []
+
+
+def test_customer_navigation_to_infrastructure_and_diagnostics_are_guarded(make_page, user):
+    pg = errors_of(make_page())
+    open_app(pg, user)
+    pg.locator('[data-k="intelligence"]').click()
+    pg.wait_for_url("**/infrastructure#/infrastructure")
+    pg.get_by_role("heading", name="Infrastructure Intelligence").wait_for()
+    pg.reload()
+    pg.get_by_role("heading", name="Infrastructure Intelligence").wait_for()
+    pg.goto(user["base"] + "/#/settings/diagnostics")
+    pg.wait_for_url("**/#/settings")
+    pg.get_by_role("heading", name="Settings", exact=True).wait_for()
+    assert not pg.locator('[data-route="settings/diagnostics"]').count()
     assert pg.page_errors == []
 
 
@@ -297,6 +312,10 @@ def test_relationship_tree_expands_only_on_request_and_shows_evidence(make_page,
     pg.route("**/api/dii/accounts", lambda route: route.fulfill(json={"enabled": True, "accounts": [
         {"id": 1, "name": "Synthetic graph", "provider": "aws", "region": "test-region"}]}))
     pg.route("**/api/dii/accounts/1/resources?*", lambda route: route.fulfill(json={"resources": [root], "next": None}))
+    pg.route("**/api/dii/accounts/1/overview*", lambda route: route.fulfill(json={
+        "resources": 1, "types": {"instance": 1}, "relationships": 1, "last_discovery": root["observed_at"],
+        "worker_active": True, "can_discover": True, "coverage": {"instance": "bounded_observation"},
+    }))
     requests = []
 
     def dependencies(route):
@@ -304,6 +323,9 @@ def test_relationship_tree_expands_only_on_request_and_shows_evidence(make_page,
         route.fulfill(json={"resource": root, "paths": [{"resource": item, "path": [edge]}], "freshness": "stale"})
 
     pg.route("**/api/dii/accounts/1/resources/a/dependencies?*", dependencies)
+    pg.route("**/api/dii/accounts/1/resources/a/impact*", lambda route: route.fulfill(json={
+        "resource": root, "paths": [{"resource": item, "path": [edge]}], "freshness": "stale", "direct": 1, "indirect": 0,
+    }))
     pg.reload()
     pg.get_by_role("button", name="test-instance · instance").click()
     pg.locator(".dii-edge summary").click()
@@ -312,4 +334,6 @@ def test_relationship_tree_expands_only_on_request_and_shows_evidence(make_page,
     pg.get_by_role("button", name="Expand one hop").click()
     pg.get_by_text("Showing up to 2 hops.").wait_for()
     assert len(requests) == 2 and "depth=2" in requests[1]
+    pg.get_by_role("button", name="Assess change impact").click()
+    pg.get_by_text("1 direct and 0 indirect dependents", exact=False).wait_for()
     assert pg.page_errors == []

@@ -78,6 +78,8 @@ def process_one(db, store):
         event.last_error = "invalid_event" if isinstance(exc, (ValueError, KeyError)) else "projection_failed"
         event.status = "failed" if event.attempts >= MAX_ATTEMPTS else "pending"
         event.next_attempt_at = now + timedelta(seconds=min(300, 2 ** event.attempts))
+        if event.attempts in (1, MAX_ATTEMPTS):
+            log.warning("Graph event %d %s (attempt %d)", event.id, event.last_error, event.attempts)
     else:
         _complete(event)
         _state(db, org_id, event.id)
@@ -129,6 +131,7 @@ def health(db, org_id):
 
 
 def main():
+    logging.basicConfig(level=logging.INFO)
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--reconcile", type=int, metavar="ORG_ID")
@@ -153,6 +156,7 @@ def main():
         try:
             with SessionLocal.begin() as db:
                 processed = process_one(db, store)
+            store.heartbeat()
         except Exception:
             log.error("Graph worker transaction failed")
             processed = False

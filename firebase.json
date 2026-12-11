@@ -6,6 +6,7 @@
     "trailingSlash": false,
     "rewrites": [
       {"source": "/console", "destination": "/static/console.html"},
+      {"source": "/infrastructure", "destination": "/static/console.html"},
       {"source": "/terms", "destination": "/static/terms.html"},
       {"source": "/platform", "destination": "/static/platform.html"},
       {"source": "/solutions", "destination": "/static/solutions.html"},
@@ -32,7 +33,7 @@
         "headers": [{"key": "Cache-Control", "value": "no-cache"}]
       },
       {
-        "source": "/@(console|terms|platform|solutions|resources)",
+        "source": "/@(console|infrastructure|terms|platform|solutions|resources)",
         "headers": [{"key": "Cache-Control", "value": "no-cache"}]
       },
       {

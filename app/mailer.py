@@ -6,6 +6,7 @@ says so, instead of pretending an email was delivered. The raw link is never sto
 import html
 import logging
 import smtplib
+import ssl
 from email.message import EmailMessage
 
 from .config import settings
@@ -29,19 +30,20 @@ def send(to: str, subject: str, text: str, html_body: str | None = None) -> dict
     if html_body:
         msg.add_alternative(html_body, subtype="html")
     try:
+        tls = ssl.create_default_context()
         if settings.smtp_tls == "ssl":
-            server = smtplib.SMTP_SSL(settings.smtp_host, settings.smtp_port, timeout=20)
+            server = smtplib.SMTP_SSL(settings.smtp_host, settings.smtp_port, timeout=20, context=tls)
         else:
             server = smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=20)
         with server:
             if settings.smtp_tls == "starttls":
-                server.starttls()
+                server.starttls(context=tls)
             if settings.smtp_user:
                 server.login(settings.smtp_user, settings.smtp_password)
             server.send_message(msg)
         return {"sent": True, "configured": True, "error": None}
     except Exception as e:  # never leak credentials or SMTP internals to the caller
-        log.error("email delivery failed: %s: %s", type(e).__name__, str(e)[:200])
+        log.error("email delivery failed: %s", type(e).__name__)
         return {"sent": False, "configured": True, "error": "email_delivery_failed"}
 
 

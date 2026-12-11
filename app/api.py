@@ -6,7 +6,7 @@ import json
 from . import authcore, aws, azure_cloud, bindings, gcp_cloud, models
 from .db import get_db
 from . import approvals, connections, contexts, tfservice
-from .security import (create_token, current_user, encrypt_json, hash_password,
+from .security import (can_access_diagnostics, create_token, current_user, encrypt_json, hash_password,
                        require_admin, verify_password)
 
 router = APIRouter(prefix="/api")
@@ -96,7 +96,14 @@ def me(u: models.User = Depends(current_user), db: Session = Depends(get_db)):
             "default_account_id": u.default_account_id, "default_region": u.default_region,
             "org_id": u.org_id, "is_personal": bool(org.is_personal), "account_type": u.account_type,
             "email_verified": bool(u.email_verified), "onboarding_step": u.onboarding_step,
-            "deletion_requested": bool(u.deletion_requested_at)}
+            "deletion_requested": bool(u.deletion_requested_at), "internal_diagnostics": can_access_diagnostics(u)}
+
+
+@router.get("/internal/diagnostics", include_in_schema=False)
+def diagnostics_access(user: models.User = Depends(current_user)):
+    if not can_access_diagnostics(user):
+        raise HTTPException(403, "Diagnostics are restricted to Dora operators")
+    return {"allowed": True}
 
 
 # ---------- team ----------

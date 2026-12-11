@@ -6,6 +6,7 @@ const API = (document.querySelector('meta[name="dora-api"]')?.content || "").tri
 const LBL = { aws: "AWS", gcp: "Google Cloud", azure: "Azure" };
 const STATE = { me: null, contexts: [], active: null, worlds: [], cards: [], notices: [] };
 let TOKEN = localStorage.t || "";
+const INFRASTRUCTURE_ROUTE = "#/infrastructure";
 
 const ta = document.createElement("a");
 
@@ -22,7 +23,7 @@ function errText(e) {
 }
 
 function signInForConsole() {
-  sessionStorage.setItem("dora_console_return", location.hash);
+  sessionStorage.setItem("dora_console_return", location.hash || (location.pathname === "/infrastructure" ? INFRASTRUCTURE_ROUTE : ""));
   location.replace("/#sign-in");
 }
 
@@ -113,7 +114,8 @@ async function boot() {
   refreshWorlds();
   renderNav();
   window.addEventListener("hashchange", route);
-  if (!location.hash) location.hash = STATE.me.onboarding_step && STATE.me.onboarding_step !== "ready" ? "#/start" : "#/org";
+  if (!location.hash) history.replaceState(null, "", location.pathname === "/infrastructure" ? INFRASTRUCTURE_ROUTE :
+    STATE.me.onboarding_step && STATE.me.onboarding_step !== "ready" ? "#/start" : "#/org");
   await route();
 }
 
@@ -149,7 +151,7 @@ function renderWorldBar() {
 const PERSONAL_NAV = [
   ["chats", "#/chats", "Cloud chats"],
   ["automation", "#/automation", "Automation"],
-  ["infrastructure", "#/infrastructure", "Infrastructure"],
+  ["infrastructure", INFRASTRUCTURE_ROUTE, "Infrastructure Intelligence"],
   ["clouds", "#/clouds", "Connected clouds"],
   ["integrations", "#/integrations", "Integrations"],
   ["files", "#/files", "Files"],
@@ -163,7 +165,7 @@ const ORG_NAV = [
   ["teams", "#/teams", "Teams"],
   ["workspaces", "#/workspaces", "Workspaces"],
   ["automation", "#/automation", "Automation"],
-  ["infrastructure", "#/infrastructure", "Infrastructure"],
+  ["infrastructure", INFRASTRUCTURE_ROUTE, "Infrastructure Intelligence"],
   ["clouds", "#/clouds", "Connected clouds"],
   ["policies", "#/policies", "Policies"],
   ["billing", "#/billing", "Billing"],

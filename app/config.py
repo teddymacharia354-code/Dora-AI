@@ -64,6 +64,10 @@ def _secure_origin(o: str) -> bool:
 
 
 class Settings:
+    production = os.getenv("DORA_PRODUCTION", "").lower() == "true"
+    infra_execution_paused = os.getenv("DORA_INFRA_EXECUTION_PAUSED", "").lower() == "true"
+    diagnostics_emails = frozenset(address.strip().casefold() for address in
+                                   os.getenv("DORA_DIAGNOSTICS_EMAILS", "").split(",") if address.strip())
     database_url = os.getenv("DATABASE_URL", "sqlite:///./dora.db")
     jwt_secret = os.getenv("JWT_SECRET", "")
     fernet_key = os.getenv("FERNET_KEY", "")
@@ -176,6 +180,13 @@ class Settings:
         return list(dict.fromkeys(out))
 
     def validate(self):
+        if self.production:
+            if not self.database_url.startswith(("postgresql://", "postgresql+psycopg2://")):
+                raise RuntimeError("Production requires PostgreSQL")
+            if self.dev_email_links or self.allow_terminate_unmanaged:
+                raise RuntimeError("Production disables development email links and unmanaged termination")
+            if self.smtp_host and self.smtp_tls not in ("starttls", "ssl"):
+                raise RuntimeError("Production requires TLS for SMTP")
         for o in self.allowed_origins():
             if "*" in o:
                 raise RuntimeError("CORS_ALLOWED_ORIGINS must list exact origins; wildcards are not allowed")

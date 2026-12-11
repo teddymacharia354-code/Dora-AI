@@ -47,7 +47,8 @@
         <dt>Evidence field</dt><dd>${esc(evidence.field || "Unavailable")}</dd>
         <dt>Observed at</dt><dd>${esc(edge.observed_at)}</dd>
         <dt>Freshness</dt><dd>${edge.freshness === "stale" ? "Stale" : "Recent observation"}</dd>
-        </dl></details>` : `<b>${label}</b>`}
+        <dt>Evidence version</dt><dd>${esc(evidence.version ?? "Unavailable")}</dd>
+        </dl><button class="btn" type="button" data-resource-key="${esc(node.resource.key)}">Explore this resource</button></details>` : `<b>${label}</b>`}
         ${node.children.length ? `<ul>${node.children.map(branch).join("")}</ul>` : ""}</li>`;
     }
     const freshness = result.freshness === "stale" ? '<p class="warnbox">Some observations are more than 24 hours old.</p>' : "";
@@ -62,17 +63,20 @@
     setTitle("Infrastructure intelligence");
     const result = await api("/dii/accounts");
     if (window.location.hash !== route) return;
-    view.innerHTML = `<div class="wrap dii"><h2>Infrastructure intelligence</h2>
+    view.innerHTML = `<div class="wrap dii"><h1>Infrastructure Intelligence</h1>
+      <p class="lead">See how your cloud resources are connected with Neo4j Relate. Review evidence and potential impact before approving a change.</p>
       ${!result.enabled ? '<p class="mut">The graph projection worker is disabled for this deployment. Relationship traversal and advanced Impact Analysis are unavailable.</p>' :
-        !result.accounts.length ? '<p class="mut">Connect a cloud account to explore infrastructure.</p>' :
+        !result.accounts.length ? '<p class="mut">No verified cloud account is available in this organization.</p><a class="btn" href="#/clouds">Open connected clouds</a>' :
         `<div class="row dii-filters"><label for="dii-account">Cloud account</label><select id="dii-account">
           ${result.accounts.map((a) => `<option value="${a.id}">${esc(a.name)} · ${esc(a.provider)}
               ${a.workspace_id ? " · workspace " + a.workspace_id : ""}</option>`).join("")}</select>
-          <label for="dii-type">Resource type</label><input id="dii-type" maxlength="100" placeholder="All types">
+          <label for="dii-search">Resource search</label><input id="dii-search" type="search" maxlength="100" placeholder="Provider resource ID">
+          <label for="dii-type">Resource type</label><select id="dii-type"><option value="">All types</option></select>
           <button class="btn" id="dii-filter">Filter</button>
           <label for="dii-region">Discovery region</label><input id="dii-region" maxlength="40">
           <button class="btn" id="dii-discover">Discover</button></div>
           <p id="dii-status" class="mut" role="status"></p>
+          <section class="card" id="dii-overview" aria-label="Discovery overview">Loading discovery overview…</section>
           <div class="dii-grid"><section class="card"><h3>Resource explorer</h3>
           <div id="dii-resources"></div><button class="btn" id="dii-more" hidden>Load more</button></section>
           <section class="card" id="dii-map"><h3>Dependency map</h3><p class="mut">Select a resource.</p></section></div>`}
@@ -85,6 +89,30 @@
     let request = 0;
     let selection = 0;
 
+    async function overview() {
+      const selected = account();
+      const target = find("overview");
+      try {
+        const info = await api(`/dii/accounts/${selected.id}/overview?` + scoped(selected));
+        if (selected !== account() || !target.isConnected) return;
+        const coverage = Object.entries(info.coverage || {});
+        target.innerHTML = `<h3>Discovery overview</h3>
+          <p><b>${esc(selected.name)}</b> · ${esc(selected.provider.toUpperCase())} · ${info.resources} observed resources · ${info.relationships} observed relationships</p>
+          <p class="mut">${info.last_discovery ? `Last discovery ${esc(new Date(info.last_discovery).toLocaleString())} · ${esc(info.region || "Unknown region")}` : "Discovery has not run for this account."}
+            · ${info.worker_active ? "Projection worker online" : "Projection worker status unavailable"}</p>
+          ${coverage.length ? `<details><summary>Discovery coverage</summary><ul>${coverage.map(([kind, state]) =>
+            `<li>${esc(kind)} · ${info.types[kind] || 0} · ${state === "bounded_observation" ? "Observed within discovery limits" : "Incomplete or unavailable"}</li>`).join("")}</ul></details>` : ""}`;
+        const type = find("type");
+        const currentType = type.value;
+        type.innerHTML = '<option value="">All types</option>' + Object.keys(info.types).map(kind =>
+          `<option value="${esc(kind)}">${esc(kind)} (${info.types[kind]})</option>`).join("");
+        if (currentType in info.types) type.value = currentType;
+        find("discover").hidden = !info.can_discover;
+      } catch {
+        if (selected === account()) target.textContent = "Discovery overview is temporarily unavailable.";
+      }
+    }
+
     async function inspect(resource) {
       const ticket = ++selection;
       const selected = account();
@@ -96,23 +124,34 @@
         <label for="dii-direction">Direction</label> <select id="dii-direction">
           <option value="downstream">Dependents</option><option value="upstream">Dependencies</option>
         </select><div class="row"><button type="button" class="btn" id="dii-expand">Expand one hop</button>
+        <button type="button" class="btn" id="dii-impact">Assess change impact</button>
+        <button type="button" class="btn" id="dii-ask">Ask Dora</button>
         <button type="button" class="btn" id="dii-export" disabled>Export evidence</button></div>
         <p class="mut" id="dii-depth"></p><div id="dii-paths" role="status">Loading…</div>`;
-      const render = async () => {
+      const render = async (impact = false) => {
         const requestId = ++traversal;
         const direction = find("direction").value;
         const paths = find("paths");
         const expand = find("expand"), exportButton = find("export");
         expand.disabled = exportButton.disabled = true;
-        find("depth").textContent = `Loading up to ${depth} ${depth === 1 ? "hop" : "hops"}. Each request returns at most 25 paths.`;
+        find("depth").textContent = impact ? "Checking downstream dependency paths…" :
+          `Loading up to ${depth} ${depth === 1 ? "hop" : "hops"}. Each request returns at most 25 paths.`;
         paths.textContent = "Loading…";
         try {
-          const data = await api(`/dii/accounts/${selected.id}/resources/${resource.key}/dependencies?` +
-            scoped(selected, { direction, depth, limit:25 }));
+          const data = await api(`/dii/accounts/${selected.id}/resources/${resource.key}/${impact ? "impact" : "dependencies"}?` +
+            scoped(selected, impact ? {} : { direction, depth, limit:25 }));
           if (ticket !== selection || requestId !== traversal) return;
           paths.innerHTML = relationshipTree(data, esc);
-          find("depth").textContent = `Showing up to ${depth} ${depth === 1 ? "hop" : "hops"}.`;
-          expand.disabled = depth >= 4 || !data.paths?.length;
+          find("depth").textContent = impact ?
+            `${data.direct} direct and ${data.indirect} indirect dependents within four hops. These are observed paths and indicate potential impact.` :
+            `Showing up to ${depth} ${depth === 1 ? "hop" : "hops"}.`;
+          expand.disabled = impact || depth >= 4 || !data.paths?.length;
+          for (const button of paths.querySelectorAll("[data-resource-key]")) {
+            button.onclick = () => {
+              const match = data.paths.find(item => item.resource.key === button.dataset.resourceKey);
+              if (match) inspect(match.resource);
+            };
+          }
           exportButton.disabled = !data.paths?.length;
           exportButton.onclick = () => {
             const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], {type:"application/json"}));
@@ -128,6 +167,20 @@
       };
       find("direction").onchange = () => { depth = 1; render(); };
       find("expand").onclick = () => { if (depth < 4) { depth += 1; render(); } };
+      find("impact").onclick = () => render(true);
+      find("ask").onclick = async () => {
+        const button = find("ask");
+        button.disabled = true;
+        try {
+          const chat = await api("/chats", { method:"POST", body:{force_new:true, account_id:selected.id,
+            workspace_id:selected.workspace_id, ...(resource.region === "global" ? {} : {region:resource.region})} });
+          if (ticket !== selection) return;
+          sessionStorage.setItem("dora_graph_question", JSON.stringify({chat:chat.id,
+            text:`What depends on ${resource.identifier}? Use the observed graph for resource key ${resource.key}. Cite the relationship evidence, observation time and any uncertainty.`}));
+          location.assign("/#/chat/" + chat.id);
+        } catch { if (ticket === selection) find("depth").textContent = "A chat could not be opened for this account."; }
+        finally { button.disabled = false; }
+      };
       await render();
     }
 
@@ -144,7 +197,7 @@
       }
       try {
         const data = await api(`/dii/accounts/${selected.id}/resources?` +
-          scoped(selected, { after: append ? cursor : "", ...(type ? { kind: type } : {}) }));
+          scoped(selected, { after: append ? cursor : "", ...(type ? { kind: type } : {}), q:find("search").value.trim() }));
         if (ticket !== request) return;
         cursor = data.next;
         find("status").textContent = data.resources.length
@@ -167,10 +220,14 @@
 
     find("account").onchange = () => {
       find("region").value = account().region || "";
+      find("type").value = "";
+      find("overview").textContent = "Loading discovery overview…";
+      overview();
       load();
     };
     find("region").value = account().region || "";
     find("filter").onclick = () => load();
+    find("search").onkeydown = event => { if (event.key === "Enter") load(); };
     find("more").onclick = () => load(true);
     find("discover").onclick = async () => {
       const selected = account();
@@ -178,19 +235,21 @@
       if (!region) { find("status").textContent = "Enter a discovery region."; return; }
       const button = find("discover");
       button.disabled = true;
-      find("status").textContent = "Reading cloud inventory…";
+      find("status").textContent = "Reading supported inventory categories from the cloud provider. Relationship projection follows discovery.";
       try {
         const out = await api(`/dii/accounts/${selected.id}/discover?` + scoped(selected, { region }), { method: "POST" });
         if (selected !== account()) return;
-        await load();
+        await Promise.all([load(), overview()]);
+        if (selected !== account()) return;
         const partial = Object.entries(out.coverage).filter(([, status]) => status === "unavailable_or_partial");
-        find("status").textContent = `${out.resources} resources observed.` +
+        find("status").textContent = `${out.resources} resources and ${out.relationships} relationships observed.` +
           (partial.length ? ` Partial or unavailable: ${partial.map(([kind]) => kind).join(", ")}.` : "");
-      } catch {
-        if (selected === account()) find("status").textContent = "Discovery did not complete.";
+      } catch (error) {
+        if (selected === account()) find("status").textContent = error.status === 409 ?
+          "Discovery is already running. Try again after it completes." : "Discovery did not complete. Check the region and connected account’s read permissions.";
       } finally { button.disabled = false; }
     };
-    await load();
+    await Promise.all([load(), overview()]);
   }
 
   async function impact(plan, target, { api, esc }) {

@@ -50,6 +50,18 @@ def _reg(c, email="judge@example.com", password=GOOD, confirm=GOOD, **kw):
     return c.post("/api/auth/register", json=body)
 
 
+def test_diagnostics_requires_an_explicitly_allowlisted_verified_operator(client, monkeypatch):
+    monkeypatch.setattr(settings, "diagnostics_emails", {"operator@example.com"})
+    for email, allowed in (("ordinary@example.com", False), ("operator@example.com", True)):
+        token = _reg(client, email).json()["token"]
+        headers = {"Authorization": f"Bearer {token}"}
+        assert client.get("/api/internal/diagnostics", headers=headers).status_code == 403
+        with SessionLocal.begin() as db:
+            db.query(models.User).filter_by(email=email).one().email_verified = True
+        assert client.get("/api/me", headers=headers).json()["internal_diagnostics"] is allowed
+        assert client.get("/api/internal/diagnostics", headers=headers).status_code == (200 if allowed else 403)
+
+
 # ---------- registration ----------
 
 def test_register_success_without_workspace_name(client):

@@ -303,7 +303,7 @@ def test_appcheck_rejection_is_reported_and_debug_token_never_exposed(make_page,
     dump = pg.evaluate("JSON.stringify(DoraHybrid.diagnostics())")
     assert "SECRET-DEBUG-TOKEN-123" not in dump
     pg.goto(user["base"] + "/#/diagnostics")
-    pg.wait_for_selector("text=App Check")
+    pg.wait_for_url("**/#/settings")
     assert "SECRET-DEBUG-TOKEN-123" not in pg.content()
 
 
@@ -371,9 +371,8 @@ def test_enable_offline_ai_uses_the_requested_supported_language(make_page, user
 def test_unsupported_language_toast_in_ui(make_page, user):
     pg = make_page(nano={"state": "downloadable"})
     open_app(pg, user, lang="sw")
-    pg.goto(user["base"] + "/#/diagnostics")
-    pg.wait_for_selector("#dgdl", timeout=10000)
-    pg.click("#dgdl")
+    pg.click("#hst")
+    pg.click("#hdl", timeout=10000)
     pg.wait_for_function("document.body.innerText.includes('AI ya kwenye kifaa haipatikani')", timeout=10000)
     assert nano(pg)["create"] == []
 

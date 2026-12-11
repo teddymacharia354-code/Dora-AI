@@ -5,9 +5,9 @@ from datetime import timedelta
 import time
 
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import func, select
 
-from .. import models
+from .. import memwindow, models
 from .access import scoped_account
 from .identity import native_account_key
 from .store import GraphStore, GraphUnavailable
@@ -38,15 +38,34 @@ def public_resource(row):
             "freshness": observation_freshness(row.observed_at)}
 
 
-def inventory(db, user, account_id, workspace_id, *, after="", kind=None, limit=MAX_RESULTS):
+def inventory(db, user, account_id, workspace_id, *, after="", kind=None, q="", limit=MAX_RESULTS):
     account = scoped_account(db, user, account_id, workspace_id)
     stmt = observations(account)
     if kind:
         stmt = stmt.where(models.GraphObservedResource.type == kind)
+    if q.strip():
+        stmt = stmt.where(models.GraphObservedResource.identifier.ilike(memwindow.like_pattern(q.strip()), escape="\\"))
     stmt = stmt.where(models.GraphObservedResource.graph_key > after)
     rows = db.scalars(stmt.order_by(models.GraphObservedResource.graph_key).limit(limit + 1)).all()
     return {"resources": [public_resource(row) for row in rows[:limit]],
             "next": rows[limit - 1].graph_key if len(rows) > limit else None}
+
+
+def account_overview(db, account):
+    scope = observations(account).subquery()
+    rows = db.execute(select(scope.c.type, func.count()).group_by(scope.c.type).order_by(scope.c.type)).all()
+    keys = select(scope.c.graph_key)
+    edges = models.GraphRelationship
+    relationships = db.scalar(select(func.count()).select_from(edges).where(
+        edges.org_id == account.org_id, edges.source_key.in_(keys), edges.target_key.in_(keys)))
+    events = db.scalars(select(models.Audit).where(
+        models.Audit.org_id == account.org_id, models.Audit.event == "dii.discovery",
+        models.Audit.detail["account_id"].as_integer() == account.id,
+    ).order_by(models.Audit.id.desc()).limit(1)).first()
+    detail = events.detail if events else {}
+    return {"resources": sum(count for _, count in rows), "types": dict(rows), "relationships": relationships,
+            "last_discovery": models.as_utc(events.ts).isoformat() if events else None,
+            "coverage": detail.get("coverage", {}), "region": detail.get("region")}
 
 
 def dependencies(db, user, account_id, workspace_id, key, *, direction="downstream", depth=2,

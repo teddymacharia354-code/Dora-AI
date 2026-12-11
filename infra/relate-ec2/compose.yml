@@ -1,0 +1,100 @@
+name: dora-existing-ec2
+
+x-runtime: &runtime
+  image: ${DORA_IMAGE:?Set the tested Relate release image}
+  user: "10001:10001"
+  init: true
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  pids_limit: 96
+  environment: &safety
+    DORA_PRODUCTION: "true"
+    DORA_INFRA_EXECUTION_PAUSED: "true"
+    AWS_EC2_METADATA_DISABLED: "true"
+  logging:
+    driver: json-file
+    options: {max-size: "5m", max-file: "2"}
+  networks: [database]
+  tmpfs: ["/tmp:rw,nosuid,nodev,noexec,size=48m,mode=1777"]
+
+services:
+  api:
+    <<: *runtime
+    env_file:
+      - path: ${DORA_RUNTIME_ENV:?Set the restricted runtime environment path}
+        format: raw
+    environment:
+      <<: *safety
+      DORA_GRAPH_ROOT: /var/lib/dora/graphs
+    networks: [database, egress]
+    dns: [169.254.169.253]
+    command: [sh, -ec, 'test -f /run/dora-relate-egress/ready; exec uvicorn app.main:app --uds /run/dora/api.sock --proxy-headers --forwarded-allow-ips "*" --no-access-log --timeout-graceful-shutdown 30']
+    volumes:
+      - type: bind
+        source: ${DORA_SOCKET_DIR:-/run/dora}
+        target: /run/dora
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${DORA_GRAPH_DIR:?Set the persistent Relate directory}
+        target: /var/lib/dora/graphs
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: /run/dora-relate-egress
+        target: /run/dora-relate-egress
+        read_only: true
+        bind: {create_host_path: false}
+    mem_limit: 224m
+    cpus: 0.30
+    restart: unless-stopped
+    stop_grace_period: 40s
+    healthcheck:
+      test: [CMD, python, -m, app.health, api]
+      interval: 15s
+      timeout: 6s
+      retries: 4
+      start_period: 30s
+
+  graph-worker:
+    <<: *runtime
+    env_file:
+      - path: ${DORA_GRAPH_ENV:?Set the restricted graph-worker environment path}
+        format: raw
+    environment:
+      <<: *safety
+      DORA_GRAPH_ROOT: /var/lib/dora/graphs
+    command: [python, -m, app.graph.worker]
+    volumes:
+      - type: bind
+        source: ${DORA_GRAPH_DIR:?Set the persistent Relate directory}
+        target: /var/lib/dora/graphs
+        bind: {create_host_path: false}
+    mem_limit: 160m
+    cpus: 0.25
+    restart: unless-stopped
+    stop_grace_period: 45s
+    healthcheck:
+      test: [CMD, python, -c, "from app.graph.store import GraphStore; raise SystemExit(0 if GraphStore.configured().worker_available() else 1)"]
+      interval: 20s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+  migrate:
+    <<: *runtime
+    profiles: [ops]
+    env_file:
+      - path: ${DORA_MIGRATE_ENV:?Set the restricted migration environment path}
+        format: raw
+    command: [alembic, upgrade, head]
+    mem_limit: 128m
+    cpus: 0.20
+
+networks:
+  database:
+    external: true
+    name: dora-existing-ec2-private
+  egress:
+    external: true
+    name: dora-relate-egress

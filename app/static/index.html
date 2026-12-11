@@ -350,7 +350,7 @@ I.cloud='<path d="M7 18a4 4 0 0 1-.5-8 5.5 5.5 0 0 1 10.5 1A3.5 3.5 0 0 1 17 18z
 I.paint='<circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 0 0 18z" fill="currentColor"/>';I.snap='<path d="M4 7c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3z"/><path d="M4 7v10c0 1.7 3.6 3 8 3s8-1.3 8-3V7M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/>';
 I.shield='<path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6z"/>';I.chev='<path d="m9 6 6 6-6 6"/>';I.back='<path d="m15 6-6 6 6 6"/>';
 // Distinct destinations, each with its own address (#/chat/12, #/projects, #/settings/snapshots ...).
-const NAV=[["chat","nav.chat","chat"],["projects","nav.projects","prj"],["library","nav.library","lib"],["files","nav.files","prj"],["memories","nav.memories","mem"],["explore","nav.explore","exp"],["resources","nav.resources","cld"],["operations","nav.operations","exp"],["settings","nav.settings","settings"]];
+const NAV=[["chat","nav.chat","chat"],["projects","nav.projects","prj"],["library","nav.library","lib"],["files","nav.files","prj"],["memories","nav.memories","mem"],["explore","nav.explore","exp"],["intelligence","nav.intelligence","link"],["resources","nav.resources","cld"],["operations","nav.operations","exp"],["settings","nav.settings","settings"]];
 
 /* ---------- theme ---------- */
 // Dark (Dora's night-sky palette) is the default; Light and System are real alternatives, chosen in Settings.
@@ -522,6 +522,9 @@ async function boot(){
  const pending=sessionStorage.getItem("dora_pending_prompt");
  if(location.hash.startsWith("#/")&&!pending)await route();
  else await newChat(true,{replace:true});
+ const graphQuestion=sessionStorage.getItem("dora_graph_question");
+ if(graphQuestion){sessionStorage.removeItem("dora_graph_question");
+  try{const draft=JSON.parse(graphQuestion);if(CONV?.id===draft.chat&&$("#in")){$("#in").value=draft.text;$("#in").focus()}}catch{}}
  if(pending&&CONV){sessionStorage.removeItem("dora_pending_prompt");$("#in").value=pending;await send()}}
 
 /* Email links: /#/verify=<token> and /#/invite=<token>. The fragment is never sent to a server. */
@@ -600,12 +603,14 @@ function navKey(){const r=ROUTE||location.hash||"#/chat";const k=(r.match(/^#\/(
 function renderNav(){const cur=navKey();
  const item=([k,lab,ic])=>`<button type="button" class="it${cur===k?" on":""}" data-k="${k}"${cur===k?' aria-current="page"':""}><span class="ic"><svg viewBox="0 0 24 24" aria-hidden="true">${I[ic]}</svg></span><b>${esc(tr(lab))}</b></button>`;
  const groups = [[null,["chat"]],["nav.group_workspace",["projects","library","files","memories"]],
-  ["nav.group_infrastructure",["resources","operations","explore"]],[null,["settings"]]];
+  ["nav.group_infrastructure",["intelligence","resources","operations","explore"]],[null,["settings"]]];
  $("#items").innerHTML=groups.map(([label,keys])=>
   (label?`<div class="sec navgroup">${esc(tr(label))}</div>`:"")+
   NAV.filter(([key])=>keys.includes(key)).map(item).join("")
  ).join("");
- $$("#items .it").forEach(b=>b.onclick=()=>{closeDrawer();const k=b.dataset.k;go(k==="chat"?(CONV&&CONV.id?"#/chat/"+CONV.id:"#/chat"):"#/"+k)});
+ $$("#items .it").forEach(b=>b.onclick=()=>{closeDrawer();const k=b.dataset.k;
+  if(k==="intelligence"){location.assign("/infrastructure");return}
+  go(k==="chat"?(CONV&&CONV.id?"#/chat/"+CONV.id:"#/chat"):"#/"+k)});
  markActiveChat()}
 function markActiveChat(){const on=ROUTE.startsWith("#/chat")&&CONV&&CONV.id;$$("#lists .ch").forEach(r=>{const a=!!on&&+r.dataset.id===CONV.id;r.classList.toggle("on",a);a?r.setAttribute("aria-current","page"):r.removeAttribute("aria-current")})}
 async function refreshCtx(){try{CTX=await api("/context"+(CONV&&CONV.id?"?conversation_id="+CONV.id:""))}catch{}}
@@ -822,8 +827,9 @@ async function hybridPanel(){const H=await hyb();const drafts=await H.Drafts.lis
  <h4>${esc(tr("snapshot.title"))}</h4>${snapRows(sn)}${HST.net==="online"?`<button class="sm-btn" id="hsn" style="margin-top:6px">${esc(tr("snapshot.take_now"))}</button>`:""}
  <p class="sm" style="margin-top:14px">${esc(devTxt)} ${dev==="downloadable"?`<button class="sm-btn p" id="hdl">${esc(tr("offlineai.enable"))}</button>`:""}</p>
  <h4>${esc(tr("reconnect.drafts",{n:drafts.length}).split(/[.?]/)[0])}</h4><div class="dlist">${drafts.map(d=>draftRow(d)).join("")}</div>
- <div class="row" style="margin-top:12px"><button type="button" class="sm-btn" id="hsp">${esc(tr("nav.snapshots"))}</button><button type="button" class="sm-btn" id="hdg">${esc(tr("nav.diagnostics"))}</button><span class="g"></span><button class="sm-btn" id="hx">${esc(tr("action.close"))}</button></div></div>`;
- document.body.append(mk);mk.onclick=e=>{if(e.target===mk)mk.remove()};$("#hx").onclick=()=>mk.remove();$("#hdg").onclick=()=>{mk.remove();go("#/settings/diagnostics")};$("#hsp").onclick=()=>{mk.remove();go("#/settings/snapshots")};
+ <div class="row" style="margin-top:12px"><button type="button" class="sm-btn" id="hsp">${esc(tr("nav.snapshots"))}</button>${ME?.internal_diagnostics?`<button type="button" class="sm-btn" id="hdg">${esc(tr("nav.diagnostics"))}</button>`:""}<span class="g"></span><button class="sm-btn" id="hx">${esc(tr("action.close"))}</button></div></div>`;
+ document.body.append(mk);mk.onclick=e=>{if(e.target===mk)mk.remove()};$("#hx").onclick=()=>mk.remove();
+ if($("#hdg"))$("#hdg").onclick=()=>{mk.remove();go("#/settings/diagnostics")};$("#hsp").onclick=()=>{mk.remove();go("#/settings/snapshots")};
  const dl=$("#hdl");if(dl)dl.onclick=async()=>{dl.disabled=true;const st=await H.enableOfflineAI().catch(()=>"error");toast(st==="available"?tr("offlineai.ready"):st==="language_unsupported"?tr("offlineai.lang_unsupported",{language:langName(window.DoraI18n?window.DoraI18n.lang():"en")}):tr("offlineai.unavailable"));mk.remove()};
  const snb=$("#hsn");if(snb)snb.onclick=async()=>{snb.disabled=true;snb.textContent=tr("snapshot.saving");await H.Snapshots.take("manual",{force:true});mk.remove();hybridPanel()};
  wireDrafts(mk,drafts,()=>{mk.remove();hybridPanel()})}
@@ -912,7 +918,8 @@ function drawPlan(d,p,run){const pc=d.querySelector(".pc"),admin=ME.role==="admi
 const PAGE_TITLE={projects:"nav.projects",environments:"nav.projects",files:"nav.files",resources:"nav.resources",operations:"nav.operations",library:"nav.library",memories:"nav.memories",explore:"nav.explore",plans:"nav.plans",settings:"nav.settings",
  "settings/accounts":"nav.accounts","settings/integrations":"nav.integrations","settings/appearance":"nav.appearance","settings/snapshots":"nav.snapshots",
  "settings/diagnostics":"nav.diagnostics","settings/activity":"nav.activity"};
-async function openPage(k){const seq=++NAVSEQ;closeDrawer();setRoute("#/"+k);setTitle(tr(PAGE_TITLE[k]||"nav.settings"));
+async function openPage(k){if(k==="settings/diagnostics"&&!ME?.internal_diagnostics)return openPage("settings");
+ const seq=++NAVSEQ;closeDrawer();setRoute("#/"+k);setTitle(tr(PAGE_TITLE[k]||"nav.settings"));
  const sub=k.startsWith("settings/");
  $("#view").innerHTML=`<div class="page"><div class="pgw">${sub?`<button type="button" class="crumb" id="crumb"><svg viewBox="0 0 24 24" aria-hidden="true">${I.back}</svg>${esc(tr("nav.settings"))}</button>`:""}<div id="pg"><div class="pstate"><span class="spin"></span>${esc(tr("status.loading"))}</div></div></div></div>`;
  if(sub)$("#crumb").onclick=()=>go("#/settings");
@@ -923,7 +930,8 @@ async function openPage(k){const seq=++NAVSEQ;closeDrawer();setRoute("#/"+k);set
   el.querySelector("#pgretry").onclick=()=>openPage(k)}}
 async function pSettings(el){const entries=[["settings/accounts","nav.accounts","settings.accounts_desc","cloud"],["settings/snapshots","nav.snapshots","settings.snapshots_desc","snap"],
  ["settings/integrations","nav.integrations","settings.integrations_desc","link"],["settings/appearance","nav.appearance","settings.appearance_desc","paint"],
- ["settings/diagnostics","nav.diagnostics","settings.diagnostics_desc","diag"],["settings/activity","nav.activity","settings.activity_desc","shield"]];
+ ["settings/activity","nav.activity","settings.activity_desc","shield"]];
+ if(ME.internal_diagnostics)entries.push(["settings/diagnostics","nav.diagnostics","settings.diagnostics_desc","diag"]);
  el.innerHTML=`<h1>${esc(tr("nav.settings"))}</h1><p class="mut">${esc(tr("settings.intro"))}</p><div class="settings-grid">`+entries.map(([href,title,desc,ic])=>`<button type="button" class="settings-link" data-route="${href}"><span class="settings-icon"><svg viewBox="0 0 24 24" aria-hidden="true">${I[ic]}</svg></span><span><b>${esc(tr(title))}</b><small>${esc(tr(desc))}</small></span><span class="settings-chevron"><svg viewBox="0 0 24 24" aria-hidden="true">${I.chev}</svg></span></button>`).join("")+`</div>
  <div class="card" style="margin-top:18px"><div class="row"><span class="av" aria-hidden="true">${esc(initials(ME.name||ME.email))}</span><div class="g"><b>${esc(ME.name||ME.email)}</b><div class="mut sm">${esc(ME.email)} \u2022 ${esc(ME.org||"")} \u2022 ${esc(ME.role)}</div></div><button type="button" class="sm-btn" id="sout">${esc(tr("nav.signout"))}</button></div></div>`;
  el.querySelectorAll("[data-route]").forEach(b=>b.onclick=()=>go("#/"+b.dataset.route));el.querySelector("#sout").onclick=signOut}
@@ -1060,7 +1068,7 @@ async function pPlans(el){const ps=await api("/plans");el.innerHTML=`<h1>${esc(t
 async function pAudit(el){const a=await api("/audit");el.innerHTML=`<h1>${esc(tr("nav.activity"))}</h1>`+a.map(x=>`<div class="card mut sm">${esc(x.ts)} \u2022 <b>${esc(x.event)}</b> \u2022 user ${esc(x.user_id)}<pre>${esc(JSON.stringify(x.detail))}</pre></div>`).join("")}
 
 // Developer and judge view: where inference actually ran, App Check, model names, snapshot states and latency.
-async function pDiag(el){const H=await hyb();let cfg={};try{cfg=await api("/hybrid/config")}catch{}
+async function pDiag(el){await api("/internal/diagnostics");const H=await hyb();let cfg={};try{cfg=await api("/hybrid/config")}catch{}
  const latRows=L=>{const f=st=>st?`${st.last??"-"} / ${st.median} / ${st.p95} (n=${st.n})`:"no samples";const out=[];
   const add=(label,st)=>out.push(`<tr><td>${esc(label)}</td><td><code>${esc(f(st))}</code></td></tr>`);
   add("UI: send to first visible text",L.ui.first_visible_ms);add("UI: send to finished reply",L.ui.done_ms);
@@ -1069,7 +1077,7 @@ async function pDiag(el){const H=await hyb();let cfg={};try{cfg=await api("/hybr
   add("Nano: availability check",L.nano.availability_ms);add("Nano: time to first chunk",L.nano.first_chunk_ms);add("Nano: total answer",L.nano.total_ms);
   add("Summary on device",L.summary.on_device_ms);add("Summary in cloud",L.summary.in_cloud_ms);return out.join("")};
  const draw=()=>{const d=H.diagnostics();const ac=d.appCheck;const row=(k,v)=>`<tr><td>${esc(k)}</td><td><code>${esc(v==null?"-":typeof v==="object"?JSON.stringify(v):String(v))}</code></td></tr>`;
-  el.innerHTML=`<h1>${esc(tr("nav.diagnostics"))}</h1><p class="mut">Technical details for developers and judges. Nothing here is shown in normal chat.</p>
+  el.innerHTML=`<h1>${esc(tr("nav.diagnostics"))}</h1><p class="mut">Runtime and connectivity details for Dora operators.</p>
   <div class="card"><h3 style="margin-top:0">Inference routing</h3><table class="kv sm">
   ${row("Online chat","Firebase AI Logic, InferenceMode.ONLY_IN_CLOUD, streamed, function calling")}
   ${row("Fast cloud model",d.models&&d.models.fast)}${row("Capable cloud model (build requests, attachments)",d.models&&d.models.deep)}

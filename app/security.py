@@ -13,6 +13,10 @@ from . import models
 bearer = HTTPBearer(auto_error=False)
 
 
+def can_access_diagnostics(user):
+    return bool(user.email_verified and user.email.casefold() in settings.diagnostics_emails)
+
+
 def hash_password(p: str) -> str:
     return bcrypt.hashpw(p.encode()[:72], bcrypt.gensalt()).decode()
 

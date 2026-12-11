@@ -12,6 +12,7 @@ carries only the final approver, which is what the executor checks.
 """
 from sqlalchemy import update
 from . import contexts, leastprivilege, models, windows
+from .config import settings
 from .planning import is_expired, plan_digest
 
 
@@ -76,6 +77,8 @@ def approve(db, user, pid: int, plan_hash: str, confirm: str = "", via: str = "w
     ok, why = contexts.can_approve(db, user, p)
     if not ok:
         raise ApprovalError(403, why)
+    if settings.infra_execution_paused:
+        raise ApprovalError(503, "Infrastructure execution is paused on this deployment")
     if p.status != "proposed":
         raise ApprovalError(409, f"plan is {p.status}, not awaiting approval")
     if is_expired(p):

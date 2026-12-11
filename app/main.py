@@ -1,10 +1,10 @@
 import os
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from .config import settings
-from sqlalchemy import inspect
-from .db import engine
+from sqlalchemy import inspect, text
+from .db import engine, require_schema
 from . import models  # noqa: F401  (register tables)
 from .api import router
 from .channels_api import router as channels_router
@@ -28,6 +28,10 @@ from . import errors
 @asynccontextmanager
 async def lifespan(app):
     settings.validate()
+    if settings.production:
+        require_schema()
+        yield
+        return
     cols = {c["name"] for c in inspect(engine).get_columns("jobs")} if inspect(engine).has_table("jobs") else set()
     ins = inspect(engine)
     conv_cols = {c["name"] for c in ins.get_columns("conversations")} if ins.has_table("conversations") else set()
@@ -82,11 +86,25 @@ def health():
     return {"ok": True}
 
 
+@app.get("/ready", include_in_schema=False)
+def ready():
+    try:
+        if settings.production:
+            require_schema()
+        else:
+            with engine.connect() as connection:
+                connection.execute(text("SELECT 1"))
+    except Exception:
+        return JSONResponse({"ok": False}, status_code=503, headers={"Cache-Control": "no-store"})
+    return JSONResponse({"ok": True}, headers={"Cache-Control": "no-store"})
+
+
 @app.get("/")
 def index():
     return FileResponse(os.path.join(_STATIC, "index.html"))
 
 
+@app.get("/infrastructure", include_in_schema=False)
 @app.get("/console")
 def console():
     """The Dora console: contexts, cloud connections, cloud worlds and organization management."""
