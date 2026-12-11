@@ -29,11 +29,11 @@ Relationship evidence records the provider field and the time it was observed. A
 | Azure | Resource groups, storage accounts, virtual machines | Parent resource group from the ARM resource ID |
 | Google Cloud | Project, Compute Engine instance, Cloud Storage bucket | Membership in the connected project |
 
-This coverage was tested with mocks. No live-provider coverage has been verified. Discovery does not establish complete account inventory, cross-account paths, application traffic, or inferred service dependencies.
+AWS discovery was exercised against a real account in an isolated environment. One run returned 43 resources and 38 provider-confirmed relationships, projected 81 events, and returned zero reconciliation differences after reopening the worker. Five categories returned incomplete or unavailable coverage in that run. The isolated data stays private. Azure and Google Cloud coverage was tested with fixtures. Discovery does not establish complete account inventory, cross-account paths, application traffic, or inferred service dependencies.
 
 ## Deployment and operations
 
-Set `DORA_GRAPH_ROOT` to a private directory owned by the service user. For Compose set it to `/var/lib/dora/graphs` in `.env` and use the opt-in `dii` profile. The API mounts the volume read-only. The graph worker owns writes. Apply Alembic revisions through `0013` before enabling DII. The worker and API must share the same volume.
+Set `DORA_GRAPH_ROOT` to a private directory owned by the service user. Dora uses `relate-db==1.4.0` in embedded directory mode and stores one graph in each `$DORA_GRAPH_ROOT/<organization_id>/` directory. The EC2 host mounts `/var/lib/dora-relate/graphs` at `/var/lib/dora/graphs` in the API and worker. The API mounts it read-only and the worker owns writes. A fresh full-product installation runs `alembic upgrade head` (revision `0016` for this checkout). For the deployed profile see [EC2 operations](../infra/relate-ec2/README.md).
 
 Relate is an embedded engine with a bounded working set. Each API traversal opens a new read-only snapshot. Observations older than 24 hours are marked stale. The projection worker uses an organization lock and the engine's writer lock. Traversal bounds include same-scope endpoints, depth, result count, and a cooperative time budget between queries. Native interruption and production-scale throughput have not been verified.
 
@@ -48,9 +48,63 @@ Verification checks missing, extra, duplicate, and stale projected records. Reco
 
 ## Product workflow
 
-Open **Infrastructure** in the Dora console, select an eligible account, run discovery, and open a resource. The dependency map shows upstream or downstream evidence and observation timestamps. **Review details** on a saved OpenTofu plan shows observed impact where identity resolution succeeds. An unresolved, ambiguous, stale, or unavailable path cannot establish that a change is safe. Dora's existing approval mechanism still decides whether the exact saved plan can execute.
+Open **Infrastructure Intelligence** (`/infrastructure`), select a verified cloud account in the active workspace or organization, pick the discovery region and select **Discover**. Once projection catches up, open a resource. Switch the dependency map between **Upstream** (dependencies) and **Downstream** (dependents) and expand an edge to see evidence and observation timestamps. **Assess change impact** finds downstream paths for the selected resource. **Review details** on a saved OpenTofu plan can show observed impact where identity resolution succeeds. Unresolved paths, ambiguous identities, stale data and unavailable coverage leave impact unknown. Dora’s existing approval mechanism governs execution of the exact saved plan. [Hosted route](https://dora-ai-6ccc9.web.app/infrastructure)
 
 The agent exposes `search_infrastructure_graph`, `get_resource_dependencies`, `find_shared_dependencies`, and `analyze_change_impact`. They use the account and workspace active in the conversation. The automation engine supports the declared read-only `dii_observations` inspection target. Workspace snapshots carry bounded cached observations with timestamps. No offline graph data is treated as live cloud state.
+
+### Authenticated API for a full installation
+
+Use the existing Dora bearer token for the active organization. Supply `workspace_id` when working inside a workspace. Obtain the opaque resource `key` from inventory and use it for queries. Discovery needs the `use_cloud` permission and the verified provider connection. The UI uses the same scoped APIs.
+
+| Operation | Method and path |
+| --- | --- |
+| Start AWS discovery | `POST /api/dii/accounts/{account_id}/discover?region={region}&workspace_id={workspace_id}` |
+| Check discovery and projection | `GET /api/dii/accounts/{account_id}/overview` |
+| Get a page of resources | `GET /api/dii/accounts/{account_id}/resources?limit=25` |
+| Query downstream paths | `GET /api/dii/accounts/{account_id}/resources/{key}/dependencies?direction=downstream&depth=2` |
+| Assess the resource’s potential impact | `GET /api/dii/accounts/{account_id}/resources/{key}/impact` |
+| Review the impact of a saved plan | `GET /api/dii/plans/{plan_id}/impact` |
+
+## Isolated full-product setup
+
+Run from the full Dora checkout with Python 3.11. The standalone judge package has its own commands and does not need Dora to be running. The commands below use a fresh local SQLite database and a private graph directory. Keep the server on loopback. Use a cloud account you own or have explicit permission to inspect and only grant read permissions for this review.
+
+```sh
+python3.11 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+install -d -m 0700 .dora
+review_dir=$(mktemp -d "$PWD/.dora/relate-review.XXXXXX")
+(
+  umask 077
+  export REVIEW_DIR="$review_dir"
+  .venv/bin/python - > "$review_dir/review.env" <<'PYCONFIG'
+import os
+import secrets
+import shlex
+from cryptography.fernet import Fernet
+
+root = os.environ["REVIEW_DIR"]
+config = {
+    "DATABASE_URL": f"sqlite:///{root}/dora.db",
+    "DORA_GRAPH_ROOT": f"{root}/graphs",
+    "JWT_SECRET": secrets.token_urlsafe(48),
+    "FERNET_KEY": Fernet.generate_key().decode(),
+    "PUBLIC_URL": "http://127.0.0.1:8000",
+    "FRONTEND_URL": "http://127.0.0.1:8000",
+    "DORA_PRODUCTION": "false",
+    "DORA_DEV_EMAIL_LINKS": "true",
+    "DORA_INFRA_EXECUTION_PAUSED": "true",
+}
+for name, value in config.items():
+    print(f"export {name}={shlex.quote(value)}")
+PYCONFIG
+)
+. "$review_dir/review.env"
+.venv/bin/alembic upgrade head
+.venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+```
+
+In a second terminal at the repository root, source the `review.env` in the same `.dora/relate-review.*` directory and run `.venv/bin/python -m app.graph.worker`. Register locally and use the development verification link in the registration response (`verification.dev_link`). The development link setting is for this loopback setup only. For AI chat, add your Firebase web app configuration to `review.env` before starting the API. [AI settings](../README.md#ai-configuration-for-judges)
 
 ## Lightweight tests
 

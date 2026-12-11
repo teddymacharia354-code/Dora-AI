@@ -1,12 +1,47 @@
 # Dora AI
 
-**Build anything on cloud, just by chatting. Even when you're offline.**
+Dora is an AI-assisted multi-cloud infrastructure engineering platform. Teams use it to discover and investigate cloud resources, prepare plans, and review proposed changes across AWS, Azure and Google Cloud. Infrastructure changes require explicit human approval.
 
 Built by Teddy Macharia, Nyahururu, Kenya. Licensed under Apache 2.0.
 
-Dora is an AI cloud engineer. You chat, Dora plans, you approve, Dora deploys on AWS, Azure or GCP. Nothing is ever created without your approval.
+## Neo4j Relate Hackathon entry
 
-**Built for #BuildHybridAI 2026 with the Firebase AI Logic hybrid SDK.**
+Cloud teams can list resources from provider consoles and still struggle to tell which dependent services could be affected by a change. Dora Infrastructure Intelligence (DII) collects bounded observations from connected cloud accounts and shows the dependency paths and provider evidence behind an impact assessment. Dora keeps its existing human approval requirement for infrastructure changes.
+
+**What changed for Relate.** Work began December 6, 2026. The entry adds canonical observations and relationship evidence, a transactional outbox and retryable graph projection, tenant-local Relate storage, scoped dependency and impact queries, and the evidence, coverage, and Ask Dora experience in Infrastructure Intelligence. Dora already had its authentication, organizations and workspaces, cloud account connections, OpenTofu plans and approvals, AI chat and offline features, snapshots, and automations. The earlier Firebase work described below is reused product functionality. OpenAI Codex significantly assisted with implementation, review, troubleshooting, tests, and submission documentation.
+
+### Judge quick start
+
+The package includes a persistent Relate directory seeded exclusively from a four-resource simulated fixture. Use Python 3.11. No account, AWS access, model key, or database server is needed.
+
+```sh
+cd demo/dii-relate
+python3.11 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+.venv/bin/python demo.py --graph judge-graph --read-only --query inventory
+.venv/bin/python demo.py --graph judge-graph --read-only --query dependencies --resource portal --direction upstream
+.venv/bin/python demo.py --graph judge-graph --read-only --query impact --resource database
+.venv/bin/python demo.py --graph demo-graph
+.venv/bin/python -m unittest discover -v
+```
+
+The hypothetical database change shows a confirmed direct dependency, an inferred direct dependency, and a confirmed two-hop Storefront path. Every example result is labelled simulated and includes the evidence field, confidence, method, and example timestamp. [Standalone judge package](demo/dii-relate/README.md)
+
+### Relate storage and graph model
+
+Dora embeds `relate-db==1.4.0` for directed, bounded Cypher traversals. PostgreSQL retains canonical inventory, relationship evidence, and the outbox. The worker projects stable keys into Relate and acknowledges an event after graph commit, so projection can be retried or rebuilt from canonical data. Each organization has a private directory under `DORA_GRAPH_ROOT`. On the current EC2 deployment the host root is `/var/lib/dora-relate/graphs`, mounted as `/var/lib/dora/graphs`. The worker writes the store and the API opens read-only snapshots. Queries recheck canonical organization, account, workspace, and provider access.
+
+The graph schema describes `Organization`, `Workspace`, `CloudAccount`, `CloudResource`, `InfrastructurePlan`, `Approval`, `Execution`, `Automation`, and `AutomationRun`, with schema and projection markers. Provider adapters currently emit `ATTACHED_TO` for allowlisted references such as a subnet or security group attachment or a cloud resource's parent grouping. The schema reserves types such as `DEPENDS_ON`, `CONTAINS`, `ROUTES_TO`, `READS_FROM`, `WRITES_TO`, and `AFFECTS` for other relationship semantics. The judge fixture uses `DEPENDS_ON` to illustrate application paths. Canonical edge evidence includes provenance, method, field, confidence, observation time and version. [Graph design, coverage and recovery](docs/INFRASTRUCTURE-INTELLIGENCE.md)
+
+### Run discovery, dependency queries and impact in Dora
+
+Use the isolated local setup in the operations guide if you have access to the full product source. Run `alembic upgrade head`, then start the Dora API and `python -m app.graph.worker` with the same `DATABASE_URL` and `DORA_GRAPH_ROOT`. In the browser, sign in with an authorized user, choose the correct organization and workspace, and open **Infrastructure Intelligence**. Select your verified cloud connection and a supported region, then choose **Discover**. Wait for projection, select a resource, switch between **Upstream** and **Downstream**, and expand a relationship to inspect the evidence. **Assess change impact** returns bounded downstream paths and **Ask Dora** prepares an editable, context-bound question for the normal chat. Cloud scan coverage, stale observations and unavailable paths are reported as limits. [Hosted Infrastructure Intelligence](https://dora-ai-6ccc9.web.app/infrastructure) · [Local setup and API paths](docs/INFRASTRUCTURE-INTELLIGENCE.md)
+
+The hosted application and worker are live. The ordinary-user hosted navigation and no-connected-account states were verified. End-to-end discovery in a hosted customer's account has not been verified. The independent AWS and Relate verification used an isolated environment and supplies no customer records to the judge package. [Submission and recording checklist](docs/DII-SUBMISSION.md)
+
+### AI configuration for judges
+
+No model is needed for discovery, projection, dependencies, or impact results. For the optional full-product chat, enable the Gemini Developer API through Firebase AI Logic in your own Firebase project and set `FIREBASE_API_KEY`, `FIREBASE_AUTH_DOMAIN`, `FIREBASE_PROJECT_ID`, and `FIREBASE_APP_ID` to your Firebase web app configuration in the local Dora environment. Match App Check to your Firebase project. `FIREBASE_CLOUD_MODEL` defaults to `gemini-3.5-flash-lite` and `FIREBASE_CLOUD_MODEL_DEEP` defaults to `gemini-3.8-flash`. Online chat can call the scoped graph tools. Offline Gemini Nano uses cached context and cannot query a live graph. The Firebase web-chat path needs no direct Gemini provider secret. If you use separate server-side model integrations, supply your own supported provider key through the backend environment only. [Firebase AI Logic setup](https://firebase.google.com/docs/ai-logic/get-started) · [Dora environment variables](.env.example)
 
 ## Why hybrid
 
@@ -20,7 +55,7 @@ Cloud engineers lose connectivity all the time: on a matatu, during a power cut,
 | Project state | Automatic snapshots: first one as soon as the project has meaningful state, then every 5 minutes and after plans and deployments | Read from the encrypted local copy of the latest snapshot |
 | Reconnect | Dora detects it, refreshes the snapshot, shows what changed and asks whether to send each draft to cloud Gemini | |
 
-Nano does not do multi-turn chat or function calling, so Dora never uses it for those. Every request logs its real `inferenceSource` (`in_cloud` or `on_device`) on the **Diagnostics** page (user menu > Diagnostics), which also has self-tests for the cloud model, the on-device model and hybrid routing. The chat itself does not advertise the architecture; it just says "Dora is ready", "Offline" or "Reconnecting".
+Nano does not do multi-turn chat or function calling, so Dora never uses it for those. Every request logs its real `inferenceSource` (`in_cloud` or `on_device`) on the internal **Diagnostics** page for allowlisted operators, which also has self-tests for the cloud model, the on-device model and hybrid routing. The chat itself does not advertise the architecture; it just says "Dora is ready", "Offline" or "Reconnecting".
 
 ## How the offline flow works
 
@@ -42,7 +77,7 @@ Errors are structured codes (`network`, `timeout`, `rate_limited`, `quota_exhaus
 - **Google Analytics for Firebase** events for cloud turns, offline turns and snapshots
 - PWA: the service worker caches the app shell, locales and Firebase modules so Dora opens with no network
 
-The FastAPI backend never sees a Gemini key and does not call any other model. It runs the tools (inspection, plans, OpenTofu), stores snapshots and enforces the approval rules.
+In the Firebase web-chat path, Gemini runs through Firebase AI Logic. FastAPI runs the authorized tools, stores snapshots and enforces the approval rules.
 
 ## Hybrid AI setup
 
@@ -99,9 +134,9 @@ The demo doesn't need this. To enforce App Check in your own deployment:
    site key from step 1 is still required. Dora ignores this setting on any other host, and the server never stores
    or returns debug tokens. Never commit a debug token.
 
-## What was built during the hackathon
+## Earlier Firebase hybrid implementation
 
-- Moved all of Dora's AI to Firebase AI Logic: cloud Gemini with streaming and function calling, Gemini Nano on the device offline. The old server-side model loop and its third-party key are gone
+- Moved web chat to Firebase AI Logic with cloud Gemini streaming and function calling and offline Gemini Nano
 - Automatic, deduplicated, upload-then-replace project snapshots in S3 with an encrypted IndexedDB copy
 - Offline drafts, offline turn sync, reconnect diff and resume in the original chat
 - Structured, localized errors; translations in `app/static/locales`
@@ -189,7 +224,7 @@ docker compose up --build   # runs: db -> migrate -> api + worker
 # open http://localhost:8000
 docker compose run --rm api pytest -q      # unit tests
 ```
-Without Docker: `pip install -r requirements.txt && export $(grep -v '^#' .env | xargs) && uvicorn app.main:app --reload` (uses SQLite).
+Without Docker, use the [isolated local setup](docs/INFRASTRUCTURE-INTELLIGENCE.md#isolated-full-product-setup).
 
 ### Sign-in and Firebase Hosting
 - Sign-in rules, error codes and Google sign-in setup: `docs/AUTHENTICATION.md`.
