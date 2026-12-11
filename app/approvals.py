@@ -10,7 +10,7 @@ An approval is bound to the exact plan digest, and now also enforces the trust c
 Every decision is recorded in ``plan_approvals``, so a multi-approver plan keeps its audit trail. The plan row still
 carries only the final approver, which is what the executor checks.
 """
-from sqlalchemy import update
+from sqlalchemy import select, update
 from . import contexts, leastprivilege, models, windows
 from .config import settings
 from .planning import is_expired, plan_digest
@@ -23,17 +23,18 @@ class ApprovalError(Exception):
 
 
 def _plan(db, user, pid):
-    p = db.get(models.Plan, pid)
-    if not p or p.org_id != user.org_id:
+    p = db.scalar(select(models.Plan).filter_by(id=pid, org_id=user.org_id).with_for_update())
+    if not contexts.can_see_plan(db, user, p):
         raise ApprovalError(404, "plan not found")
     return p
 
 
 def _required_approvers(db, plan) -> int:
-    ws = db.get(models.Workspace, plan.workspace_id) if plan.workspace_id else None
+    workspace_id = contexts.plan_workspace_id(db, plan)
+    ws = db.get(models.Workspace, workspace_id) if workspace_id else None
     if not ws or not ws.is_production:
         return 1
-    n = contexts.policies(db, plan.org_id, plan.workspace_id).get("production_approvals_required") or 1
+    n = contexts.policies(db, plan.org_id, workspace_id).get("production_approvals_required") or 1
     try:
         return max(1, min(3, int(n)))
     except (TypeError, ValueError):
@@ -41,7 +42,7 @@ def _required_approvers(db, plan) -> int:
 
 
 def _budget(db, plan) -> tuple[float, float | None]:
-    limit = contexts.policies(db, plan.org_id, plan.workspace_id).get("cost_budget_usd") or 0
+    limit = contexts.policies(db, plan.org_id, contexts.plan_workspace_id(db, plan)).get("cost_budget_usd") or 0
     try:
         limit = float(limit)
     except (TypeError, ValueError):
@@ -54,11 +55,13 @@ def _budget(db, plan) -> tuple[float, float | None]:
 
 def checks(db, plan) -> dict:
     """What this plan needs before it can run. Used by the UI so the requirements are visible before clicking."""
-    ws = db.get(models.Workspace, plan.workspace_id) if plan.workspace_id else None
+    workspace_id = contexts.plan_workspace_id(db, plan)
+    ws = db.get(models.Workspace, workspace_id) if workspace_id else None
     limit, est = _budget(db, plan)
     over = bool(limit and est and est > limit)
     phrase = f"APPROVE {plan.id}" + (" OVER BUDGET" if over else "")
-    window_cfg = contexts.policies(db, plan.org_id, plan.workspace_id).get("change_window")
+    policy = contexts.policies(db, plan.org_id, workspace_id)
+    window_cfg = policy.get("change_window")
     win_ok, win_reason = windows.check(window_cfg) if (ws and ws.is_production) else (True, "")
     approved = (db.query(models.PlanApproval)
                 .filter_by(plan_id=plan.id, decision="approved").all())
@@ -67,8 +70,7 @@ def checks(db, plan) -> dict:
             "change_window_ok": win_ok, "change_window_reason": win_reason,
             "approvers_required": required, "approvers_so_far": len({a.user_id for a in approved}),
             "change_window": windows.describe(window_cfg),
-            "segregation_of_duties": bool(contexts.policies(db, plan.org_id, plan.workspace_id)
-                                          .get("segregation_of_duties")),
+            "segregation_of_duties": bool(policy.get("segregation_of_duties")),
             "production": bool(ws and ws.is_production)}
 
 
@@ -92,7 +94,7 @@ def approve(db, user, pid: int, plan_hash: str, confirm: str = "", via: str = "w
     # drafted must not end up with that plan approved and applied under the old, wider policy.
     derived = (p.tf or {}).get("least_privilege")
     if isinstance(derived, dict) and isinstance(derived.get("actions"), list):
-        allow = contexts.policies(db, p.org_id, p.workspace_id).get("allowed_actions") or []
+        allow = contexts.policies(db, p.org_id, contexts.plan_workspace_id(db, p)).get("allowed_actions") or []
         try:
             leastprivilege.assert_allowed(derived["actions"], allow)
         except leastprivilege.PolicyError as e:

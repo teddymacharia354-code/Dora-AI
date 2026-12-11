@@ -264,7 +264,7 @@ def _plan(p):
 
 def _get_plan(db, u, pid) -> models.Plan:
     p = db.get(models.Plan, pid)
-    if not p or p.org_id != u.org_id:
+    if not contexts.can_see_plan(db, u, p):
         raise HTTPException(404, "plan not found")
     return p
 
@@ -272,7 +272,7 @@ def _get_plan(db, u, pid) -> models.Plan:
 @router.get("/plans")
 def plans(u: models.User = Depends(current_user), db: Session = Depends(get_db)):
     rows = db.query(models.Plan).filter_by(org_id=u.org_id).order_by(models.Plan.id.desc()).limit(100).all()
-    return [_plan(p) for p in rows]
+    return [_plan(p) for p in rows if contexts.can_see_plan(db, u, p)]
 
 
 @router.get("/plans/{pid}")
@@ -330,8 +330,7 @@ def _job(j):
 @router.get("/plans/{pid}/job")
 def plan_job(pid: int, u: models.User = Depends(current_user), db: Session = Depends(get_db)):
     p = _get_plan(db, u, pid)
-    e = contexts.effective(db, u, p.org_id, p.workspace_id)
-    if "view_audit" not in e["permissions"] and p.created_by != u.id:
+    if not contexts.can_see_plan_logs(db, u, p):
         raise HTTPException(403, {"code": "forbidden",
                                   "message": "Execution logs contain technical detail that your role cannot read."})
     j = db.query(models.Job).filter_by(plan_id=pid).order_by(models.Job.id.desc()).first()
@@ -343,7 +342,7 @@ def plan_job(pid: int, u: models.User = Depends(current_user), db: Session = Dep
 @router.post("/plans/{pid}/cancel")
 def cancel(pid: int, u: models.User = Depends(current_user), db: Session = Depends(get_db)):
     p = _get_plan(db, u, pid)
-    contexts.require(db, u, "approve", org=p.org_id, workspace_id=p.workspace_id)
+    contexts.require(db, u, "approve", org=p.org_id, workspace_id=contexts.plan_workspace_id(db, p))
     j = db.query(models.Job).filter_by(plan_id=pid).order_by(models.Job.id.desc()).first()
     if not j or j.status not in ("queued", "running"):
         raise HTTPException(409, "no running job")
@@ -397,5 +396,7 @@ def tf_propose(b: TfProposeIn, u: models.User = Depends(current_user), db: Sessi
 @router.get("/tf/workspaces")
 def tf_workspaces(u: models.User = Depends(current_user), db: Session = Depends(get_db)):
     rows = db.query(models.TfWorkspace).filter_by(org_id=u.org_id).all()
+    accounts = {account.id for account in bindings.usable_accounts(db, u)}
     return [{"id": w.id, "name": w.name, "account_id": w.account_id, "files": w.files,
-             "has_state": bool(w.state_enc), "state_serial": w.state_serial} for w in rows]
+             "has_state": bool(w.state_enc), "state_serial": w.state_serial} for w in rows
+            if w.account_id in accounts and all(contexts.can_see_plan(db, u, p) for p in contexts.state_plans(db, w).yield_per(50))]

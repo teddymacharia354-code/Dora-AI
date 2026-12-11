@@ -1,9 +1,12 @@
+import asyncio
 import os
+import time
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.responses import FileResponse, JSONResponse
 from .config import settings
 from sqlalchemy import inspect, text
+from sqlalchemy.exc import OperationalError
 from .db import engine, require_schema
 from . import models  # noqa: F401  (register tables)
 from .api import router
@@ -29,7 +32,15 @@ from . import errors
 async def lifespan(app):
     settings.validate()
     if settings.production:
-        require_schema()
+        deadline = time.monotonic() + 35
+        while True:
+            try:
+                await asyncio.to_thread(require_schema)
+                break
+            except OperationalError:
+                if time.monotonic() >= deadline:
+                    raise RuntimeError("Production PostgreSQL is unavailable") from None
+                await asyncio.sleep(1)
         yield
         return
     cols = {c["name"] for c in inspect(engine).get_columns("jobs")} if inspect(engine).has_table("jobs") else set()

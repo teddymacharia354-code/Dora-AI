@@ -212,6 +212,47 @@ def can_see_workspace(db: Session, user, w: models.Workspace) -> bool:
     return db.query(models.WorkspaceMember).filter_by(workspace_id=w.id).first() is None
 
 
+def plan_workspace_id(db: Session, plan) -> int | None:
+    """Resolve the organization workspace independently of the OpenTofu state ID."""
+    metadata = plan.tf or {}
+    if "organization_workspace_id" in metadata:
+        return metadata["organization_workspace_id"]
+    if plan.workspace_id is not None and (plan.kind != "terraform" or not db.get(models.TfArtifact, plan.id)):
+        return plan.workspace_id
+    if plan.conversation_id:
+        chat = db.get(models.Conversation, plan.conversation_id)
+        if chat and chat.org_id == plan.org_id and chat.workspace_id is not None:
+            return chat.workspace_id
+    origin = metadata.get("origin")
+    if isinstance(origin, dict) and origin.get("run_id"):
+        run = db.get(models.AutomationRun, origin["run_id"])
+        if run and run.org_id == plan.org_id:
+            return run.workspace_id
+    account = db.get(models.CloudAccount, plan.account_id) if plan.account_id else None
+    return account.workspace_id if account and account.org_id == plan.org_id else None
+
+
+def can_see_plan(db: Session, user, plan) -> bool:
+    if not plan or plan.org_id != user.org_id:
+        return False
+    scope = plan_workspace_id(db, plan)
+    if scope is None:
+        return role_of(db, user, plan.org_id) is not None
+    workspace = db.get(models.Workspace, scope)
+    return bool(workspace and workspace.org_id == plan.org_id and can_see_workspace(db, user, workspace))
+
+
+def can_see_plan_logs(db: Session, user, plan) -> bool:
+    return can_see_plan(db, user, plan) and (
+        user.id == plan.created_by or allows(db, user, "view_audit", org=plan.org_id,
+                                             workspace_id=plan_workspace_id(db, plan)))
+
+
+def state_plans(db: Session, state):
+    return db.query(models.Plan).filter_by(org_id=state.org_id, account_id=state.account_id,
+                                           workspace_id=state.id, kind="terraform").order_by(models.Plan.id.desc())
+
+
 def effective(db: Session, user, org: int | None = None, workspace_id: int | None = None) -> dict:
     """The permissions that actually apply, after organizations, workspaces and policies are combined."""
     org = org or org_id(user)
@@ -260,14 +301,17 @@ def require(db: Session, user, perm: str, *, org: int | None = None, workspace_i
 
 def can_approve(db: Session, user, plan) -> tuple[bool, str]:
     """Approval is separate from proposing. Production adds its own restriction."""
+    if not can_see_plan(db, user, plan):
+        return False, "This plan's workspace is no longer available."
+    workspace_id = plan_workspace_id(db, plan)
     try:
-        e = effective(db, user, plan.org_id, plan.workspace_id)
+        e = effective(db, user, plan.org_id, workspace_id)
     except ContextError:
         return False, "This plan's workspace is no longer available."
     if "approve" not in e["permissions"]:
         return False, "Only an admin, owner or workspace lead can approve plans."
-    if plan.workspace_id:
-        w = db.get(models.Workspace, plan.workspace_id)
+    if workspace_id:
+        w = db.get(models.Workspace, workspace_id)
         if w and w.is_production:
             if e["policies"]["block_production_changes"]:
                 return False, "This organization blocks production changes."

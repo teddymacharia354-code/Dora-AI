@@ -154,6 +154,7 @@ def propose_bound(db, user, conv, binding: dict, ws_name, files, assets_in=None,
         actions=[], risks=list(risks or []), est_monthly_cost=est_cost, cost_assumptions=cost_assumptions or "",
         needs_confirm=(mode == "destroy"), plan_hash="pending", status="planning", provider=acct.provider,
         region=region, hash_v=2, tf={"mode": mode, "required_permissions": req, "least_privilege": lp,
+                                     **({"organization_workspace_id": conv.workspace_id} if getattr(conv, "workspace_id", None) else {}),
                                      **({"origin": origin} if origin else {})})
     db.add(plan)
     db.flush()

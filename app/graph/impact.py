@@ -4,7 +4,7 @@ from hashlib import sha256
 
 from fastapi import HTTPException
 
-from .. import models
+from .. import contexts, models
 from .access import scoped_account
 from .queries import dependencies, observations
 from .store import GraphUnavailable
@@ -44,7 +44,7 @@ def change_targets(plan_json):
 
 def report(db, user, plan_id, workspace_id, *, account_id=None):
     plan = db.get(models.Plan, plan_id)
-    if (plan is None or plan.org_id != user.org_id
+    if (not contexts.can_see_plan(db, user, plan)
             or (account_id is not None and plan.account_id != account_id)):
         raise HTTPException(404, "Plan is unavailable")
     account = scoped_account(db, user, plan.account_id, workspace_id)

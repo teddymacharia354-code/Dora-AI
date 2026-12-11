@@ -58,4 +58,9 @@ def executions(workspace_id: int | None = Query(default=None, gt=0),
         stmt = stmt.where(source.c.status == status)
     rows = db.execute(stmt.order_by(source.c.time.desc(), source.c.kind, source.c.id.desc())
                       .offset((page - 1) * PAGE_SIZE).limit(PAGE_SIZE + 1)).mappings().all()
-    return {"items": [dict(row) for row in rows[:PAGE_SIZE]], "has_more": len(rows) > PAGE_SIZE}
+    visible_rows = []
+    for row in rows[:PAGE_SIZE]:
+        if row["kind"] == "job" and not contexts.can_see_plan(db, user, db.get(plan, row["parent_id"])):
+            continue
+        visible_rows.append(dict(row))
+    return {"items": visible_rows, "has_more": len(rows) > PAGE_SIZE}

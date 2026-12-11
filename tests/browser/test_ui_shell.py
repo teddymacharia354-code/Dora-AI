@@ -106,6 +106,7 @@ def test_back_forward_and_alias_redirects(make_page, user):
 def test_customer_navigation_to_infrastructure_and_diagnostics_are_guarded(make_page, user):
     pg = errors_of(make_page())
     open_app(pg, user)
+    pg.click("#workspaceMenu")
     pg.locator('[data-k="intelligence"]').click()
     pg.wait_for_url("**/infrastructure#/infrastructure")
     pg.get_by_role("heading", name="Infrastructure Intelligence").wait_for()

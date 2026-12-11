@@ -62,6 +62,40 @@ def test_diagnostics_requires_an_explicitly_allowlisted_verified_operator(client
         assert client.get("/api/internal/diagnostics", headers=headers).status_code == (200 if allowed else 403)
 
 
+def test_private_workspace_plans_remain_hidden_in_the_organization(client):
+    owner_token = _reg(client).json()["token"]
+    _reg(client, email="workspace-viewer@example.com")
+    from app.security import create_token
+
+    with SessionLocal.begin() as db:
+        owner = db.query(models.User).filter_by(email="judge@example.com").one()
+        viewer = db.query(models.User).filter_by(email="workspace-viewer@example.com").one()
+        workspace = models.Workspace(org_id=owner.org_id, name="Restricted", slug="restricted")
+        account = models.CloudAccount(org_id=owner.org_id, name="Test", provider="aws", region="us-east-1")
+        db.add_all([workspace, account, models.Membership(user_id=viewer.id, org_id=owner.org_id, role="viewer")])
+        db.flush()
+        db.add(models.WorkspaceMember(workspace_id=workspace.id, user_id=owner.id, role="lead"))
+        state = models.TfWorkspace(id=workspace.id + 100, org_id=owner.org_id, account_id=account.id,
+                                   name="restricted-state", files={})
+        plan = models.Plan(org_id=owner.org_id, account_id=account.id, workspace_id=state.id,
+                           created_by=owner.id, title="Restricted plan", actions=[], plan_hash="fixture",
+                           kind="terraform", tf={"organization_workspace_id": workspace.id})
+        db.add_all([state, plan])
+        db.flush()
+        pid, wid = plan.id, state.id
+        viewer_token = create_token(viewer.id, owner.org_id)
+    owner_headers = {"Authorization": f"Bearer {owner_token}"}
+    viewer_headers = {"Authorization": f"Bearer {viewer_token}"}
+    assert client.get(f"/api/plans/{pid}/view", headers=owner_headers).status_code == 200
+    assert client.get("/api/plans", headers=viewer_headers).json() == []
+    for suffix in ("", "/view", "/job", "/requirements"):
+        assert client.get(f"/api/plans/{pid}{suffix}", headers=viewer_headers).status_code == 404
+    assert client.post(f"/api/plans/{pid}/approve", headers=viewer_headers,
+                       json={"plan_hash": "fixture"}).status_code == 404
+    assert client.get("/api/projects", headers=viewer_headers).json() == []
+    assert client.get(f"/api/projects/{wid}/state", headers=viewer_headers).status_code == 404
+
+
 # ---------- registration ----------
 
 def test_register_success_without_workspace_name(client):

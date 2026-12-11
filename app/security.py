@@ -44,7 +44,8 @@ def current_user(creds: HTTPAuthorizationCredentials | None = Depends(bearer),
     if not creds:
         raise _unauth("not_authenticated", "Please sign in to continue.")
     try:
-        data = jwt.decode(creds.credentials, settings.jwt_secret, algorithms=["HS256"])
+        data = jwt.decode(creds.credentials, settings.jwt_secret, algorithms=["HS256"],
+                          options={"require": ["exp", "sub"]})
         if data.get("typ", "session") != "session":
             raise ValueError("not a session token")
         user = db.get(models.User, int(data["sub"]))
@@ -58,19 +59,17 @@ def current_user(creds: HTTPAuthorizationCredentials | None = Depends(bearer),
             raise _unauth("session_expired", "Your session has expired. Please sign in again.")
     # The token can carry an organization context. It is honoured only for an active membership, and the value is
     # applied with set_committed_value so a later commit never persists the switch into the user's primary row.
-    claim = data.get("org")
-    if claim is not None:
-        try:
-            claim = int(claim)
-        except (TypeError, ValueError):
-            raise _unauth("session_expired", "Your session has expired. Please sign in again.")
-        org = db.get(models.Org, claim)
-        member = db.query(models.Membership).filter_by(user_id=user.id, org_id=claim, status="active").first()
-        if not org or org.deleted_at or (not member and claim != user.org_id):
-            raise _unauth("context_forbidden", "You no longer have access to that context. Please sign in again.")
-        orm_attributes.set_committed_value(user, "org_id", org.id)
-        if member:
-            orm_attributes.set_committed_value(user, "role", member.role)
+    try:
+        claim = int(data.get("org", user.org_id))
+    except (TypeError, ValueError):
+        raise _unauth("session_expired", "Your session has expired. Please sign in again.")
+    org = db.get(models.Org, claim)
+    member = db.query(models.Membership).filter_by(user_id=user.id, org_id=claim).first()
+    if not org or org.deleted_at or (member and member.status != "active") or (not member and claim != user.org_id):
+        raise _unauth("context_forbidden", "You no longer have access to that context. Please sign in again.")
+    orm_attributes.set_committed_value(user, "org_id", org.id)
+    if member:
+        orm_attributes.set_committed_value(user, "role", member.role)
     return user
 
 

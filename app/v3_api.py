@@ -106,7 +106,7 @@ def chat_get(cid: int, before: int | None = None, u: models.User = Depends(curre
     plans = {}
     for pid in plan_ids:
         p = db.get(models.Plan, pid)
-        if p and p.org_id == u.org_id:
+        if contexts.can_see_plan(db, u, p):
             plans[pid] = _plan(p)
     atts = {}
     for m in rows:
@@ -290,8 +290,11 @@ def projects(u: models.User = Depends(current_user), db: Session = Depends(get_d
     for w in db.query(models.TfWorkspace).filter(models.TfWorkspace.org_id == u.org_id).order_by(models.TfWorkspace.id.desc()).all():
         if w.account_id not in accts:
             continue
-        last = (db.query(models.Plan).filter_by(workspace_id=w.id).order_by(models.Plan.id.desc()).first())
-        done = (db.query(models.Plan).filter_by(workspace_id=w.id, status="completed").order_by(models.Plan.id.desc()).first())
+        state_plans = contexts.state_plans(db, w)
+        if not all(contexts.can_see_plan(db, u, p) for p in state_plans.yield_per(50)):
+            continue
+        last = state_plans.first()
+        done = state_plans.filter_by(status="completed").first()
         out.append({"id": w.id, "name": w.name, "account": accts[w.account_id].name, "provider": accts[w.account_id].provider,
                     "region": w.region, "deployed": bool(w.state_enc), "last_status": last.status if last else None,
                     "resources": db.query(models.Resource).filter_by(workspace_id=w.id).count(),
@@ -310,18 +313,20 @@ def templates(db: Session = Depends(get_db), u: models.User = Depends(current_us
 @router.get("/plans/{pid}/view")
 def plan_view(pid: int, u: models.User = Depends(current_user), db: Session = Depends(get_db)):
     p = db.get(models.Plan, pid)
-    if not p or p.org_id != u.org_id:
+    if not contexts.can_see_plan(db, u, p):
         raise HTTPException(404, "plan not found")
     a = db.get(models.CloudAccount, p.account_id)
     j = db.query(models.Job).filter_by(plan_id=p.id).order_by(models.Job.id.desc()).first()
     art = db.get(models.TfArtifact, p.id) if p.kind == "terraform" else None
     t = p.tf or {}
     from . import approvals
+    show_logs = contexts.can_see_plan_logs(db, u, p)
     rows = (db.query(models.PlanApproval).filter_by(plan_id=p.id)
             .order_by(models.PlanApproval.id).all()) if a else []
     return {**_plan(p), "account_name": a.name if a else None,
-            "job": None if not j else {"id": j.id, "status": j.status, "verification": j.verification,
-                                       "log_tail": [l["msg"] for l in (j.log or [])[-6:]]},
+            "job": None if not j else {"id": j.id, "status": j.status,
+                                       "verification": j.verification if show_logs else [],
+                                       "log_tail": [l["msg"] for l in (j.log or [])[-6:]] if show_logs else []},
             "assets": sorted((art.assets or {}).keys()) if art else [],
             "outputs": t.get("outputs") or {}, "permission_fix": t.get("permission_fix"),
             "approvals": [{"user_id": r.user_id, "decision": r.decision,
@@ -337,6 +342,8 @@ def _state_ws(db, u, wid: int) -> models.TfWorkspace:
         raise HTTPException(404, "project not found")
     acct = db.get(models.CloudAccount, ws.account_id) if ws.account_id else None
     if acct and not bindings.can_use(u, acct):
+        raise HTTPException(404, "project not found")
+    if not all(contexts.can_see_plan(db, u, plan) for plan in contexts.state_plans(db, ws).yield_per(50)):
         raise HTTPException(404, "project not found")
     return ws
 
@@ -409,9 +416,11 @@ def state_restore(wid: int, bid: int, u: models.User = Depends(current_user), db
 @router.post("/plans/{pid}/retry")
 def plan_retry(pid: int, u: models.User = Depends(current_user), db: Session = Depends(get_db)):
     p = db.get(models.Plan, pid)
-    if not p or p.org_id != u.org_id:
+    if not contexts.can_see_plan(db, u, p):
         raise HTTPException(404, "plan not found")
-    contexts.require(db, u, "use_cloud", org=p.org_id, workspace_id=p.workspace_id)
+    if settings.infra_execution_paused:
+        raise HTTPException(503, "Infrastructure execution is paused on this deployment")
+    contexts.require(db, u, "use_cloud", org=p.org_id, workspace_id=contexts.plan_workspace_id(db, p))
     acct = db.get(models.CloudAccount, p.account_id) if p.account_id else None
     if not acct or not bindings.can_use(u, acct):
         raise HTTPException(404, {"code": "account_not_usable", "message": "That cloud account is not available to you."})
