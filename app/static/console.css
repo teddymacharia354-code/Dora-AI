@@ -123,4 +123,14 @@ pre{background:var(--sf);border:1px solid var(--bd);border-radius:9px;padding:10
 .dii-note { margin-top: .9rem; border-top: 1px solid var(--bd); padding-top: .7rem; }
 .dii-note textarea { width: 100%; box-sizing: border-box; resize: vertical; font: inherit; padding: .5rem;
   color: var(--tx); background: var(--sf); border: 1px solid var(--bd); border-radius: 8px; }
+.dii-tree, .dii-tree ul { list-style:none; padding-inline-start:0; }
+.dii-tree ul { margin-inline-start:.45rem; border-inline-start:1px solid var(--bd2); padding-inline-start:.8rem; }
+.dii-tree li { padding-block:.3rem; }
+.dii-edge summary { cursor:pointer; }
+.dii-edge[data-evidence="inferred"] summary, .dii-edge[data-evidence="unclassified"] summary {
+  border-inline-start:1px dashed var(--bd2); padding-inline-start:.35rem;
+}
+.dii-edge dl { margin:.6rem 0; }
+.dii-edge dt { font-weight:600; }
+.dii-edge dd { margin:0 0 .35rem; }
 @media (max-width: 740px) { .dii-grid { grid-template-columns: 1fr; } }

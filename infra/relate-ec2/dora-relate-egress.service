@@ -1,0 +1,11 @@
+[Unit]
+Description=Protect the Dora API egress bridge
+Before=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/dora-relate-egress
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

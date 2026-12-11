@@ -17,8 +17,15 @@ def run_migrations_offline():
 
 def run_migrations_online():
     engine = engine_from_config(config.get_section(config.config_ini_section), prefix="sqlalchemy.",
-                                poolclass=pool.NullPool)
+                                poolclass=pool.NullPool, hide_parameters=True)
     with engine.connect() as conn:
+        if conn.dialect.name == "postgresql":
+            with conn.begin():
+                conn.exec_driver_sql("SET LOCAL lock_timeout = '15s'")
+                conn.exec_driver_sql("SELECT pg_advisory_xact_lock(651735125194526725)")
+                context.configure(connection=conn, target_metadata=target_metadata)
+                context.run_migrations()
+            return
         context.configure(connection=conn, target_metadata=target_metadata)
         with context.begin_transaction():
             context.run_migrations()

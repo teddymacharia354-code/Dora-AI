@@ -5,7 +5,8 @@
 const CACHE = "dora-shell-v4";
 const FB = "https://www.gstatic.com/firebasejs/13.4.0/";
 const LOCALES = ["en", "fr", "it", "sw", "es", "de", "pt"].map((l) => `/static/locales/${l}.json`);
-const SHELL = ["/", "/static/hybrid.js", "/static/i18n.js", "/static/dora-icon.png", "/static/dora-wolf.js", "/manifest.webmanifest", ...LOCALES,
+const SHELL = ["/", "/static/hybrid.js", "/static/i18n.js", "/static/dora-icon.png", "/static/product-theme.css", "/static/brand/dora-mascot.png",
+  "/static/brand/dora-wordmark.png", "/static/brand/dora-lockup-compact.webp", "/manifest.webmanifest", ...LOCALES,
   FB + "firebase-app.js", FB + "firebase-ai.js", FB + "firebase-app-check.js", FB + "firebase-remote-config.js",
   FB + "firebase-analytics.js"];
 

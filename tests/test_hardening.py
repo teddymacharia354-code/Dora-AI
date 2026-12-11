@@ -323,8 +323,13 @@ def test_deletion_removes_content_and_files_but_keeps_anonymized_audit(client, m
     deleted = []
     monkeypatch.setattr(storage, "delete", lambda key: deleted.append(key))
     t, org = seed_org(client)
+    register(client, "successor@example.com")
+    verify("successor@example.com")
     with SessionLocal() as s:
         u = s.query(models.User).filter_by(email="owner@example.com").one()
+        successor = s.query(models.User).filter_by(email="successor@example.com").one()
+        successor_id = successor.id
+        s.add(models.Membership(user_id=successor_id, org_id=org["id"], role="admin"))
         personal = models.Org(name="Personal", is_personal=True, owner_user_id=u.id)
         s.add(personal)
         s.flush()
@@ -359,6 +364,11 @@ def test_deletion_removes_content_and_files_but_keeps_anonymized_audit(client, m
     with SessionLocal() as s:
         s.get(models.User, uid).deletion_due_at = models.now() - timedelta(days=1)
         s.commit()
+        assert org_api.purge_due(s) == 0
+        assert s.get(models.User, uid).email == "owner@example.com"
+    transfer = client.post(f'/api/orgs/{org["id"]}/ownership', headers=auth(t), json={"user_id": successor_id})
+    assert transfer.status_code == 200, transfer.text
+    with SessionLocal() as s:
         assert org_api.purge_due(s) == 1
         s.expire_all()
         assert s.get(models.User, uid).email.startswith("deleted-")

@@ -5,6 +5,7 @@ import shutil
 from contextlib import contextmanager
 from pathlib import Path
 from stat import S_IMODE
+import time
 
 from . import schema
 
@@ -38,6 +39,17 @@ class GraphStore:
         if type(organization_id) is not int or organization_id <= 0:
             raise ValueError("Invalid organization")
         return self.root / str(organization_id)
+
+    def heartbeat(self):
+        self._private_directory(self.root, create=True)
+        (self.root / ".worker-heartbeat").touch(mode=0o600)
+
+    def worker_available(self):
+        try:
+            self._private_directory(self.root, create=False)
+            return 0 <= time.time() - (self.root / ".worker-heartbeat").stat().st_mtime < 60
+        except (OSError, GraphUnavailable):
+            return False
 
     def remove(self, organization_id: int):
         """Remove a closed organization's projection while its canonical row is locked."""

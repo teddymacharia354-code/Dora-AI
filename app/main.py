@@ -1,10 +1,13 @@
+import asyncio
 import os
+import time
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from .config import settings
-from sqlalchemy import inspect
-from .db import engine
+from sqlalchemy import inspect, text
+from sqlalchemy.exc import OperationalError
+from .db import engine, require_schema
 from . import models  # noqa: F401  (register tables)
 from .api import router
 from .channels_api import router as channels_router
@@ -15,6 +18,11 @@ from .org_api import router as org_router, terms_router
 from .connect_api import router as connect_router
 from .automation_api import router as automation_router
 from .graph.api import router as dii_router
+from .projects_api import router as projects_router
+from .knowledge_api import router as knowledge_router
+from .resource_inventory import router as inventory_router
+from .operations_api import router as operations_router
+from .recovery_api import router as recovery_router
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 from . import errors
@@ -23,6 +31,18 @@ from . import errors
 @asynccontextmanager
 async def lifespan(app):
     settings.validate()
+    if settings.production:
+        deadline = time.monotonic() + 35
+        while True:
+            try:
+                await asyncio.to_thread(require_schema)
+                break
+            except OperationalError:
+                if time.monotonic() >= deadline:
+                    raise RuntimeError("Production PostgreSQL is unavailable") from None
+                await asyncio.sleep(1)
+        yield
+        return
     cols = {c["name"] for c in inspect(engine).get_columns("jobs")} if inspect(engine).has_table("jobs") else set()
     ins = inspect(engine)
     conv_cols = {c["name"] for c in ins.get_columns("conversations")} if ins.has_table("conversations") else set()
@@ -61,6 +81,11 @@ app.include_router(terms_router)
 app.include_router(connect_router)
 app.include_router(automation_router)
 app.include_router(dii_router)
+app.include_router(projects_router)
+app.include_router(knowledge_router)
+app.include_router(inventory_router)
+app.include_router(operations_router)
+app.include_router(recovery_router)
 _STATIC = os.path.join(os.path.dirname(__file__), "static")
 
 
@@ -72,11 +97,25 @@ def health():
     return {"ok": True}
 
 
+@app.get("/ready", include_in_schema=False)
+def ready():
+    try:
+        if settings.production:
+            require_schema()
+        else:
+            with engine.connect() as connection:
+                connection.execute(text("SELECT 1"))
+    except Exception:
+        return JSONResponse({"ok": False}, status_code=503, headers={"Cache-Control": "no-store"})
+    return JSONResponse({"ok": True}, headers={"Cache-Control": "no-store"})
+
+
 @app.get("/")
 def index():
     return FileResponse(os.path.join(_STATIC, "index.html"))
 
 
+@app.get("/infrastructure", include_in_schema=False)
 @app.get("/console")
 def console():
     """The Dora console: contexts, cloud connections, cloud worlds and organization management."""

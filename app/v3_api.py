@@ -21,6 +21,8 @@ def _conv(db, u, cid) -> models.Conversation:
     c = db.get(models.Conversation, cid)
     if not c or c.user_id != u.id or c.org_id != u.org_id:
         raise HTTPException(404, "chat not found")
+    if c.workspace_id is not None:
+        contexts.workspace(db, u, c.workspace_id, org=u.org_id)
     return c
 
 
@@ -31,7 +33,8 @@ def _ago(dt):
 def _chat_row(db, u, c):
     b = bindings.resolve(db, u, c)
     return {"id": c.id, "title": c.title or "New chat", "pinned": c.pinned, "channel": c.channel,
-            "updated": _ago(c.updated or c.created), "created": _ago(c.created), "context": bindings.describe(b)}
+            "updated": _ago(c.updated or c.created), "created": _ago(c.created), "context": bindings.describe(b),
+            "workspace_id": c.workspace_id}
 
 
 # ---------------- chats ----------------
@@ -39,14 +42,17 @@ def _chat_row(db, u, c):
 def chats(q: str = "", limit: int = 30, offset: int = 0, u: models.User = Depends(current_user),
           db: Session = Depends(get_db)):
     C = models.Conversation
-    qry = db.query(C).filter(C.user_id == u.id, C.org_id == u.org_id, C.archived.is_(False),
+    allowed_workspaces = [workspace.id for workspace in db.query(models.Workspace).filter_by(org_id=u.org_id)
+                          if contexts.can_see_workspace(db, u, workspace)]
+    scope = C.workspace_id.is_(None) | C.workspace_id.in_(allowed_workspaces)
+    qry = db.query(C).filter(scope, C.user_id == u.id, C.org_id == u.org_id, C.archived.is_(False),
                              C.title.isnot(None))  # untitled = empty draft chats
     if q.strip():
         qry = qry.filter(C.title.ilike(like_pattern(q.strip()[:100]), escape="\\"))
     qry = qry.order_by(C.updated.desc(), C.id.desc())
     total = qry.count()
     rows = qry.offset(max(0, offset)).limit(min(max(1, limit), 100)).all()
-    pinned = [] if offset else db.query(C).filter(C.user_id == u.id, C.org_id == u.org_id, C.archived.is_(False),
+    pinned = [] if offset else db.query(C).filter(scope, C.user_id == u.id, C.org_id == u.org_id, C.archived.is_(False),
                                                  C.title.isnot(None), C.pinned.is_(True)) \
         .order_by(C.updated.desc()).limit(20).all()
     return {"total": total, "pinned": [_chat_row(db, u, c) for c in pinned],
@@ -58,26 +64,33 @@ class NewChatIn(BaseModel):
     region: str | None = None
     prompt: str | None = None
     force_new: bool = False
+    workspace_id: int | None = Field(default=None, gt=0)
 
 
 @router.post("/chats")
 def new_chat(b: NewChatIn, u: models.User = Depends(current_user), db: Session = Depends(get_db)):
+    if b.workspace_id is not None:
+        contexts.workspace(db, u, b.workspace_id, org=u.org_id)
+    contexts.require(db, u, "chat", org=u.org_id, workspace_id=b.workspace_id)
     # reuse the user's latest empty draft chat instead of piling up empty rows
     c = None if b.force_new else (db.query(models.Conversation)
-         .filter_by(user_id=u.id, org_id=u.org_id, archived=False, channel="web")
+         .filter_by(user_id=u.id, org_id=u.org_id, archived=False, channel="web", workspace_id=b.workspace_id)
          .filter(models.Conversation.title.is_(None)).order_by(models.Conversation.id.desc()).first())
     if c is not None and db.query(models.Message.id).filter_by(conversation_id=c.id).first() is None:
         c.account_id = c.region = None  # a fresh chat starts from the user's default again
         c.updated = now()
     else:
-        c = models.Conversation(org_id=u.org_id, user_id=u.id, updated=now())
+        c = models.Conversation(org_id=u.org_id, user_id=u.id, updated=now(), workspace_id=b.workspace_id)
         db.add(c)
-    db.commit()
     if b.account_id or b.region:
+        db.flush()
         try:
             bindings.switch(db, u, c, account_id=b.account_id, region=b.region)
         except bindings.BindingError as e:
-            raise HTTPException(422, str(e))
+            db.rollback()
+            raise HTTPException(422, str(e)) from e
+    else:
+        db.commit()
     return _chat_row(db, u, c)
 
 
@@ -93,7 +106,7 @@ def chat_get(cid: int, before: int | None = None, u: models.User = Depends(curre
     plans = {}
     for pid in plan_ids:
         p = db.get(models.Plan, pid)
-        if p and p.org_id == u.org_id:
+        if contexts.can_see_plan(db, u, p):
             plans[pid] = _plan(p)
     atts = {}
     for m in rows:
@@ -152,7 +165,7 @@ def context(conversation_id: int | None = None, u: models.User = Depends(current
     b = bindings.resolve(db, u, c)
     return {"active": bindings.describe(b), "source": b["source"],
             "accounts": [{"id": a.id, "provider": a.provider, "name": a.name, "region": a.region, "shared": a.shared,
-                          "mine": a.owner_user_id == u.id} for a in bindings.usable_accounts(db, u)]}
+                          "mine": a.owner_user_id == u.id} for a in bindings.scoped_accounts(db, u, c.workspace_id if c else None)]}
 
 
 # ---------------- files ----------------
@@ -277,8 +290,11 @@ def projects(u: models.User = Depends(current_user), db: Session = Depends(get_d
     for w in db.query(models.TfWorkspace).filter(models.TfWorkspace.org_id == u.org_id).order_by(models.TfWorkspace.id.desc()).all():
         if w.account_id not in accts:
             continue
-        last = (db.query(models.Plan).filter_by(workspace_id=w.id).order_by(models.Plan.id.desc()).first())
-        done = (db.query(models.Plan).filter_by(workspace_id=w.id, status="completed").order_by(models.Plan.id.desc()).first())
+        state_plans = contexts.state_plans(db, w)
+        if not all(contexts.can_see_plan(db, u, p) for p in state_plans.yield_per(50)):
+            continue
+        last = state_plans.first()
+        done = state_plans.filter_by(status="completed").first()
         out.append({"id": w.id, "name": w.name, "account": accts[w.account_id].name, "provider": accts[w.account_id].provider,
                     "region": w.region, "deployed": bool(w.state_enc), "last_status": last.status if last else None,
                     "resources": db.query(models.Resource).filter_by(workspace_id=w.id).count(),
@@ -297,18 +313,20 @@ def templates(db: Session = Depends(get_db), u: models.User = Depends(current_us
 @router.get("/plans/{pid}/view")
 def plan_view(pid: int, u: models.User = Depends(current_user), db: Session = Depends(get_db)):
     p = db.get(models.Plan, pid)
-    if not p or p.org_id != u.org_id:
+    if not contexts.can_see_plan(db, u, p):
         raise HTTPException(404, "plan not found")
     a = db.get(models.CloudAccount, p.account_id)
     j = db.query(models.Job).filter_by(plan_id=p.id).order_by(models.Job.id.desc()).first()
     art = db.get(models.TfArtifact, p.id) if p.kind == "terraform" else None
     t = p.tf or {}
     from . import approvals
+    show_logs = contexts.can_see_plan_logs(db, u, p)
     rows = (db.query(models.PlanApproval).filter_by(plan_id=p.id)
             .order_by(models.PlanApproval.id).all()) if a else []
     return {**_plan(p), "account_name": a.name if a else None,
-            "job": None if not j else {"id": j.id, "status": j.status, "verification": j.verification,
-                                       "log_tail": [l["msg"] for l in (j.log or [])[-6:]]},
+            "job": None if not j else {"id": j.id, "status": j.status,
+                                       "verification": j.verification if show_logs else [],
+                                       "log_tail": [l["msg"] for l in (j.log or [])[-6:]] if show_logs else []},
             "assets": sorted((art.assets or {}).keys()) if art else [],
             "outputs": t.get("outputs") or {}, "permission_fix": t.get("permission_fix"),
             "approvals": [{"user_id": r.user_id, "decision": r.decision,
@@ -324,6 +342,8 @@ def _state_ws(db, u, wid: int) -> models.TfWorkspace:
         raise HTTPException(404, "project not found")
     acct = db.get(models.CloudAccount, ws.account_id) if ws.account_id else None
     if acct and not bindings.can_use(u, acct):
+        raise HTTPException(404, "project not found")
+    if not all(contexts.can_see_plan(db, u, plan) for plan in contexts.state_plans(db, ws).yield_per(50)):
         raise HTTPException(404, "project not found")
     return ws
 
@@ -396,9 +416,11 @@ def state_restore(wid: int, bid: int, u: models.User = Depends(current_user), db
 @router.post("/plans/{pid}/retry")
 def plan_retry(pid: int, u: models.User = Depends(current_user), db: Session = Depends(get_db)):
     p = db.get(models.Plan, pid)
-    if not p or p.org_id != u.org_id:
+    if not contexts.can_see_plan(db, u, p):
         raise HTTPException(404, "plan not found")
-    contexts.require(db, u, "use_cloud", org=p.org_id, workspace_id=p.workspace_id)
+    if settings.infra_execution_paused:
+        raise HTTPException(503, "Infrastructure execution is paused on this deployment")
+    contexts.require(db, u, "use_cloud", org=p.org_id, workspace_id=contexts.plan_workspace_id(db, p))
     acct = db.get(models.CloudAccount, p.account_id) if p.account_id else None
     if not acct or not bindings.can_use(u, acct):
         raise HTTPException(404, {"code": "account_not_usable", "message": "That cloud account is not available to you."})

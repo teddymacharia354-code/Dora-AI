@@ -137,6 +137,7 @@
     d.workspace_id = d.workspace_id || (ctx.active && ctx.active.workspace_id) || null;
     d.account_id = d.account_id || (ctx.active && ctx.active.account_id) || null;
     const sched = ((d.trigger || {}).schedule) || { kind: "daily", time: "08:00", timezone: "UTC" };
+    const frequency = d.trigger?.kind === "manual" ? "manual" : sched.kind;
     const tz = sched.timezone || "UTC";
     const level = d.permission_level || 1;
     const stepList = (d.steps || []).map((s, i) => `<div class="sm" style="margin:4px 0">
@@ -167,9 +168,9 @@
       <div class="card"><h3>When it runs</h3>
         <div class="row" style="gap:8px;flex-wrap:wrap">
           <div style="flex:1;min-width:160px"><label class="fl">Frequency</label><select class="f" id="fkind">
-            ${["daily", "weekly", "monthly", "interval", "once"].map((k) => `<option value="${k}" ${sched.kind === k ? "selected" : ""}>${k}</option>`).join("")}</select></div>
+            ${["manual", "daily", "weekly", "monthly", "interval", "once"].map((k) => `<option value="${k}" ${frequency === k ? "selected" : ""}>${k}</option>`).join("")}</select></div>
           <div style="flex:1;min-width:130px" id="ftw"><label class="fl">Time (local to timezone)</label><input class="f" id="ftime" type="time" value="${esc(sched.time || "08:00")}"></div>
-          <div style="flex:0 0 200px"><label class="fl">Timezone</label><input class="f" id="ftz" value="${esc(tz)}"></div>
+          <div style="flex:0 0 200px" id="ftzw"><label class="fl">Timezone</label><input class="f" id="ftz" value="${esc(tz)}"></div>
           <div style="flex:0 0 120px" id="fwdw"><label class="fl">Weekday</label><input class="f" id="fwd" type="number" min="1" max="7" value="${sched.weekday || 1}"></div>
           <div style="flex:0 0 120px" id="fdayw"><label class="fl">Day of month</label><input class="f" id="fday" type="number" min="1" max="28" value="${sched.day || 1}"></div>
           <div style="flex:0 0 140px" id="fminw"><label class="fl">Every N minutes</label><input class="f" id="fmin" type="number" min="15" max="10080" value="${sched.minutes || 60}"></div>
@@ -204,6 +205,7 @@
     const syncSchedule = () => {
       const kind = $("#fkind").value;
       const show = (id, on) => { const el = $(id); if (el) el.style.display = on ? "" : "none"; };
+      show("#ftzw", kind !== "manual");
       show("#ftw", ["daily", "weekly", "monthly"].includes(kind));
       show("#fwdw", kind === "weekly");
       show("#fdayw", kind === "monthly");
@@ -227,7 +229,7 @@
       if (kind === "monthly") schedule.day = +$("#fday").value || 1;
       if (kind === "interval") schedule.minutes = +$("#fmin").value || 60;
       if (kind === "once") schedule.at = $("#fat").value.trim();
-      base.trigger = { kind: "schedule", schedule };
+      base.trigger = kind === "manual" ? { kind: "manual" } : { kind: "schedule", schedule };
       base.approval = { mode: base.permission_level >= 2 ? "plan_requires_approval" : "none" };
       return base;
     };
@@ -332,12 +334,21 @@
       <div class="row" style="gap:6px;margin:8px 0">
         <a class="btn sm2" href="#/automation/a/${r.automation_id}">Automation</a>
         ${r.plan_id ? `<a class="btn sm2" href="#/plans?plan=${r.plan_id}">Related plan</a>` : ""}
+        ${r.can_retry ? '<button class="btn sm2" id="retry-run">Retry read-only run</button>' : ""}
         ${["queued", "running", "waiting_approval"].includes(r.status) ? `<button class="btn sm2 danger" id="cancel">Cancel run</button>` : ""}</div>
       <h3>Steps</h3>${(r.steps || []).map(stepRow).join("") || `<div class="sm mut">No steps recorded.</div>`}
       ${r.report ? `<h3 style="margin-top:14px">Report</h3><pre class="card sm" style="white-space:pre-wrap;max-height:520px;overflow:auto">${esc(r.report)}</pre>` : ""}</div>`;
     if ($("#cancel")) $("#cancel").onclick = async () => {
       try { await api(`/automation-runs/${r.id}/cancel`, { method: "POST" }); toast("Cancellation requested"); route(); }
       catch (e) { toast(errText(e), 6000); }
+    };
+    const retry = $("#retry-run");
+    if (retry) retry.onclick = async () => {
+      retry.disabled = true;
+      try {
+        const out = await api(`/automation-runs/${r.id}/retry`, {method:"POST"});
+        location.hash = "#/automation/run/" + out.run.id;
+      } catch (e) { toast(errText(e), 6000); retry.disabled = false; }
     };
   }
 

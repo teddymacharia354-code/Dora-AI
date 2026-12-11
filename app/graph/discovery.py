@@ -7,7 +7,7 @@ import re
 from sqlalchemy import select
 
 from .. import models, secretscan
-from .identity import native_account_key, resource_key
+from .identity import discovery_scope_key, native_account_key, resource_key
 from .outbox import Event, enqueue
 from .schema import Edge
 
@@ -46,7 +46,7 @@ def ingest(db, account, observation):
     """Stale or partial discovery cannot delete previously observed infrastructure."""
     db.execute(select(models.CloudAccount.id).where(models.CloudAccount.id == account.id).with_for_update()).scalar_one()
     org_id = account.org_id
-    scope = sha256(f"{account.id}:{account.workspace_id or 0}".encode()).hexdigest()
+    scope = discovery_scope_key(account.id, account.workspace_id)
     now = models.now()
     native_key = native_account_key(account.provider, observation.native_account)
     keys = {}
@@ -69,6 +69,7 @@ def ingest(db, account, observation):
         row.observed_at = now
         db.flush()
         enqueue(db, org_id, Event.OBSERVATION_CHANGED, row.id)
+    relationships = 0
     for edge in observation.relationships:
         if edge.source not in keys or edge.target not in keys or not SAFE_IDENTIFIER.fullmatch(edge.field):
             continue
@@ -84,4 +85,5 @@ def ingest(db, account, observation):
                         "source": account.provider, "version": 1}
         db.flush()
         enqueue(db, org_id, Event.RELATIONSHIP_CHANGED, row.id)
-    return {"resources": len(keys), "coverage": observation.coverage}
+        relationships += 1
+    return {"resources": len(keys), "relationships": relationships, "coverage": observation.coverage}

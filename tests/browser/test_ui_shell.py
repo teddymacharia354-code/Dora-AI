@@ -19,10 +19,10 @@ def raw_keys(text):
     return [k for k in re.findall(r"\b[a-z]+\.[a-z_0-9]{3,}\b", text) if k in EN]
 
 ROUTES = {
-    "projects": "Projects", "library": "Library", "memories": "Memories", "explore": "Explore", "plans": "Plans",
+    "projects": "Projects", "library": "Library", "files": "Files", "resources": "Resource Explorer", "operations": "Operations", "memories": "Memories", "explore": "Explore", "plans": "Plans",
     "settings": "Settings", "settings/accounts": None, "settings/integrations": "Connected apps",
     "settings/appearance": "Appearance & language", "settings/snapshots": "Workspace snapshots",
-    "settings/diagnostics": None, "settings/activity": None,
+    "settings/activity": None,
 }
 
 
@@ -60,7 +60,9 @@ def test_every_destination_renders_its_page(make_page, user):
 def test_sidebar_items_navigate_and_mark_active(make_page, user):
     pg = errors_of(make_page())
     open_app(pg, user)
-    for k in ["projects", "library", "memories", "explore", "settings"]:
+    assert pg.get_attribute("#workspaceMenu", "aria-expanded") == "false"
+    pg.click("#workspaceMenu")
+    for k in ["projects", "library", "files", "memories", "explore", "resources", "operations", "settings"]:
         pg.click(f'#items .it[data-k="{k}"]')
         pg.wait_for_function(f"location.hash === '#/{k}'")
         wait_page(pg)
@@ -92,12 +94,28 @@ def test_back_forward_and_alias_redirects(make_page, user):
     pg.go_forward()
     pg.wait_for_function("location.hash === '#/settings'")
     wait_page(pg)
-    # Old addresses redirect in place: Back from the new address does not bounce through the old one.
-    pg.evaluate("location.hash = '#/diagnostics'")
-    pg.wait_for_function("location.hash === '#/settings/diagnostics'")
+    # Public aliases redirect in place so Back does not bounce through the old address.
+    pg.evaluate("location.hash = '#/appearance'")
+    pg.wait_for_function("location.hash === '#/settings/appearance'")
     wait_page(pg)
     pg.go_back()
     pg.wait_for_function("location.hash === '#/settings'")
+    assert pg.page_errors == []
+
+
+def test_customer_navigation_to_infrastructure_and_diagnostics_are_guarded(make_page, user):
+    pg = errors_of(make_page())
+    open_app(pg, user)
+    pg.click("#workspaceMenu")
+    pg.locator('[data-k="intelligence"]').click()
+    pg.wait_for_url("**/infrastructure#/infrastructure")
+    pg.get_by_role("heading", name="Infrastructure Intelligence").wait_for()
+    pg.reload()
+    pg.get_by_role("heading", name="Infrastructure Intelligence").wait_for()
+    pg.goto(user["base"] + "/#/settings/diagnostics")
+    pg.wait_for_url("**/#/settings")
+    pg.get_by_role("heading", name="Settings", exact=True).wait_for()
+    assert not pg.locator('[data-route="settings/diagnostics"]').count()
     assert pg.page_errors == []
 
 
@@ -136,7 +154,9 @@ def test_desktop_sidebar_collapse_persists(make_page, user, browser):
     ctx = browser.new_context(viewport={"width": 1366, "height": 768}, service_workers="block")
     pg = errors_of(make_page(context=ctx))
     open_app(pg, user)
-    assert pg.locator("#side").is_visible()
+    assert pg.get_attribute("#workspaceMenu", "aria-expanded") == "false"
+    pg.click("#workspaceMenu")
+    pg.wait_for_function("!document.body.classList.contains('side-collapsed')")
     pg.click("#workspaceMenu")
     pg.wait_for_function("document.body.classList.contains('side-collapsed')")
     assert pg.evaluate("localStorage.dora_side") == "0"
@@ -255,4 +275,66 @@ def test_dialogs_close_on_escape_and_navigation(make_page, user):
     pg.evaluate("location.hash = '#/settings'")
     wait_page(pg)
     assert pg.locator(".mask").count() == 0
+    assert pg.page_errors == []
+
+
+def test_create_project_and_publish_private_library_item(make_page, user):
+    pg = errors_of(make_page())
+    open_app(pg, user)
+    pg.evaluate("location.hash = '#/projects'")
+    wait_page(pg)
+    pg.get_by_text("New project", exact=True).click()
+    pg.locator('#project-create [name="name"]').fill("Engineering work")
+    pg.get_by_role("button", name="Create in selected scope").click()
+    pg.get_by_role("heading", name="Engineering work").wait_for()
+
+    pg.evaluate("location.hash = '#/library'")
+    wait_page(pg)
+    pg.get_by_text("New library item", exact=True).click()
+    pg.locator('#knowledge-create [name="title"]').fill("Synthetic runbook")
+    pg.locator('#knowledge-create [name="content"]').fill("Review the plan and its warnings.")
+    pg.get_by_role("button", name="Save draft in selected scope").click()
+    pg.get_by_role("button", name="Submit for review").click()
+    pg.get_by_role("button", name="Publish", exact=True).click()
+    pg.locator("#knowledge-detail").get_by_text("Document · published · Revision 1").wait_for()
+    assert pg.page_errors == []
+
+
+def test_relationship_tree_expands_only_on_request_and_shows_evidence(make_page, user):
+    pg = errors_of(make_page())
+    url = user["base"] + "/static/console.html#/infrastructure"
+    pg.goto(url)
+    pg.get_by_text("The graph projection worker is disabled", exact=False).wait_for()
+    root = {"key": "a", "identifier": "test-instance", "kind": "instance", "region": "test-region",
+            "observed_at": "2026-01-01T00:00:00Z"}
+    item = {**root, "key": "b", "identifier": "test-volume", "kind": "volume"}
+    edge = {"from": "a", "to": "b", "type": "ATTACHED_TO", "observed_at": root["observed_at"],
+            "freshness": "stale", "evidence": {"confidence": "confirmed", "source": "aws", "field": "volumeId"}}
+    pg.route("**/api/dii/accounts", lambda route: route.fulfill(json={"enabled": True, "accounts": [
+        {"id": 1, "name": "Synthetic graph", "provider": "aws", "region": "test-region"}]}))
+    pg.route("**/api/dii/accounts/1/resources?*", lambda route: route.fulfill(json={"resources": [root], "next": None}))
+    pg.route("**/api/dii/accounts/1/overview*", lambda route: route.fulfill(json={
+        "resources": 1, "types": {"instance": 1}, "relationships": 1, "last_discovery": root["observed_at"],
+        "worker_active": True, "can_discover": True, "coverage": {"instance": "bounded_observation"},
+    }))
+    requests = []
+
+    def dependencies(route):
+        requests.append(route.request.url)
+        route.fulfill(json={"resource": root, "paths": [{"resource": item, "path": [edge]}], "freshness": "stale"})
+
+    pg.route("**/api/dii/accounts/1/resources/a/dependencies?*", dependencies)
+    pg.route("**/api/dii/accounts/1/resources/a/impact*", lambda route: route.fulfill(json={
+        "resource": root, "paths": [{"resource": item, "path": [edge]}], "freshness": "stale", "direct": 1, "indirect": 0,
+    }))
+    pg.reload()
+    pg.get_by_role("button", name="test-instance · instance").click()
+    pg.locator(".dii-edge summary").click()
+    pg.get_by_text("volumeId", exact=True).wait_for()
+    assert len(requests) == 1 and "depth=1" in requests[0]
+    pg.get_by_role("button", name="Expand one hop").click()
+    pg.get_by_text("Showing up to 2 hops.").wait_for()
+    assert len(requests) == 2 and "depth=2" in requests[1]
+    pg.get_by_role("button", name="Assess change impact").click()
+    pg.get_by_text("1 direct and 0 indirect dependents", exact=False).wait_for()
     assert pg.page_errors == []

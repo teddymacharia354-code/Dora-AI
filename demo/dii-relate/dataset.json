@@ -1,0 +1,16 @@
+{
+  "id": "dora-relate-simulated-v1",
+  "data_source": "simulated inventory",
+  "example_observed_at": "2026-12-01T12:00:00Z",
+  "resources": [
+    {"id": "database", "name": "Orders database", "kind": "database"},
+    {"id": "service", "name": "Order service", "kind": "service"},
+    {"id": "worker", "name": "Fulfilment worker", "kind": "worker"},
+    {"id": "portal", "name": "Storefront", "kind": "application"}
+  ],
+  "relationships": [
+    {"source": "service", "target": "database", "type": "DEPENDS_ON", "confidence": "confirmed", "method": "fixture configuration reference", "field": "service.database_reference"},
+    {"source": "worker", "target": "database", "type": "DEPENDS_ON", "confidence": "inferred", "method": "fixture name correlation", "field": "worker.workload_name"},
+    {"source": "portal", "target": "service", "type": "DEPENDS_ON", "confidence": "confirmed", "method": "fixture configuration reference", "field": "storefront.upstream_service"}
+  ]
+}

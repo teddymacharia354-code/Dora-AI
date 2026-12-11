@@ -50,6 +50,29 @@ def test_api_origin_injected_once(out):
     assert '<meta name="dora-api" content="">' in src, "the backend-served page must stay same-origin"
 
 
+def test_public_pages_and_console_ship_with_hosting_bundle(out):
+    landing = (out / "index.html").read_text()
+    for page in ("platform", "solutions", "resources"):
+        assert f'href="/static/{page}.html"' in landing
+        assert (out / f"static/{page}.html").is_file()
+    console = (out / "static/console.html").read_text()
+    assert console.count(f'<meta name="dora-api" content="{API}">') == 1
+    assert '<meta name="dora-api" content="">' in (ROOT / "app/static/console.html").read_text()
+
+
+def test_brand_assets_ship_on_public_and_product_pages(out):
+    brand = out / "static" / "brand"
+    for name in ("dora-lockup.png", "dora-lockup-compact.webp", "dora-mascot.png", "dora-wordmark.png",
+                 "dora-favicon.ico", "dora-icon-512.png"):
+        assert (brand / name).is_file()
+    manifest = json.loads((out / "manifest.webmanifest").read_text())
+    for icon in manifest["icons"]:
+        assert (out / icon["src"].lstrip("/")).is_file()
+    assert "/static/brand/dora-lockup-compact.webp" in (out / "index.html").read_text()
+    assert "/static/brand/dora-mascot.png" in (out / "static" / "console.html").read_text()
+    assert not (out / "static" / "dora-hero.png").exists()
+
+
 def test_service_worker_versioned_per_release(out, tmp_path):
     sw = (out / "sw.js").read_text()
     assert 'const CACHE = "dora-shell-v4-test-1";' in sw
@@ -69,7 +92,8 @@ def test_service_worker_never_caches_api():
 
 
 @pytest.mark.parametrize("origin", ["http://api.dora.example", "ftp://x.example", "https://api.dora.example/path",
-                                    "", "https://*.example"])
+                                    "", "https://*.example", 'https://example.com:"onclick="test',
+                                    "https://example.com:65536", "https://example.com:0"])
 def test_rejects_insecure_or_malformed_origins(origin, tmp_path):
     with pytest.raises(bh.BuildError):
         bh.build(origin, out=tmp_path / "x")
@@ -89,6 +113,22 @@ def test_refuses_forbidden_files(tmp_path, monkeypatch):
     monkeypatch.setattr(bh, "SRC", src)
     with pytest.raises(bh.BuildError):
         bh.build(API, out=tmp_path / "x")
+
+
+def test_refuses_symlink_without_removing_previous_bundle(tmp_path, monkeypatch):
+    import shutil
+
+    src = tmp_path / "static"
+    shutil.copytree(ROOT / "app/static", src)
+    output = tmp_path / "public"
+    bh.build(API, out=output, release="previous")
+    outside = tmp_path / "data.txt"
+    outside.write_text("not a browser asset")
+    (src / "image.png").symlink_to(outside)
+    monkeypatch.setattr(bh, "SRC", src)
+    with pytest.raises(bh.BuildError, match="non-public file"):
+        bh.build(API, out=output, release="new")
+    assert json.loads((output / "release.json").read_text())["release"] == "previous"
 
 
 def test_cli_exit_codes(tmp_path):
@@ -119,13 +159,16 @@ def test_firebase_project_and_public_dir():
     assert rc["projects"]["default"] == "dora-ai-6ccc9"
     cfg = json.loads((ROOT / "firebase.json").read_text())
     assert cfg["hosting"]["public"] == "hosting/public"
-    assert "rewrites" not in cfg["hosting"], "no rewrites: the API is a separate origin (see docs/DEPLOYMENT.md)"
+    assert {item["source"]: item["destination"] for item in cfg["hosting"]["rewrites"]} == {
+        **{f"/{name}": f"/static/{name}.html" for name in ("console", "terms", "platform", "solutions", "resources")},
+        "/infrastructure": "/static/console.html",
+    }
     assert "hosting/public/" in (ROOT / ".gitignore").read_text()
 
 
 def test_cache_and_security_headers():
     cfg = json.loads((ROOT / "firebase.json").read_text())
-    for path in ("/", "/index.html", "/sw.js", "/static/hybrid.js", "/static/locales/en.json"):
+    for path in ("/", "/index.html", "/console", "/terms", "/sw.js", "/static/hybrid.js", "/static/locales/en.json"):
         h = _headers(cfg, path)
         assert "no-cache" in h.get("Cache-Control", ""), path
         assert h["X-Content-Type-Options"] == "nosniff" and h["X-Frame-Options"] == "DENY"

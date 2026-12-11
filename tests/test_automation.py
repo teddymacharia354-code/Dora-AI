@@ -93,6 +93,35 @@ def test_automations_are_isolated_between_organizations(client):
     assert client.get("/api/automations", headers=auth(b_token)).json()["items"] == []
 
 
+def test_manual_retry_preserves_the_failed_run_and_queues_only_readonly_runs(client):
+    token = register(client)
+    auto, _ = make(client, token)
+    headers = auth(token)
+    response = client.post(f"/api/automations/{auto['id']}/run", headers=headers)
+    run_id = response.json()["run"]["id"]
+    with SessionLocal() as db:
+        previous = db.get(models.AutomationRun, run_id)
+        previous.status = "failed"
+        db.get(models.Automation, auto["id"]).active_run_id = None
+        db.commit()
+    path = f"/api/automation-runs/{run_id}"
+    assert client.get(path, headers=headers).json()["can_retry"] is True
+    other = register(client, "outsider@example.com")
+    assert client.post(path + "/retry", headers=auth(other)).status_code == 404
+    result = client.post(path + "/retry", headers=headers)
+    assert result.status_code == 200, result.text
+    assert result.json()["run"]["id"] != run_id
+    assert result.json()["run"]["status"] == "queued"
+    assert client.get(path, headers=headers).json()["status"] == "failed"
+    assert client.post(path + "/retry", headers=headers).status_code == 409
+    with SessionLocal() as db:
+        automation = db.get(models.Automation, auto["id"])
+        automation.active_run_id = None
+        automation.permission_level = 3
+        db.commit()
+    assert client.post(path + "/retry", headers=headers).status_code == 409
+
+
 def test_list_is_limited_to_workspaces_the_member_can_see(client):
     owner_token = register(client, "visibility-owner@example.com")
     acct_id, org_id, owner_id = account_for(owner_token)

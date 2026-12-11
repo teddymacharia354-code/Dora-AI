@@ -50,6 +50,52 @@ def _reg(c, email="judge@example.com", password=GOOD, confirm=GOOD, **kw):
     return c.post("/api/auth/register", json=body)
 
 
+def test_diagnostics_requires_an_explicitly_allowlisted_verified_operator(client, monkeypatch):
+    monkeypatch.setattr(settings, "diagnostics_emails", {"operator@example.com"})
+    for email, allowed in (("ordinary@example.com", False), ("operator@example.com", True)):
+        token = _reg(client, email).json()["token"]
+        headers = {"Authorization": f"Bearer {token}"}
+        assert client.get("/api/internal/diagnostics", headers=headers).status_code == 403
+        with SessionLocal.begin() as db:
+            db.query(models.User).filter_by(email=email).one().email_verified = True
+        assert client.get("/api/me", headers=headers).json()["internal_diagnostics"] is allowed
+        assert client.get("/api/internal/diagnostics", headers=headers).status_code == (200 if allowed else 403)
+
+
+def test_private_workspace_plans_remain_hidden_in_the_organization(client):
+    owner_token = _reg(client).json()["token"]
+    _reg(client, email="workspace-viewer@example.com")
+    from app.security import create_token
+
+    with SessionLocal.begin() as db:
+        owner = db.query(models.User).filter_by(email="judge@example.com").one()
+        viewer = db.query(models.User).filter_by(email="workspace-viewer@example.com").one()
+        workspace = models.Workspace(org_id=owner.org_id, name="Restricted", slug="restricted")
+        account = models.CloudAccount(org_id=owner.org_id, name="Test", provider="aws", region="us-east-1")
+        db.add_all([workspace, account, models.Membership(user_id=viewer.id, org_id=owner.org_id, role="viewer")])
+        db.flush()
+        db.add(models.WorkspaceMember(workspace_id=workspace.id, user_id=owner.id, role="lead"))
+        state = models.TfWorkspace(id=workspace.id + 100, org_id=owner.org_id, account_id=account.id,
+                                   name="restricted-state", files={})
+        plan = models.Plan(org_id=owner.org_id, account_id=account.id, workspace_id=state.id,
+                           created_by=owner.id, title="Restricted plan", actions=[], plan_hash="fixture",
+                           kind="terraform", tf={"organization_workspace_id": workspace.id})
+        db.add_all([state, plan])
+        db.flush()
+        pid, wid = plan.id, state.id
+        viewer_token = create_token(viewer.id, owner.org_id)
+    owner_headers = {"Authorization": f"Bearer {owner_token}"}
+    viewer_headers = {"Authorization": f"Bearer {viewer_token}"}
+    assert client.get(f"/api/plans/{pid}/view", headers=owner_headers).status_code == 200
+    assert client.get("/api/plans", headers=viewer_headers).json() == []
+    for suffix in ("", "/view", "/job", "/requirements"):
+        assert client.get(f"/api/plans/{pid}{suffix}", headers=viewer_headers).status_code == 404
+    assert client.post(f"/api/plans/{pid}/approve", headers=viewer_headers,
+                       json={"plan_hash": "fixture"}).status_code == 404
+    assert client.get("/api/projects", headers=viewer_headers).json() == []
+    assert client.get(f"/api/projects/{wid}/state", headers=viewer_headers).status_code == 404
+
+
 # ---------- registration ----------
 
 def test_register_success_without_workspace_name(client):
@@ -329,6 +375,22 @@ def test_google_cancel(client, google):
     assert _frag(r)["auth_error"] == ["oauth_cancelled"]
 
 
+@pytest.mark.parametrize("requested,allowed", [("https://preview.example.test", True),
+                                              ("https://preview.example.test.attacker.test", False),
+                                              ("https://preview.example.test/path", False)])
+def test_oauth_returns_only_to_the_signed_allowlisted_origin(client, google, requested, allowed):
+    preview = "https://preview.example.test"
+    google.setattr(settings, "cors_allowed_origins", (preview,))
+    google.setattr(oauth, "google_identity", lambda *_: ("preview@example.com", "Preview", "sub-preview"))
+    start = client.get("/api/auth/google/start", params={"return_origin": requested}, follow_redirects=False)
+    state = parse_qs(urlparse(start.headers["location"]).query)["state"][0]
+    response = client.get("/api/auth/google/callback", params={"code": "test", "state": state,
+                          "return_origin": "https://untrusted.example.test"}, follow_redirects=False)
+    assert response.status_code == 303
+    expected = preview if allowed else settings.frontend_url
+    assert response.headers["location"].startswith(expected + "/#token=")
+
+
 def test_google_bad_state(client, google):
     _, q = _start(client)
     forged = jwt.encode({"typ": "oauth_state", "p": "google", "n": "attacker", "exp": int(time.time()) + 60},
@@ -357,6 +419,14 @@ def test_google_success_creates_then_links_without_duplicates(client, google):
     # an email account already exists for another address -> Google sign-in with that address links to it
     _reg(client, "both@example.com")
     google.setattr(oauth, "google_identity", lambda c, v: ("both@example.com", "Both", "sub-2"))
+    _, q = _start(client)
+    r = client.get(f"/api/auth/google/callback?code=abc&state={q['state'][0]}", follow_redirects=False)
+    assert _frag(r)["auth_error"] == ["oauth_link_verification_required"]
+    assert "token" not in _frag(r)
+    with SessionLocal() as s:
+        existing = s.query(models.User).filter_by(email="both@example.com").one()
+        existing.email_verified = True
+        s.commit()
     _, q = _start(client)
     r = client.get(f"/api/auth/google/callback?code=abc&state={q['state'][0]}", follow_redirects=False)
     assert "token" in _frag(r)

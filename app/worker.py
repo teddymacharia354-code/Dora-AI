@@ -29,6 +29,8 @@ def _claimable(t):
 
 
 def claim(db, worker_id: str = WORKER_ID, lease: int = LEASE_SECONDS):
+    if settings.infra_execution_paused:
+        return None
     """Atomically claim one job. Returns job id or None."""
     t = now()
     ids = db.execute(select(Job.id).where(_claimable(t)).order_by(Job.id).limit(5)).scalars().all()

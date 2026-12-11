@@ -30,6 +30,8 @@ def compute_hash_v2(plan) -> str:
     if plan.kind == "terraform":
         blob.update(workspace_id=plan.workspace_id, mode=t.get("mode"), config_hash=t.get("config_hash"),
                     plan_sha256=t.get("plan_sha256"), state_serial=t.get("state_serial"), gen_sha256=t.get("gen_sha256"))
+        if "organization_workspace_id" in t:
+            blob["organization_workspace_id"] = t["organization_workspace_id"]
     else:
         blob["actions"] = plan.actions
     return hashlib.sha256(json.dumps(blob, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
@@ -41,9 +43,11 @@ def plan_digest(plan) -> str:
         return compute_hash_v2(plan)
     if plan.kind == "terraform":
         t = plan.tf or {}
-        blob = json.dumps({"kind": "terraform", "account_id": plan.account_id, "workspace_id": plan.workspace_id,
-                           "mode": t.get("mode"), "config_hash": t.get("config_hash"),
-                           "plan_sha256": t.get("plan_sha256"), "state_serial": t.get("state_serial")},
-                          sort_keys=True, separators=(",", ":"))
+        payload = {"kind": "terraform", "account_id": plan.account_id, "workspace_id": plan.workspace_id,
+                   "mode": t.get("mode"), "config_hash": t.get("config_hash"),
+                   "plan_sha256": t.get("plan_sha256"), "state_serial": t.get("state_serial")}
+        if "organization_workspace_id" in t:
+            payload["organization_workspace_id"] = t["organization_workspace_id"]
+        blob = json.dumps(payload, sort_keys=True, separators=(",", ":"))
         return hashlib.sha256(blob.encode()).hexdigest()
     return compute_hash(plan.account_id, plan.actions)

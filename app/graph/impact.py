@@ -4,7 +4,8 @@ from hashlib import sha256
 
 from fastapi import HTTPException
 
-from .. import bindings, contexts, models
+from .. import contexts, models
+from .access import scoped_account
 from .queries import dependencies, observations
 from .store import GraphUnavailable
 
@@ -41,41 +42,16 @@ def change_targets(plan_json):
     return {"changes": changes[:MAX_CHANGES], "truncated": len(changes) > MAX_CHANGES}
 
 
-def _plan_workspace(db, plan):
-    """The workspace a plan belongs to: its own, or the one its conversation was opened in."""
-    if plan.workspace_id is not None:
-        return plan.workspace_id
-    if plan.conversation_id:
-        chat = db.get(models.Conversation, plan.conversation_id)
-        if chat is not None:
-            return chat.workspace_id
-    return None
-
-
 def report(db, user, plan_id, workspace_id, *, account_id=None):
-    """Observed impact for a plan the caller can already review.
-
-    Plan details are visible to every member of the organization, so impact uses the same visibility: the
-    account must still be usable by this user, and a plan that belongs to a workspace is only shown to
-    members who can see that workspace.
-    """
+    """Return observed impact for a visible plan and a usable account."""
     plan = db.get(models.Plan, plan_id)
-    if (plan is None or plan.org_id != user.org_id
+    if (not contexts.can_see_plan(db, user, plan)
             or (account_id is not None and plan.account_id != account_id)):
         raise HTTPException(404, "Plan is unavailable")
-    scope_workspace = _plan_workspace(db, plan)
-    if workspace_id is not None and scope_workspace is not None and workspace_id != scope_workspace:
+    scope_workspace = contexts.plan_workspace_id(db, plan)
+    if workspace_id is not None and workspace_id != scope_workspace:
         raise HTTPException(404, "Plan is unavailable in this scope")
-    account = bindings.get_account(db, user, plan.account_id)
-    if account is None or account.workspace_id not in (None, scope_workspace):
-        raise HTTPException(404, "Plan is unavailable in this scope")
-    if scope_workspace is not None:
-        try:
-            contexts.workspace(db, user, scope_workspace, org=user.org_id)
-        except contexts.ContextError as exc:
-            raise HTTPException(404, "Plan is unavailable in this scope") from exc
-    if not contexts.provider_allowed(db, user.org_id, account.provider, scope_workspace):
-        raise HTTPException(404, "Plan is unavailable in this scope")
+    account = scoped_account(db, user, plan.account_id, scope_workspace)
 
     data = (plan.tf or {}).get("dii_targets")
     projection = db.get(models.GraphProjectionState, user.org_id)

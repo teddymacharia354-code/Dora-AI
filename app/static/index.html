@@ -2,9 +2,9 @@
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Dora</title>
-<link rel="icon" href="/static/dora-icon.png">
+<link rel="icon" href="/static/brand/dora-favicon.ico">
 <meta name="dora-api" content="">
-<link rel="manifest" href="/manifest.webmanifest"><meta name="theme-color" content="#8b5cf6">
+<link rel="manifest" href="/manifest.webmanifest"><meta name="theme-color" content="#080808">
 <script type="module" src="/static/hybrid.js"></script>
 <style>
 /* ===== Dora workspace (one stylesheet; the landing page has its own section above) ===== */
@@ -222,303 +222,41 @@ body.offline{--nb:32px}
 #emailbox .lb:disabled{opacity:.7;cursor:default}
 #lerr:empty{display:none}#lerr.ok{color:#34d399!important}
 .srl{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
-/* ---------- Dora public landing page ---------- */
-#landing{
- position:fixed;inset:0;z-index:90;overflow:hidden;
- color:#10234c;
- background:linear-gradient(180deg,#63b9f4 0%,#a5dafa 46%,#e4f5ff 100%);
- font-family:Inter,system-ui,-apple-system,"Segoe UI",sans-serif;
- isolation:isolate
-}
-#landing *{box-sizing:border-box}
-#landing .sky{
- position:absolute;inset:0;overflow:hidden;pointer-events:none;z-index:0
-}
-#landing .sunlight{
- position:absolute;width:70vw;height:70vw;max-width:900px;max-height:900px;
- left:50%;top:-48%;transform:translateX(-50%);
- background:radial-gradient(circle,#fff9 0%,#fff3 34%,transparent 70%);
- filter:blur(12px)
-}
-#landing .cloud{
- position:absolute;width:260px;height:76px;border-radius:100px;
- background:linear-gradient(180deg,#ffffffd9,#ffffff82);
- filter:blur(1px);opacity:.72;
- box-shadow:0 18px 38px #478fc522;
- animation:cloudDrift linear infinite
-}
-#landing .cloud:before,#landing .cloud:after{
- content:"";position:absolute;border-radius:50%;
- background:inherit
-}
-#landing .cloud:before{width:115px;height:115px;left:38px;top:-55px}
-#landing .cloud:after{width:145px;height:145px;right:35px;top:-76px}
-#landing .c1{top:20%;left:-300px;animation-duration:85s}
-#landing .c2{top:65%;left:-360px;transform:scale(.72);animation-duration:110s;animation-delay:-42s}
-#landing .c3{top:37%;left:-300px;transform:scale(1.12);animation-duration:125s;animation-delay:-70s}
-#landing .c4{top:82%;left:-300px;transform:scale(.55);animation-duration:95s;animation-delay:-25s}
-@keyframes cloudDrift{from{translate:0 0}to{translate:calc(100vw + 650px) 0}}
-#landing .topbar{
- position:absolute;top:24px;left:30px;right:30px;
- display:flex;justify-content:flex-end;align-items:center;gap:10px;z-index:5
-}
-#landing .navpill{
- border:1px solid #ffffff70;background:#ffffff45;color:#18345f;
- border-radius:999px;padding:10px 18px;font-size:13px;font-weight:650;
- text-decoration:none;backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);
- box-shadow:0 5px 20px #367cb31a;transition:transform .2s,background .2s
-}
-#landing .navpill:hover{transform:translateY(-2px);background:#ffffff80}
-#landing .navpill.login{background:#101d3bd9;color:#fff;border-color:#ffffff40}
-#landing .navpill.start{
- color:white;border:1px solid #ffffff90;
- background:linear-gradient(110deg,#7857e9,#659ff4);
- box-shadow:0 7px 26px #6758dc55
-}
-#landing .hud{
- position:absolute;z-index:4;width:min(330px,28vw);
- border:1px solid #b9e7ff9c;border-radius:17px;
- background:linear-gradient(140deg,#101d3bdc,#172a50c9);
- color:#f1f7ff;padding:19px 21px;
- box-shadow:0 16px 45px #174b7950,inset 0 1px #ffffff22;
- backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);
- overflow:hidden
-}
-#landing .hud:before{
- content:"";position:absolute;inset:0;pointer-events:none;opacity:.12;
- background-image:linear-gradient(#9acfff 1px,transparent 1px),linear-gradient(90deg,#9acfff 1px,transparent 1px);
- background-size:19px 19px
-}
-#landing .hud>*{position:relative}
-#landing .hud-left{left:30px;top:100px}
-#landing .hud-right{right:30px;bottom:82px}
-#landing .hud-head{display:flex;align-items:center;gap:11px;margin-bottom:13px}
-#landing .hud-mark{
- width:29px;height:29px;display:grid;grid-template-columns:repeat(3,1fr);
- gap:3px;padding:4px;border:1px solid #9bdcff80;border-radius:7px
-}
-#landing .hud-mark i{background:#9bdcff;border-radius:1px}
-#landing .hud p{font-size:13px;line-height:1.7;color:#e1edff;margin:0}
-#landing .hud-line{height:2px;width:42px;background:#72caff;margin-top:15px;border-radius:3px}
-#landing .demo-stage{
- position:absolute;left:50%;top:49%;transform:translate(-50%,-50%);
- width:min(610px,48vw);min-height:240px;z-index:3;
- display:flex;flex-direction:column;justify-content:center;gap:13px;
- transition:opacity .8s,transform .8s
-}
-#landing .demo-label{
- align-self:center;font-size:10px;letter-spacing:2px;text-transform:uppercase;
- color:#315d8a;background:#ffffff65;border:1px solid #ffffff80;
- border-radius:99px;padding:5px 11px;backdrop-filter:blur(8px)
-}
-#landing .demo-message{
- max-width:94%;padding:13px 17px;border-radius:15px;
- font-size:13px;line-height:1.65;box-shadow:0 8px 25px #245b8a19;
- backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);
- opacity:0;transform:translateY(12px);
- animation:demoAppear .7s ease forwards
-}
-#landing .demo-message.user{
- align-self:flex-end;background:#dce3ffed;color:#243b72;
- border:1px solid #ffffffb0;border-bottom-right-radius:5px
-}
-#landing .demo-message.dora{
- align-self:flex-start;background:#f4faffed;color:#304d70;
- border:1px solid #ffffffc9;border-bottom-left-radius:5px
-}
-#landing .demo-message .who{font-weight:750;font-size:11px;display:block;margin-bottom:4px;color:#58769b}
-#landing .demo-message.user .who{color:#5266a6}
-#landing .demo-typing{align-self:flex-start;background:#f4faffd9;border:1px solid #ffffffb0;border-radius:14px;padding:11px 15px;opacity:0;animation:demoAppear .5s ease 1s forwards}
-#landing .demo-typing i{display:inline-block;width:6px;height:6px;margin:0 2px;border-radius:50%;background:#7199c5;animation:typingDot 1s infinite}
-#landing .demo-typing i:nth-child(2){animation-delay:.15s}
-#landing .demo-typing i:nth-child(3){animation-delay:.3s}
-@keyframes typingDot{0%,60%,100%{opacity:.35;transform:translateY(0)}30%{opacity:1;transform:translateY(-4px)}}
-@keyframes demoAppear{to{opacity:1;transform:translateY(0)}}
-#landing .processing{align-self:center;display:flex;align-items:center;gap:9px;color:#536f91;font-size:11px;opacity:0;animation:demoAppear .5s ease 4s forwards}
-#landing .processing-ring{
- width:19px;height:19px;border-radius:50%;
- border:2px solid #ffffff9c;border-top-color:#59c8ff;border-right-color:#8d70f1;
- animation:landingSpin 1s linear infinite;box-shadow:0 0 12px #75cfff80
-}
-@keyframes landingSpin{to{transform:rotate(360deg)}}
-#landing .demo-message.response{animation:demoAppear .6s ease 4.5s forwards}
-#landing .wolf-stage{
- position:absolute;left:50%;top:48%;transform:translate(-50%,-45%) scale(.92);
- width:min(470px,42vw);height:min(410px,48vh);min-height:270px;
- opacity:0;pointer-events:none;z-index:2;
- transition:opacity 1.2s ease,transform 1.2s ease
-}
-#landing .wolf-stage.active{opacity:1;transform:translate(-50%,-50%) scale(1);pointer-events:auto}
-#landing .wolf-stage canvas{width:100%;height:100%;display:block}
-#landing .askbar{
- position:absolute;z-index:6;left:50%;bottom:44px;transform:translateX(-50%);
- width:min(590px,calc(100% - 40px));height:58px;
- display:flex;align-items:center;gap:12px;padding:6px 8px 6px 21px;
- border:1px solid #d9efff;border-radius:999px;
- background:#122448df;color:#fff;
- box-shadow:0 12px 40px #174c7c40,inset 0 1px #ffffff30;
- backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px)
-}
-#landing .askbar input{
- flex:1;min-width:0;border:0;outline:0;background:transparent;color:#fff;
- font-size:14px
-}
-#landing .askbar input::placeholder{color:#c2d1e5}
-#landing .askbar button{
- width:42px;height:42px;border:0;border-radius:50%;
- display:grid;place-items:center;color:white;
- background:linear-gradient(135deg,#8058ee,#58a8f5);
- box-shadow:0 3px 13px #5d83ef66
-}
-#landing .askbar button svg{width:19px;height:19px;stroke:currentColor;fill:none;stroke-width:2}
-#landing .socials{
- position:absolute;bottom:17px;left:50%;transform:translateX(-50%);
- display:flex;align-items:center;gap:18px;z-index:5
-}
-#landing .socials a{display:grid;place-items:center;width:25px;height:25px;color:#244c78;opacity:.8;transition:opacity .2s,transform .2s}
-#landing .socials a:hover{opacity:1;transform:translateY(-2px)}
-#landing .socials svg{width:19px;height:19px;fill:currentColor}
-#landing .landing-hidden{opacity:0!important;pointer-events:none!important;transform:translate(-50%,-48%) scale(.96)!important}
-@media(max-width:900px){
- #landing .hud{width:250px;padding:14px 15px}
- #landing .hud-left{left:16px;top:88px}
- #landing .hud-right{right:16px;bottom:90px}
- #landing .demo-stage{width:min(520px,56vw)}
- #landing .wolf-stage{width:min(420px,50vw)}
-}
-@media(max-width:640px){
- #landing .topbar{top:13px;left:12px;right:12px;gap:5px}
- #landing .navpill{padding:8px 10px;font-size:11px}
- #landing .hud{width:calc(50% - 22px);padding:11px 12px;border-radius:12px}
- #landing .hud-left{left:11px;top:72px}
- #landing .hud-right{right:11px;bottom:104px}
- #landing .hud p{font-size:10px;line-height:1.5}
- #landing .hud-head{margin-bottom:7px}
- #landing .hud-mark{width:23px;height:23px}
- #landing .hud-line{margin-top:9px}
- #landing .demo-stage{top:48%;width:calc(100% - 30px);gap:9px}
- #landing .demo-message{font-size:11px;padding:10px 12px}
- #landing .wolf-stage{top:47%;width:min(390px,90vw);height:330px}
- #landing .askbar{bottom:42px;height:54px}
- #landing .socials{bottom:10px}
-}
-@media(prefers-reduced-motion:reduce){
- #landing .cloud,#landing .processing-ring,#landing .demo-typing i{animation:none}
- #landing .demo-message,#landing .demo-typing,#landing .processing{animation:none;opacity:1;transform:none}
-}
-
-
-/* ===== CINEMATIC CLOUD LANDING ===== */
-#landing{position:fixed;inset:0;overflow:hidden;background:#102c4a;color:#f7fbff}
-#landing .sky{position:absolute;inset:0;overflow:hidden;background:#183c60}
-#cloudCanvas{position:absolute;inset:0;width:100%;height:100%;display:block}
-#cloudCanvas.cloud-fallback{background:
- radial-gradient(ellipse at 18% 18%,rgba(255,238,205,.85),transparent 24%),
- linear-gradient(180deg,#6b9cc0 0%,#a8c4d4 45%,#e0d9c8 100%)}
-#landing .sunlight{z-index:1;pointer-events:none;opacity:.75;
- background:radial-gradient(ellipse at 12% 22%,rgba(255,238,202,.52),transparent 40%)}
-#landing .cloud{display:none}
-#landing .topbar{z-index:8;background:rgba(13,34,57,.26);
- border:1px solid rgba(255,255,255,.25);backdrop-filter:blur(20px);
- -webkit-backdrop-filter:blur(20px);box-shadow:0 8px 35px rgba(11,31,54,.12)}
-#landing .navpill{color:#f8fbff;text-shadow:0 1px 8px rgba(0,0,0,.2)}
-#landing .navpill:hover{background:rgba(255,255,255,.15)}
-#landing .navpill.start{background:rgba(255,255,255,.9);color:#173b5b;text-shadow:none}
-#landing .hud{z-index:5;background:rgba(12,35,59,.30);
- border:1px solid rgba(255,255,255,.27);backdrop-filter:blur(22px);
- -webkit-backdrop-filter:blur(22px);box-shadow:0 16px 50px rgba(13,38,63,.15);
- color:#f5f9ff}
-#landing .hud p{color:#edf5fc}
-#landing .hud-mark{background:rgba(255,255,255,.18)}
-#landing .hud-line{background:rgba(255,255,255,.25)}
-#landing .demo-stage{z-index:5}
-#landing .demo-message{background:rgba(14,36,60,.66);border:1px solid rgba(255,255,255,.22);
- color:#f6f9ff;backdrop-filter:blur(18px)}
-#landing .demo-message .who{color:#c6d9ed}
-#landing .demo-label{color:#f6fbff;text-shadow:0 2px 10px #193957}
-#landing .askbar{z-index:9;background:rgba(11,33,56,.48);
- border:1px solid rgba(255,255,255,.34);border-radius:18px;
- backdrop-filter:blur(24px);-webkit-backdrop-filter:blur(24px);
- box-shadow:0 12px 45px rgba(10,31,52,.2)}
-#landing .askbar input{color:#fff}
-#landing .askbar input::placeholder{color:rgba(245,250,255,.72)}
-#landing .askbar button{background:rgba(255,255,255,.9);color:#173c5e;border-radius:12px}
-#landing .socials{z-index:8}
-#landing .socials a{color:#fff}
-@media(max-width:820px){
- #landing .hud{width:calc(50% - 22px)}
-}
-@media(max-width:520px){
- #landing .hud{width:calc(50% - 18px);padding:10px;font-size:11px}
- #landing .hud-left{left:9px;top:76px}
- #landing .hud-right{right:9px;bottom:108px}
- #landing .demo-stage{top:49%;width:calc(100% - 24px)}
- #landing .askbar{bottom:43px;width:calc(100% - 28px)}
-}
-@media(prefers-reduced-motion:reduce){
- #cloudCanvas{animation:none}
-}
-
-
-</style></head><body>
+</style><link rel="stylesheet" href="/static/product-theme.css"><script defer src="/static/orbits.js"></script></head><body>
 
 <div id="landing" class="landing-screen hide">
- <div class="sky" aria-hidden="true">
-  <div class="sunlight"></div><canvas id="cloudCanvas" aria-hidden="true"></canvas>
-  <div class="cloud c1"></div><div class="cloud c2"></div>
-  <div class="cloud c3"></div><div class="cloud c4"></div>
- </div>
- <nav class="topbar" aria-label="Main navigation">
-  <a class="navpill" href="#features" id="landFeatures">Features</a>
-  <a class="navpill" href="/docs" id="landDocs">Documentation</a>
-  <button class="navpill login" id="landLogin">Login</button>
-  <button class="navpill start" id="landStart">Get Started</button>
+ <canvas id="orbit" aria-hidden="true"></canvas>
+ <nav class="public-nav" aria-label="Main navigation">
+  <a class="public-brand" href="/"><img src="/static/brand/dora-wordmark.png" width="750" height="205" alt="Dora"></a>
+  <a href="/static/platform.html">Platform</a>
+  <a href="/static/solutions.html">Solutions</a>
+  <a href="/static/resources.html">Resources</a>
+  <button type="button" id="landLogin">Sign in</button>
  </nav>
- <section class="hud hud-left">
-  <div class="hud-head"><span class="hud-mark"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span></div>
-  <p>Dora is an autonomous AI that lets you monitor, plan, and deploy cloud infrastructure just by texting.</p>
-  <div class="hud-line"></div>
- </section>
- <section class="demo-stage" id="demoStage" aria-label="Illustrative Dora conversation demo">
-  <div class="demo-label">Illustrative demo · Sample interaction</div>
-  <div class="demo-typing"><i></i><i></i><i></i></div>
-  <div class="demo-message user" style="animation-delay:1.8s">
-   <span class="who">You · 1 min ago</span>
-   "List my EC2 instances, while you are at it create an s3 bucket Dora-Buc-1"
+ <main class="public-hero">
+  <div class="hero-copy">
+   <p class="hero-badge">AI-POWERED MULTI-CLOUD INFRASTRUCTURE</p>
+   <h1>From cloud complexity to engineering clarity.</h1>
+   <p class="hero-description">Dora is an AI-powered multi-cloud infrastructure engineering platform that helps teams discover, understand, investigate and manage cloud infrastructure.</p>
+   <div class="public-actions">
+    <button class="public-primary" type="button" id="landStart">Get started</button>
+    <a href="/static/platform.html">Explore the platform</a>
+   </div>
+   <div class="public-links">
+    <a href="https://github.com/teddymacharia354-code/Dora-AI" target="_blank" rel="noopener noreferrer">GitHub ↗</a>
+    <a href="https://www.linkedin.com/in/teddy-macharia-52a026405" target="_blank" rel="noopener noreferrer">LinkedIn ↗</a>
+   </div>
   </div>
-  <div class="processing"><span class="processing-ring"></span><span>Processing... complete</span></div>
-  <div class="demo-message dora response">
-   <span class="who">Dora · 1 min ago</span>
-<span id="demoResponseText">   "Hello, here are your instances: i-0a12bc34d56ef7890, i-0123ab45cd67ef890, i-0fedcba9876543210. I also created s3 bucket Dora-Buc-1. Currently has no objects. Here is the resource id. Tell me if you'd like me to..."</span>
-   <small style="display:block;margin-top:7px;color:#7189a4">Sample response only. No cloud resources were accessed or created.</small>
-  </div>
- </section>
- <section class="hud hud-right">
-  <div class="hud-head"><span class="hud-mark"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span></div>
-  <p>It supports your favorite cloud providers, AWS, GCP and Azure. You can connect your WhatsApp, Telegram, GitHub or Slack account and still be able to talk to Dora and monitor your resources at all times.</p>
-  <div class="hud-line"></div>
- </section>
- <form class="askbar" id="landingAsk">
-  <input id="landingPrompt" type="text" maxlength="4000" autocomplete="off" placeholder="Ask Dora to do something..." aria-label="Ask Dora to do something">
-  <button type="submit" aria-label="Send prompt">
-   <svg viewBox="0 0 24 24"><path d="M5 12h14M13 5l7 7-7 7"/></svg>
-  </button>
- </form>
- <div class="socials">
-  <a href="https://www.linkedin.com/" target="_blank" rel="noopener noreferrer" aria-label="LinkedIn">
-   <svg viewBox="0 0 24 24"><path d="M20.45 2H3.55C2.69 2 2 2.68 2 3.52v16.96c0 .84.69 1.52 1.55 1.52h16.9c.86 0 1.55-.68 1.55-1.52V3.52c0-.84-.69-1.52-1.55-1.52zM8 18H5V9h3v9zM6.5 7.75a1.75 1.75 0 1 1 0-3.5 1.75 1.75 0 0 1 0 3.5zM19 18h-3v-4.4c0-1.05-.02-2.4-1.46-2.4-1.46 0-1.69 1.14-1.69 2.32V18h-3V9h2.88v1.23h.04c.4-.76 1.38-1.56 2.84-1.56 3.04 0 3.6 2 3.6 4.6V18z"/></svg>
-  </a>
-  <a href="https://github.com/" target="_blank" rel="noopener noreferrer" aria-label="GitHub">
-   <svg viewBox="0 0 24 24"><path d="M12 .9a11.1 11.1 0 0 0-3.51 21.63c.55.1.76-.24.76-.53v-2.04c-3.1.68-3.76-1.32-3.76-1.32-.5-1.29-1.23-1.63-1.23-1.63-1.01-.69.08-.68.08-.68 1.12.08 1.71 1.15 1.71 1.15 1 .1.78 2.2 3.55 1.67.1-.72.39-1.2.7-1.48-2.48-.28-5.09-1.24-5.09-5.51 0-1.22.44-2.21 1.15-2.99-.12-.28-.5-1.42.11-2.95 0 0 .94-.3 3.05 1.14a10.6 10.6 0 0 1 5.55 0c2.12-1.44 3.05-1.14 3.05-1.14.61 1.53.23 2.67.12 2.95.71.78 1.14 1.77 1.14 2.99 0 4.28-2.61 5.22-5.1 5.5.4.35.75 1.02.75 2.06V22c0 .29.2.64.77.53A11.1 11.1 0 0 0 12 .9z"/></svg>
-  </a>
- </div>
+ </main>
 </div>
 
 <div id="login" class="hide">
- <img class="hero" src="/static/dora-hero.png" alt="Dora"><h1>Dora</h1><p class="tag1">Build anything on cloud, just by chatting.</p>
+ <h1 class="auth-brand"><img src="/static/brand/dora-lockup-compact.webp" width="760" height="277" alt="Dora"></h1><p class="tag1">Your infrastructure engineering workspace.</p>
+ <p id="signin-service-status" class="mut sm hide" role="status" data-i18n="auth.service_unavailable">The sign-in service is unavailable. Try again in a moment.</p>
  <button type="button" class="lb g hide" id="bgoogle"><svg viewBox="0 0 48 48"><path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9 3.6l6.7-6.7C35.6 2.4 30.2 0 24 0 14.6 0 6.5 5.4 2.6 13.3l7.8 6.1C12.3 13.6 17.7 9.5 24 9.5z"/><path fill="#4285F4" d="M46.1 24.5c0-1.6-.1-3.1-.4-4.5H24v9h12.4c-.5 2.9-2.2 5.3-4.6 7l7.4 5.7c4.3-4 6.9-9.9 6.9-17.2z"/><path fill="#FBBC05" d="M10.4 28.6c-.5-1.4-.8-2.9-.8-4.6s.3-3.2.8-4.6l-7.8-6.1C.9 16.5 0 20.1 0 24s.9 7.5 2.6 10.7l7.8-6.1z"/><path fill="#34A853" d="M24 48c6.5 0 11.9-2.1 15.9-5.8l-7.4-5.7c-2.1 1.4-4.8 2.3-8.5 2.3-6.3 0-11.7-4.1-13.6-9.9l-7.8 6.1C6.5 42.6 14.6 48 24 48z"/></svg>Continue with Google</button>
  <button type="button" class="lb hide" id="bgithub"><svg viewBox="0 0 24 24" fill="#fff"><path d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"/></svg>Continue with GitHub</button>
  <button type="button" class="lb" id="bemail"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.8"><rect x="2.500" y="5" width="19" height="14" rx="2.500"/><path d="m3 7 9 6 9-6"/></svg>Continue with Email</button>
+ <div id="lerr" role="alert" aria-live="polite" style="color:#f87171;margin-top:6px;text-align:center;max-width:580px"></div>
  <form id="emailbox" class="hide" novalidate autocomplete="on" action="javascript:void(0)">
   <label class="srl" for="em" data-i18n="login.email">Email</label>
   <input class="f" id="em" name="email" type="email" data-i18n-ph="login.email" placeholder="Email" autocomplete="username" inputmode="email" autocapitalize="off" spellcheck="false" maxlength="254" aria-describedby="lerr">
@@ -527,17 +265,33 @@ body.offline{--nb:32px}
   <div class="hint hide" id="pwhint" data-i18n="login.password_rule">Use at least 10 characters.</div>
   <label class="srl" for="pw2" data-i18n="login.confirm_password">Confirm password</label>
   <div class="pwf hide" id="pw2w"><input class="f" id="pw2" name="password_confirm" type="password" data-i18n-ph="login.confirm_password" placeholder="Confirm password" autocomplete="new-password" maxlength="200" aria-describedby="lerr"><button type="button" class="eye" data-for="pw2" aria-controls="pw2" aria-pressed="false" aria-label="Show password" data-i18n-al="login.show_password"><svg class="on" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg><svg class="off" viewBox="0 0 24 24" aria-hidden="true"><path d="M10.6 5.1A10.4 10.4 0 0 1 12 5c6.4 0 10 7 10 7a17.6 17.6 0 0 1-3.2 4.1M6.6 6.6C3.8 8.4 2 12 2 12s3.6 7 10 7a9.7 9.7 0 0 0 5.4-1.6"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/><path d="m3 3 18 18"/></svg></button></div>
+  <div id="sign-up-options" class="hide">
+   <label for="signup-name">Name</label><input class="f" id="signup-name" name="name" maxlength="120" autocomplete="name">
+   <label><input type="checkbox" id="signup-terms"> I accept the <a href="/static/terms.html" target="_blank" rel="noopener">Terms and Conditions</a>.</label>
+  </div>
   <label class="srl" for="org" data-i18n="login.workspace">Workspace name (optional)</label>
   <input class="f hide" id="org" name="organization" data-i18n-ph="login.workspace" placeholder="Workspace name (optional)" autocomplete="organization" maxlength="100">
   <div class="row"><button type="submit" class="lb g g1" id="dologin" style="height:50px;margin:6px 0;justify-content:center" data-i18n="login.signin">Sign in</button></div>
   <button type="button" class="mut sm linkbtn" id="swm" data-i18n="login.no_account">New here? Create a workspace</button></form>
- <div id="lerr" role="alert" aria-live="polite" style="color:#f87171;margin-top:6px;text-align:center;max-width:580px"></div>
+ <button type="button" id="forgot-password" class="mut sm linkbtn hide">Forgot password?</button>
+ <form id="recovery-request" class="card hide">
+  <h2>Reset your password</h2><label>Email <input class="f" name="email" type="email" maxlength="254" required></label>
+  <button class="sm-btn p" type="submit">Send reset link</button> <button class="sm-btn" type="button" data-recovery-back>Back to sign in</button>
+  <p role="status"></p>
+ </form>
+ <form id="recovery-reset" class="card hide">
+  <h2>Choose a new password</h2>
+  <label>New password <input class="f" name="password" type="password" minlength="10" maxlength="200" autocomplete="new-password" required></label>
+  <label>Confirm password <input class="f" name="password_confirm" type="password" minlength="10" maxlength="200" autocomplete="new-password" required></label>
+  <button class="sm-btn p" type="submit">Update password</button> <button class="sm-btn" type="button" data-recovery-back>Back to sign in</button>
+  <p role="status"></p>
+ </form>
  <a class="sl" id="signin">Sign in</a><div class="lock"> Your cloud keys are encrypted.</div>
 </div>
 
 <div id="app" class="hide">
  <aside id="side" aria-label="Navigation">
-  <div class="brand"><b>Dora</b></div>
+  <div class="brand"><img class="app-brand-mark" src="/static/brand/dora-mascot.png" width="470" height="433" alt=""><b>Dora</b></div>
   <div class="search"><input id="q" type="search" data-i18n-ph="nav.search" placeholder="Search chats, resources, memories..." autocomplete="off" aria-label="Search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.500-3.500"/></svg><div id="sres" class="hide"></div></div>
   <nav class="items" id="items" aria-label="Main"></nav><hr>
   <div id="lists" aria-label="Chats"><div class="listmsg"><span class="spin"></span></div></div>
@@ -547,6 +301,9 @@ body.offline{--nb:32px}
   <button id="workspaceMenu" class="ibtn" type="button" aria-controls="side" aria-expanded="false" aria-label="Toggle navigation"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
   <button id="newb" class="ibtn" type="button" aria-label="New chat" title="New chat"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg></button>
   <span id="apptitle"></span>
+  <select id="chat-workspace" class="hide" aria-label="Workspace for new conversations"><option value="">Outside a workspace</option></select>
+  <button id="topSearch" class="ibtn" type="button" aria-label="Search" title="Search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6"/><path d="m15 15 5 5"/></svg></button>
+  <button id="notificationsButton" class="ibtn" type="button" aria-label="Notifications" title="Notifications"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-2 7-2 9h16c0-2-2-2-2-9M10 21h4"/></svg></button>
   <button id="profileMenu" class="ibtn" type="button" aria-haspopup="menu" aria-label="Account menu"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="19" cy="12" r="1.3"/></svg></button>
  </header><div id="view"></div></section>
 </div>
@@ -593,7 +350,7 @@ I.cloud='<path d="M7 18a4 4 0 0 1-.5-8 5.5 5.5 0 0 1 10.5 1A3.5 3.5 0 0 1 17 18z
 I.paint='<circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 0 0 18z" fill="currentColor"/>';I.snap='<path d="M4 7c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3z"/><path d="M4 7v10c0 1.7 3.6 3 8 3s8-1.3 8-3V7M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/>';
 I.shield='<path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6z"/>';I.chev='<path d="m9 6 6 6-6 6"/>';I.back='<path d="m15 6-6 6 6 6"/>';
 // Distinct destinations, each with its own address (#/chat/12, #/projects, #/settings/snapshots ...).
-const NAV=[["chat","nav.chat","chat"],["projects","nav.projects","prj"],["library","nav.library","lib"],["memories","nav.memories","mem"],["explore","nav.explore","exp"],["settings","nav.settings","settings"]];
+const NAV=[["chat","nav.chat","chat"],["projects","nav.projects","prj"],["library","nav.library","lib"],["files","nav.files","prj"],["memories","nav.memories","mem"],["explore","nav.explore","exp"],["intelligence","nav.intelligence","link"],["resources","nav.resources","cld"],["operations","nav.operations","exp"],["settings","nav.settings","settings"]];
 
 /* ---------- theme ---------- */
 // Dark (Dora's night-sky palette) is the default; Light and System are real alternatives, chosen in Settings.
@@ -605,7 +362,7 @@ theme();matchMedia("(prefers-color-scheme:dark)").addEventListener("change",()=>
 // Password rules mirror app/authcore.py (PASSWORD_MIN / PASSWORD_MAX); tests/test_auth.py keeps them in sync.
 const PW_MIN=10,PW_MAX=200,EMAIL_OK=v=>/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v)&&v.length<=254;
 let REG=false;
-const lerr=(m,ok)=>{const e=$("#lerr");e.textContent=m||"";e.classList.toggle("ok",!!ok);if(m)requestAnimationFrame(()=>e.scrollIntoView({block:"nearest",behavior:"smooth"}))};
+const lerr=(m,ok)=>{const e=$("#lerr");e.textContent=m||"";e.classList.toggle("ok",!!ok);if(m)requestAnimationFrame(()=>e.scrollIntoView({block:"center",behavior:"instant"}))};
 function fieldErr(id){["em","pw","pw2","org"].forEach(x=>$("#"+x).removeAttribute("aria-invalid"));if(id){const f=$("#"+id);f.setAttribute("aria-invalid","true");f.focus()}}
 // Messages for every failure a sign-in can hit. The text never says whether an email is registered.
 function authMessage(er){
@@ -616,15 +373,20 @@ function authMessage(er){
 const AUTH_FIELD={email_required:"em",email_invalid:"em",password_required:"pw",password_too_short:"pw",password_too_long:"pw",password_mismatch:"pw2",workspace_name_too_long:"org"};
 async function loginInit(){$("#landing").classList.add("hide");$("#login").classList.remove("hide");i18nReady().then(()=>{applyI18n($("#login"));if(!$("#emailbox").classList.contains("hide"))showEmail(REG,true)});
  const n=sessionStorage.dora_auth_notice;if(n){sessionStorage.removeItem("dora_auth_notice");i18nReady().then(()=>{showEmail(false,true);lerr(tr("auth."+n))})}
- try{PROV=await api("/auth/providers")}catch{}
+ const status=$("#signin-service-status");
+ try{PROV=await api("/auth/providers");status.classList.add("hide")}
+ catch{PROV={};status.classList.remove("hide")}
  $("#bgoogle").classList.toggle("hide",!PROV.google);$("#bgithub").classList.toggle("hide",!PROV.github)}
 // Google/GitHub: a top-level navigation to the backend, which runs the whole OAuth exchange (the client secret
 // never reaches the browser). The button is disabled while the browser leaves so a double tap can't start two flows.
-function oauthGo(provider,btn){if(!navigator.onLine){lerr(tr("login.offline"));return}btn.disabled=true;lerr("");location.href=API+"/api/auth/"+provider+"/start"}
+function oauthGo(provider,btn){if(!navigator.onLine){lerr(tr("login.offline"));return}btn.disabled=true;lerr("");
+ const url=new URL(API+"/api/auth/"+provider+"/start",location.origin);
+ if(url.origin!==location.origin)url.searchParams.set("return_origin",location.origin);
+ location.href=url.href}
 $("#bgoogle").onclick=e=>oauthGo("google",e.currentTarget);$("#bgithub").onclick=e=>oauthGo("github",e.currentTarget);
 // Coming back with the browser's Back button restores the page from cache: re-enable the buttons.
 addEventListener("pageshow",()=>{$("#bgoogle").disabled=false;$("#bgithub").disabled=false});
-const showEmail=(reg,keep)=>{REG=reg;$("#emailbox").classList.remove("hide");$("#signin").classList.add("hide");$("#org").classList.toggle("hide",!reg);$("#pw2w").classList.toggle("hide",!reg);$("#pwhint").classList.toggle("hide",!reg);$("#pw").autocomplete=reg?"new-password":"current-password";
+const showEmail=(reg,keep)=>{REG=reg;$("#sign-up-options").classList.toggle("hide",!reg);$("#forgot-password").classList.toggle("hide",reg);$("#emailbox").classList.remove("hide");$("#signin").classList.add("hide");$("#org").classList.toggle("hide",!reg);$("#pw2w").classList.toggle("hide",!reg);$("#pwhint").classList.toggle("hide",!reg);$("#pw").autocomplete=reg?"new-password":"current-password";
  if(!reg){$("#pw2").value=""}
  $("#dologin").textContent=tr(reg?"login.register":"login.signin");$("#swm").textContent=tr(reg?"login.have_account":"login.no_account");if(!keep)lerr("");fieldErr(null)};
 $("#bemail").onclick=()=>showEmail(false);$("#signin").onclick=()=>showEmail(false);$("#swm").onclick=()=>showEmail(!REG);
@@ -657,7 +419,7 @@ $("#emailbox").addEventListener("submit",async e=>{e.preventDefault();
  const bad=validateAuth(em,pw,pw2);if(bad){fieldErr(bad[1]);lerr(tr(bad[0]));return}
  if(!navigator.onLine){lerr(tr("login.offline"));return}
  LOGIN_BUSY=true;btn.disabled=true;btn.setAttribute("aria-busy","true");btn.innerHTML=`<span class="spin"></span>${esc(tr(reg?"login.creating":"login.signing_in"))}`;lerr("");fieldErr(null);
- try{const body=reg?{email:em,password:pw,password_confirm:pw2,org_name:$("#org").value.trim()}:{email:em,password:pw};
+ try{const body=reg?{email:em,password:pw,password_confirm:pw2,org_name:$("#org").value.trim(),name:$("#signup-name").value.trim(),accept_terms:$("#signup-terms").checked}:{email:em,password:pw};
   const d=await api("/auth/"+(reg?"register":"login"),{method:"POST",body});
   T=d.token;localStorage.t=T;$("#pw").value="";$("#pw2").value="";resetPwVisibility();
   if(reg)sessionStorage.dora_welcome="1";$("#login").classList.add("hide");boot()}
@@ -666,149 +428,53 @@ $("#emailbox").addEventListener("submit",async e=>{e.preventDefault();
   if(!reg&&er.status===401){$("#pw").value="";$("#pw").focus()}}
  finally{LOGIN_BUSY=false;btn.disabled=false;btn.removeAttribute("aria-busy");btn.textContent=label}});
 
-/* ---------- public landing page ---------- */
- 
-let cloudRendererStarted=false;
-function startCloudRenderer(){
- if(cloudRendererStarted)return;
- cloudRendererStarted=true;
- const canvas=$("#cloudCanvas");
- if(!canvas)return;
- const reduced=window.matchMedia("(prefers-reduced-motion: reduce)").matches;
- const gl=canvas.getContext("webgl",{alpha:false,antialias:false,powerPreference:"low-power"});
- if(!gl){canvas.classList.add("cloud-fallback");return}
- const vertex=`
- attribute vec2 p;
- varying vec2 uv;
- void main(){uv=p*.5+.5;gl_Position=vec4(p,0.,1.);}
- `;
- const fragment=`
- precision highp float;
- varying vec2 uv;
- uniform vec2 resolution;
- uniform float time;
- float hash(vec2 p){
-  p=fract(p*.3183099+vec2(.1,.2));
-  p*=17.;
-  return fract(p.x*p.y*(p.x+p.y));
+let recoveryToken="";
+function recoveryScreen(mode){
+ for(const id of ["emailbox","bemail","bgoogle","bgithub","signin","forgot-password","recovery-request","recovery-reset"]){
+  $("#"+id).classList.add("hide");
  }
- float noise(vec2 p){
-  vec2 i=floor(p),f=fract(p);
-  f=f*f*(3.-2.*f);
-  return mix(mix(hash(i),hash(i+vec2(1.,0.)),f.x),
-             mix(hash(i+vec2(0.,1.)),hash(i+vec2(1.,1.)),f.x),f.y);
- }
- float fbm(vec2 p){
-  float v=0.,a=.52;
-  for(int i=0;i<6;i++){
-   v+=a*noise(p);
-   p=p*2.03+vec2(13.7,9.2);
-   a*=.5;
-  }
-  return v;
- }
- void main(){
-  vec2 q=uv;
-  float aspect=resolution.x/resolution.y;
-  vec2 p=vec2((q.x-.5)*aspect,q.y);
-  float horizon=smoothstep(-.12,.72,q.y);
-  vec3 sky=mix(vec3(.30,.51,.72),vec3(.055,.19,.38),horizon);
-  vec2 sunPos=vec2(-.24,.79);
-  float sun=exp(-length((p-sunPos)*vec2(.8,1.2))*3.0);
-  sky+=vec3(.62,.48,.28)*sun*.62;
-  float drift=time*.012;
-  vec2 cp=vec2(p.x*1.25+drift,p.y*2.2);
-  float large=fbm(cp*2.0+vec2(2.1,1.4));
-  float detail=fbm(cp*5.0-vec2(drift*1.7,1.));
-  float billow=fbm(cp*1.15+vec2(0.,.2));
-  float shape=large*.58+detail*.19+billow*.23;
-  float height=smoothstep(.08,.94,q.y);
-  float threshold=.49+q.y*.12;
-  float cloud=smoothstep(threshold-.12,threshold+.13,shape)*height;
-  cloud*=smoothstep(.04,.20,q.y);
-  float shadow=fbm(cp*3.0+vec2(4.,2.));
-  vec3 cloudColor=mix(vec3(.39,.52,.66),vec3(1.0,.98,.91),
-                      smoothstep(.25,.78,shadow+sun*.25));
-  cloudColor=mix(cloudColor,vec3(1.0,.91,.77),sun*.35);
-  float edge=pow(cloud,1.6);
-  vec3 color=mix(sky,cloudColor,edge*.94);
-  float haze=exp(-pow((q.y-.25)*5.,2.));
-  color=mix(color,vec3(.66,.76,.83),haze*.13);
-  gl_FragColor=vec4(color,1.);
- }
- `;
- function shader(type,src){
-  const s=gl.createShader(type);
-  gl.shaderSource(s,src);gl.compileShader(s);
-  if(!gl.getShaderParameter(s,gl.COMPILE_STATUS)){
-   console.warn("Dora cloud shader:",gl.getShaderInfoLog(s));return null;
-  }
-  return s;
- }
- const vs=shader(gl.VERTEX_SHADER,vertex),fs=shader(gl.FRAGMENT_SHADER,fragment);
- if(!vs||!fs){canvas.classList.add("cloud-fallback");return}
- const program=gl.createProgram();
- gl.attachShader(program,vs);gl.attachShader(program,fs);gl.linkProgram(program);
- if(!gl.getProgramParameter(program,gl.LINK_STATUS)){
-  console.warn("Dora cloud renderer:",gl.getProgramInfoLog(program));
-  canvas.classList.add("cloud-fallback");return;
- }
- gl.useProgram(program);
- const buffer=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,buffer);
- gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,1,-1,-1,1,1,1]),gl.STATIC_DRAW);
- const loc=gl.getAttribLocation(program,"p");
- gl.enableVertexAttribArray(loc);gl.vertexAttribPointer(loc,2,gl.FLOAT,false,0,0);
- const res=gl.getUniformLocation(program,"resolution");
- const tm=gl.getUniformLocation(program,"time");
- let start=performance.now(),last=0,raf=0;
- function resize(){
-  const dpr=Math.min(window.devicePixelRatio||1,1.35);
-  const w=Math.max(1,Math.floor(canvas.clientWidth*dpr));
-  const h=Math.max(1,Math.floor(canvas.clientHeight*dpr));
-  if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h;gl.viewport(0,0,w,h)}
- }
- function draw(now){
-  if(!document.getElementById("landing")?.classList.contains("hide")){
-   resize();
-   gl.uniform2f(res,canvas.width,canvas.height);
-   gl.uniform1f(tm,reduced?0:(now-start)/1000);
-   gl.drawArrays(gl.TRIANGLE_STRIP,0,4);
-  }
-  if(!reduced)raf=requestAnimationFrame(draw);
- }
- resize();
- if(reduced)draw(0);else raf=requestAnimationFrame(draw);
- window.addEventListener("resize",resize,{passive:true});
- document.addEventListener("visibilitychange",()=>{
-  if(document.hidden){cancelAnimationFrame(raf)}
-  else if(!reduced){start=performance.now();raf=requestAnimationFrame(draw)}
- });
+ lerr("");
+ const form=$("#recovery-"+mode);
+ form.classList.remove("hide");
+ form.querySelector("[role=status]").textContent="";
+ form.querySelector("input").focus();
 }
+$("#forgot-password").onclick=()=>{recoveryScreen("request");$("#recovery-request").elements.email.value=$("#em").value};
+$$("[data-recovery-back]").forEach(button=>button.onclick=()=>{
+ recoveryToken="";
+ $("#recovery-request").classList.add("hide");$("#recovery-reset").classList.add("hide");
+ loginInit();showEmail(false);
+});
+for(const mode of ["request","reset"]){
+ const form=$("#recovery-"+mode);
+ form.onsubmit=async event=>{
+  event.preventDefault();
+  const submit=form.querySelector("[type=submit]"),status=form.querySelector("[role=status]");
+  submit.disabled=true;
+  try{
+   const body=Object.fromEntries(new FormData(form));
+   if(mode==="reset")body.token=recoveryToken;
+   await api("/auth/password-recovery/"+mode,{method:"POST",body});
+   form.reset();
+   if(mode==="request"){status.textContent="If this account can be recovered by email, a reset link will arrive shortly."}
+   else{
+    recoveryToken="";T="";localStorage.removeItem("t");localStorage.removeItem("dora_me");
+    form.classList.add("hide");await loginInit();showEmail(false);
+    lerr("Password updated. Sign in with your new password.");
+   }
+  }catch(error){status.textContent=error.message}
+  finally{submit.disabled=false}
+ };
+}
+/* ---------- public landing page ---------- */
+
 function showLanding(){
  $("#login").classList.add("hide");
  $("#app").classList.add("hide");
  $("#landing").classList.remove("hide");
- startCloudRenderer();
 }
-
-function showLandingLogin(){
-  $("#landing").classList.add("hide");
-  loginInit();
- }
- $("#landLogin").onclick=showLandingLogin;
- $("#landStart").onclick=showLandingLogin;
- // The API docs live on the backend; on Firebase Hosting the frontend is a different origin.
- if(API)$("#landDocs").href=API+"/docs";
- $("#landFeatures").onclick=e=>{e.preventDefault();$("#landing").querySelector(".hud-left").scrollIntoView({behavior:"smooth",block:"center"})};
- $("#landingAsk").onsubmit=e=>{
-  e.preventDefault();
-  const prompt=$("#landingPrompt").value.trim();
-  if(!prompt){$("#landingPrompt").focus();return}
-  sessionStorage.setItem("dora_pending_prompt",prompt);
-  if(T){showLandingLogin();boot()}
-  else showLandingLogin();
- };
-
+$("#landLogin").onclick=()=>loginInit();
+$("#landStart").onclick=()=>{loginInit();showEmail(true)};
 /* ---------- boot / sidebar ---------- */
 const initials=n=>String(n||"").trim().split(/[\s@._-]+/).filter(Boolean).map(w=>w[0]).join("").slice(0,2).toUpperCase()||"?";
 function showApp(){$("#login").classList.add("hide");$("#landing").classList.add("hide");$("#app").classList.remove("hide");
@@ -840,17 +506,25 @@ async function boot(){
    // Backend unreachable or failing: say so on the sign-in screen instead of showing an unexplained empty form.
    await loginInit();if(e.network||e.status>=500){await lang;showEmail(false,true);lerr(e.network?authMessage(e):tr("req.unavailable"))}return}
   return bootOffline(JSON.parse(cached))}
+ const consoleRoute=sessionStorage.getItem("dora_console_return");
+ if(consoleRoute!==null){sessionStorage.removeItem("dora_console_return");
+  location.replace("/static/console.html"+(consoleRoute.startsWith("#/")?consoleRoute:""));return}
  await lang;applyI18n();
  showApp();renderNav();
- await handleEmailLink();
+ const linked=await handleEmailLink();
+ await loadChatWorkspaces();
  if(sessionStorage.dora_welcome){sessionStorage.removeItem("dora_welcome");toast(tr("login.welcome"),5000)}
  // Background work: none of it blocks the first page. Each part renders its own loading and error state.
  hyb().then(wireStatus).catch(()=>{});
  templates().catch(()=>{});
  refreshLists();
+ if(linked)return;
  const pending=sessionStorage.getItem("dora_pending_prompt");
  if(location.hash.startsWith("#/")&&!pending)await route();
- else await openLatestChat();
+ else await newChat(true,{replace:true});
+ const graphQuestion=sessionStorage.getItem("dora_graph_question");
+ if(graphQuestion){sessionStorage.removeItem("dora_graph_question");
+  try{const draft=JSON.parse(graphQuestion);if(CONV?.id===draft.chat&&$("#in")){$("#in").value=draft.text;$("#in").focus()}}catch{}}
  if(pending&&CONV){sessionStorage.removeItem("dora_pending_prompt");$("#in").value=pending;await send()}}
 
 /* Email links: /#/verify=<token> and /#/invite=<token>. The fragment is never sent to a server. */
@@ -865,17 +539,40 @@ async function handleEmailLink(){
    toast("Email verified. You can now connect cloud accounts, approve changes and join organizations.",7000)
   }else{
    const p=await api("/invitations/"+m[2]);
-   const r=await api("/invitations/accept",{method:"POST",body:{token:m[2]}});
-   toast("You joined "+((r.org&&r.org.name)||p.org)+" as "+(r.role||p.role)+". Open the Dora Console to switch to it.",8000)
+   showInvitation(p,m[2]);
+   return true;
   }
  }catch(e){toast(e.message||"That link could not be used.",9000)}
 }
 
+function showInvitation(invitation,token){
+ const view=$("#view");
+ setTitle("Organization invitation");
+ view.innerHTML=`<div class="page"><div class="pgw"><h1>Organization invitation</h1>
+  <p>Invitation to <b>${esc(invitation.org)}</b> as ${esc(invitation.role)}.</p>
+  <p class="mut">Sent to ${esc(invitation.email_hint)}.</p>
+  ${invitation.expired||invitation.status!=="pending"?'<p>This invitation is no longer available. Ask the organization to send another.</p>':
+      '<button type="button" class="sm-btn p" data-accept>Accept invitation</button>'}
+  <a href="#/chat">Back to chat</a><p role="status"></p></div></div>`;
+ const accept=view.querySelector("[data-accept]");
+ if(accept)accept.onclick=async()=>{
+  accept.disabled=true;
+  const status=view.querySelector("[role=status]");
+  try{
+   const result=await api("/invitations/accept",{method:"POST",body:{token}});
+   status.textContent="Invitation accepted. Your current workspace is still active.";
+   const enter=document.createElement("button");
+   enter.type="button";enter.className="sm-btn p";enter.textContent="Switch organization";
+   enter.onclick=()=>{localStorage.t=result.token;location.replace("/")};
+   accept.replaceWith(enter);
+  }catch(e){status.textContent=e.message;accept.disabled=false}
+ };
+}
 /* ---------- navigation: one address per destination ---------- */
 // Every destination has its own address. Moving to a new destination pushes one history entry; redirects and
 // "where am I" corrections replace the current entry, so Back and Forward always step through real destinations.
 let ROUTE="",NAVSEQ=0;
-const ALIAS={"#/accounts":"#/settings/accounts","#/channels":"#/settings/integrations","#/diagnostics":"#/settings/diagnostics",
+const ALIAS={"#/managed-resources":"#/resources","#/accounts":"#/settings/accounts","#/channels":"#/settings/integrations","#/diagnostics":"#/settings/diagnostics",
  "#/audit":"#/settings/activity","#/snapshots":"#/settings/snapshots","#/appearance":"#/settings/appearance"};
 function go(h){if(location.hash!==h)history.pushState(null,"",h);return route()}
 function commit(h,replace){ROUTE=h;if(location.hash!==h)history[replace?"replaceState":"pushState"](null,"",h);renderNav()}
@@ -887,16 +584,33 @@ async function route(){let h=location.hash||"#/chat";closeDialogs();
  if(m){if(!m[1])return openLatestChat();
   if(CONV&&CONV.id===+m[1]&&$("#msgs")){setRoute(h);setTitle(CONV.title||tr("chat.new"));return}
   return openChat(+m[1],{replace:true}).catch(e=>{toast(e.status===404?tr("chat.not_found"):e.message);return openLatestChat()})}
+ const resource=h.match(/^#\/resources\/(\d+)$/);
+ if(resource)return openRecordedResource(+resource[1]);
+ const project=h.match(/^#\/projects\/(\d+)$/);
+ if(project)return openProject(+project[1]);
  const k=h.slice(2);if(PAGE_FNS[k])return openPage(k);
  history.replaceState(null,"","#/chat");return openLatestChat()}
 async function openLatestChat(){if(CONV&&CONV.id){if(!$("#msgs"))return openChat(CONV.id,{replace:true});setRoute("#/chat/"+CONV.id);setTitle(CONV.title||tr("chat.new"));return}
  let c=null;try{const d=await api("/chats?limit=1");c=(d.pinned||[]).concat(d.chats||[])[0]}catch{}
  return c?openChat(c.id,{replace:true}):newChat(true,{replace:true})}
 window.addEventListener("popstate",()=>{closeDrawer();$$(".pop").forEach(p=>p.remove());if(ME&&!BOOTED_OFFLINE)route()});
+$("#notificationsButton").onclick=()=>go("#/notifications");
+$("#topSearch").onclick=()=>{
+ if(!sideOpen())setSide(true);
+ requestAnimationFrame(()=>$("#q").focus({preventScroll:true}));
+};
 function navKey(){const r=ROUTE||location.hash||"#/chat";const k=(r.match(/^#\/([a-z]+)/)||[])[1]||"chat";return k==="plans"?"settings":k}
 function renderNav(){const cur=navKey();
- $("#items").innerHTML=NAV.map(([k,lab,ic])=>`<button type="button" class="it${cur===k?" on":""}" data-k="${k}"${cur===k?' aria-current="page"':""}><span class="ic"><svg viewBox="0 0 24 24" aria-hidden="true">${I[ic]}</svg></span><b>${esc(tr(lab))}</b></button>`).join("");
- $$("#items .it").forEach(b=>b.onclick=()=>{closeDrawer();const k=b.dataset.k;go(k==="chat"?(CONV&&CONV.id?"#/chat/"+CONV.id:"#/chat"):"#/"+k)});
+ const item=([k,lab,ic])=>`<button type="button" class="it${cur===k?" on":""}" data-k="${k}"${cur===k?' aria-current="page"':""}><span class="ic"><svg viewBox="0 0 24 24" aria-hidden="true">${I[ic]}</svg></span><b>${esc(tr(lab))}</b></button>`;
+ const groups = [[null,["chat"]],["nav.group_workspace",["projects","library","files","memories"]],
+  ["nav.group_infrastructure",["intelligence","resources","operations","explore"]],[null,["settings"]]];
+ $("#items").innerHTML=groups.map(([label,keys])=>
+  (label?`<div class="sec navgroup">${esc(tr(label))}</div>`:"")+
+  NAV.filter(([key])=>keys.includes(key)).map(item).join("")
+ ).join("");
+ $$("#items .it").forEach(b=>b.onclick=()=>{closeDrawer();const k=b.dataset.k;
+  if(k==="intelligence"){location.assign("/infrastructure");return}
+  go(k==="chat"?(CONV&&CONV.id?"#/chat/"+CONV.id:"#/chat"):"#/"+k)});
  markActiveChat()}
 function markActiveChat(){const on=ROUTE.startsWith("#/chat")&&CONV&&CONV.id;$$("#lists .ch").forEach(r=>{const a=!!on&&+r.dataset.id===CONV.id;r.classList.toggle("on",a);a?r.setAttribute("aria-current","page"):r.removeAttribute("aria-current")})}
 async function refreshCtx(){try{CTX=await api("/context"+(CONV&&CONV.id?"?conversation_id="+CONV.id:""))}catch{}}
@@ -924,7 +638,7 @@ function chatMenu(b){const id=+b.dataset.m,pin=b.dataset.p==="1";const act=f=>as
  [tr("chat.archive"),act(async()=>{await api("/chats/"+id,{method:"PATCH",body:{archived:true}});if(CONV&&CONV.id===id)await newChat(true,{replace:true});refreshLists()})]])}
 async function signOut(){localStorage.removeItem("t");localStorage.removeItem("dora_me");try{await (await hyb()).signOut()}catch{}location.replace("/")}
 const userMenu=a=>popup(a,[[tr("nav.settings"),()=>go("#/settings")],[tr("nav.accounts"),()=>go("#/settings/accounts")],[tr("nav.snapshots"),()=>go("#/settings/snapshots")],
- [tr("nav.plans"),()=>go("#/plans")],["Dora Console",()=>location.href="/console"],["Terms & Conditions",()=>location.href="/terms"],
+ [tr("nav.plans"),()=>go("#/plans")],["Dora Console",()=>location.href="/static/console.html"],["Terms & Conditions",()=>location.href="/static/terms.html"],
  [tr("nav.language"),()=>langPicker()],null,[tr("nav.signout"),signOut]]);
 async function langPicker(){await DoraI18n.loadAll();const cur=DoraI18n.chosen();const mk=document.createElement("div");mk.className="mask";
  mk.innerHTML=`<div class="modal" role="dialog" aria-modal="true" style="width:min(380px,100%)"><h3>${esc(tr("nav.language"))}</h3>
@@ -946,7 +660,7 @@ function setSide(open){if(DESK.matches){document.body.classList.toggle("side-col
  else{document.body.classList.toggle("drawer-open",open);if(open)requestAnimationFrame(()=>{const f=$("#items .it.on")||$("#items .it");f&&f.focus({preventScroll:true})})}
  syncSide()}
 function closeDrawer(){if(!DESK.matches&&document.body.classList.contains("drawer-open")){document.body.classList.remove("drawer-open");syncSide()}}
-if(localStorage.dora_side==="0")document.body.classList.add("side-collapsed");
+if(localStorage.dora_side!=="1")document.body.classList.add("side-collapsed");
 DESK.addEventListener("change",()=>{document.body.classList.remove("drawer-open");syncSide()});
 $("#workspaceMenu").onclick=()=>setSide(!sideOpen());
 $("#drawerScrim").onclick=closeDrawer;
@@ -964,8 +678,21 @@ let sh;$("#q").oninput=()=>{clearTimeout(sh);const q=$("#q").value.trim();if(q.l
   $("#sres").classList.remove("hide");$$("#sres a").forEach(a=>a.onclick=()=>{$("#sres").classList.add("hide");$("#q").value="";closeDrawer();a.dataset.c?openChat(+a.dataset.c):go("#/"+a.dataset.p)})}catch(e){}},250)};
 
 /* ---------- chat ---------- */
+async function loadChatWorkspaces(){
+ const selector=$("#chat-workspace");
+ try{
+  const {items}=await api("/orgs/"+ME.org_id+"/workspaces");
+  const key="dora-chat-workspace-"+ME.id+"-"+ME.org_id;
+  selector.replaceChildren(new Option("Outside a workspace",""));
+  for(const item of items)selector.add(new Option(item.name,String(item.id)));
+  const previous=localStorage.getItem(key);
+  if(items.some(item=>String(item.id)===previous))selector.value=previous;
+  selector.classList.toggle("hide",!items.length);
+  selector.onchange=()=>{localStorage.setItem(key,selector.value);newChat()};
+ }catch{selector.value="";selector.classList.add("hide")}
+}
 async function newChat(quiet,{replace=false}={}){const seq=++NAVSEQ;closeDrawer();if(HST.net==="offline"){CONV={id:null,title:tr("chat.new"),created:null,context:null};STAGED=[];renderChat({...CONV,messages:[],plans:{},attachments:{}},true);await showOfflineTurns(null);setTitle(tr("chat.new"));return}
- let c;try{c=await api("/chats",{method:"POST",body:{force_new:true}})}catch(e){toast(e.message);return}
+ let c;try{c=await api("/chats",{method:"POST",body:{force_new:true,workspace_id:Number($("#chat-workspace").value)||null}})}catch(e){toast(e.message);return}
  if(seq!==NAVSEQ)return;CONV=c;STAGED=[];renderChat({...CONV,messages:[],plans:{},attachments:{}},true);commit("#/chat/"+CONV.id,replace);setTitle(CONV.title||tr("chat.new"));refreshCtx();refreshLists();if(!quiet)$("#in")&&$("#in").focus()}
 async function openChat(id,{replace=false}={}){const seq=++NAVSEQ;const d=await api("/chats/"+id);if(seq!==NAVSEQ)return;
  CONV=d;STAGED=[];renderChat(d);commit("#/chat/"+id,replace);setTitle(d.title||tr("chat.new"));refreshCtx();
@@ -978,12 +705,32 @@ function renderChat(d,empty){const v=$("#view");v.innerHTML=`<div class="chat">
  $("#ctxb").onclick=ctxMenu;$("#hst").onclick=hybridPanel;$("#hst").onkeydown=e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();hybridPanel()}};drawHybrid();$("#plus").onclick=pasteModal;
  const m=$("#msgs");
  if(!d.messages.length){m.innerHTML=`<div class="empty"><h2>${esc(tr("chat.empty_title"))}</h2><div class="mut">${esc(tr("chat.empty_body"))}</div><div class="sug" id="sug"></div></div>`;
-  fillSuggestions()}
+  fillSuggestions();renderOnboardingPanel(m)}
  if(d.has_more)m.insertAdjacentHTML("afterbegin",'<div class="mut sm" style="text-align:center">Showing the latest messages</div>');
  let lastUser=null;d.messages.forEach(x=>{if(x.role==="user"){lastUser=x;m.append(youEl(x.content,x.created,(x.attachment_ids||[]).map(i=>d.attachments[i]).filter(Boolean)))}else{const answer=doraEl(x.content,x.created,false,x.offline);m.append(answer);if(x.turn_status==="failed"&&x.hybrid_turn_id){answer.append(errorCard("unknown",{message:"This response was interrupted. Your message has been saved."},{text:lastUser?.content||"",ids:lastUser?.attachment_ids||[],el:answer,lang:DoraI18n.lang(),retryTurnId:x.hybrid_turn_id}))}}
   (x.plan_ids||[]).forEach(id=>d.plans[id]&&m.append(planEl(id)))});
  m.scrollTop=m.scrollHeight;drawStaged();applyI18n($("#view"));
  const ta=$("#in");ta.oninput=()=>{ta.style.height="auto";ta.style.height=Math.min(ta.scrollHeight,160)+"px"};ta.onkeydown=e=>{if(e.key==="Enter"&&!e.shiftKey&&!e.isComposing){e.preventDefault();send()}};setSendBtn(!!SENDING)}
+function renderOnboardingPanel(messages){
+ if(!ME?.is_personal || ME.onboarding_step==="ready" || BOOTED_OFFLINE)return;
+ const box=document.createElement("section");
+ box.className="card";
+ box.innerHTML=`<h3>Set up your environment</h3><div class="row">
+  <button type="button" class="sm-btn p" data-personal>Continue with a personal environment</button>
+  <a href="/static/console.html#/start">Create an organization</a>
+  <a href="/static/console.html#/org">Review invitations</a></div>
+  ${ME.email_verified?"":'<p>Verify your email to join organizations and connect cloud accounts. <a href="/static/console.html#/start">Verification options</a></p>'}
+  <p role="status"></p>`;
+ messages.querySelector(".empty").append(box);
+ const button=box.querySelector("[data-personal]");
+ button.onclick=async()=>{
+  button.disabled=true;
+  try{
+   await api("/onboarding/type",{method:"POST",body:{account_type:"personal"}});
+   ME.onboarding_step="ready";localStorage.dora_me=JSON.stringify(ME);box.remove();
+  }catch(e){box.querySelector("[role=status]").textContent=e.message;button.disabled=false}
+ };
+}
 // Suggestion chips: real templates from the server. Placeholders show only while the request is running; if it
 // fails the row is simply left out (the chat itself works without it).
 function fillSuggestions(){const box=$("#sug");if(!box)return;const draw=()=>{if(!$("#sug"))return;$("#sug").innerHTML=TPL.slice(0,4).map(t=>`<button type="button" data-p="${esc(t.prompt)}">${esc(t.title)}</button>`).join("");
@@ -991,7 +738,7 @@ function fillSuggestions(){const box=$("#sug");if(!box)return;const draw=()=>{if
  if(TPL.length)return draw();box.innerHTML='<span class="ph"></span><span class="ph"></span><span class="ph"></span>';templates().then(draw).catch(()=>{const b=$("#sug");if(b)b.remove()})}
 function youEl(t,when,files){const d=document.createElement("div");d.className="you";d.innerHTML=`<div class="h">${esc(tr("chat.you"))} \u2022 <i>${ago(when)||ago(new Date().toISOString())}</i></div><div class="t" style="white-space:pre-wrap;word-break:break-word">${esc(t)}</div>`+(files&&files.length?`<div class="files">${files.map(f=>`<span class="chip ${f.status!=="ok"?"bad":""}">${esc(f.name)}</span>`).join("")}</div>`:"");return d}
 // No model or vendor badges in the chat. Offline answers get one plain note so the user knows they came from the snapshot.
-function doraEl(t,when,thinking,offline){const d=document.createElement("div");d.className="dora";d.innerHTML=`<div class="h">Dora <span class="mut sm" style="font-weight:400">\u2022 ${ago(when)||ago(new Date().toISOString())}</span>${offline?`<span class="src no">${esc(tr("offline.badge"))}</span>`:""}</div><div class="t">${thinking?`<span class="spin"></span>${esc(tr("status.thinking"))}`:fmt(t)}</div>`;return d}
+function doraEl(t,when,thinking,offline){const d=document.createElement("div");d.className="dora";d.innerHTML=`<div class="h"><span class="mut sm" style="font-weight:400">\u2022 ${ago(when)||ago(new Date().toISOString())}</span>${offline?`<span class="src no">${esc(tr("offline.badge"))}</span>`:""}</div><div class="t">${thinking?`<span class="spin"></span>${esc(tr("status.thinking"))}`:fmt(t)}</div>`;return d}
 let SENDING=null;
 async function send(retry){const ta=$("#in");const t=retry?retry.text:ta.value.trim();if(!t&&!STAGED.length)return;const text=t||"Please use the attached files.";
  if(SENDING)return;if(STAGED.some(s=>s.busy))return toast("Wait for the file to finish checking");
@@ -1011,7 +758,7 @@ async function send(retry){const ta=$("#in");const t=retry?retry.text:ta.value.t
   H.metric("ui",{first_visible_ms:firstVis,done_ms:Math.round(performance.now()-t0),offline:!!d.offline});
   if(CONV!==conv)return; // the user switched chats; the reply is saved in its own chat
   w.querySelector(".t").innerHTML=fmt(d.reply);
-  if(d.offline){w.querySelector(".h").insertAdjacentHTML("beforeend",`<span class="src no">${esc(tr("offline.badge"))}</span>`);if(d.draft)w.insertAdjacentHTML("beforeend",draftCard(d.draft))}
+  if(d.offline){w.querySelector(".h").insertAdjacentHTML("beforeend",`<span class="src no">${esc(tr("offline.badge"))}</span>`);if(d.draft)offerDraft(w,H,d)}
   else{if(!CONV.id)CONV.id=d.conversation_id;CONV.title=d.title;CONV.context=d.context;if(ROUTE.startsWith("#/chat"))setTitle(d.title||tr("chat.new"));$("#ctxb").innerHTML=ctxLabel();
    d.plan_ids.forEach(id=>m.append(planEl(id)));if(ROUTE.startsWith("#/chat"))setRoute("#/chat/"+CONV.id);refreshLists();refreshCtx()}
   if(stick)m.scrollTop=m.scrollHeight}
@@ -1037,6 +784,23 @@ function errorCard(code,e,ctx){const L=ctx.lang;const c=document.createElement("
  c.querySelector('[data-a="draft"]')?.addEventListener("click",async ev=>{ev.target.disabled=true;const H=await hyb();const d=await H.saveDraft({text:ctx.text,conversationId:CONV&&CONV.id,lang:L});c.replaceWith(Object.assign(document.createElement("div"),{innerHTML:draftCard(d)}))});
  c.querySelector('[data-a="login"]')?.addEventListener("click",()=>{localStorage.removeItem("t");location.reload()});
  return c}
+function offerDraft(message,H,result){
+ const card=document.createElement("div");
+ card.className="dcard sm";
+ card.innerHTML=`<p>${esc(result.draft.title)}</p><button class="sm-btn" type="button" data-save-draft>${esc(tr("action.save_draft"))}</button> <button type="button" class="sm-btn" data-discard-draft>${esc(tr("reconnect.discard"))}</button>`;
+ message.append(card);
+ const keep=card.querySelector("[data-save-draft]"), discard=card.querySelector("[data-discard-draft]");
+ discard.onclick=()=>message.remove();
+ keep.onclick=async()=>{
+  keep.disabled=discard.disabled=true;
+  let saved;
+  try{saved=await H.Drafts.add(result.draft)}
+  catch(e){keep.disabled=discard.disabled=false;toast(tr("req.unavailable"));return}
+  card.outerHTML=draftCard(saved);
+  try{await H.OfflineTurns.add(result.conversation_id,{...result.pendingTurn,draft_id:saved.id})}
+  catch(e){toast(tr("req.unavailable"))}
+ };
+}
 function draftCard(d){return`<div class="dcard sm">${esc(tr("offline.draft_saved",{title:d.title}))}${d.steps&&d.steps.length?`<ol>${d.steps.map(x=>`<li>${esc(x)}</li>`).join("")}</ol>`:""}</div>`}
 const STEP={get_context:"this chat's account",switch_context:"account",list_cloud_accounts:"your accounts",cloud_inspect:"your cloud (read-only)",terraform_workspaces:"your projects",deploy:"a plan for your approval",read_attachment:"your file",remember:"your preferences",search_memory:"past chats"};
 
@@ -1063,8 +827,9 @@ async function hybridPanel(){const H=await hyb();const drafts=await H.Drafts.lis
  <h4>${esc(tr("snapshot.title"))}</h4>${snapRows(sn)}${HST.net==="online"?`<button class="sm-btn" id="hsn" style="margin-top:6px">${esc(tr("snapshot.take_now"))}</button>`:""}
  <p class="sm" style="margin-top:14px">${esc(devTxt)} ${dev==="downloadable"?`<button class="sm-btn p" id="hdl">${esc(tr("offlineai.enable"))}</button>`:""}</p>
  <h4>${esc(tr("reconnect.drafts",{n:drafts.length}).split(/[.?]/)[0])}</h4><div class="dlist">${drafts.map(d=>draftRow(d)).join("")}</div>
- <div class="row" style="margin-top:12px"><button type="button" class="sm-btn" id="hsp">${esc(tr("nav.snapshots"))}</button><button type="button" class="sm-btn" id="hdg">${esc(tr("nav.diagnostics"))}</button><span class="g"></span><button class="sm-btn" id="hx">${esc(tr("action.close"))}</button></div></div>`;
- document.body.append(mk);mk.onclick=e=>{if(e.target===mk)mk.remove()};$("#hx").onclick=()=>mk.remove();$("#hdg").onclick=()=>{mk.remove();go("#/settings/diagnostics")};$("#hsp").onclick=()=>{mk.remove();go("#/settings/snapshots")};
+ <div class="row" style="margin-top:12px"><button type="button" class="sm-btn" id="hsp">${esc(tr("nav.snapshots"))}</button>${ME?.internal_diagnostics?`<button type="button" class="sm-btn" id="hdg">${esc(tr("nav.diagnostics"))}</button>`:""}<span class="g"></span><button class="sm-btn" id="hx">${esc(tr("action.close"))}</button></div></div>`;
+ document.body.append(mk);mk.onclick=e=>{if(e.target===mk)mk.remove()};$("#hx").onclick=()=>mk.remove();
+ if($("#hdg"))$("#hdg").onclick=()=>{mk.remove();go("#/settings/diagnostics")};$("#hsp").onclick=()=>{mk.remove();go("#/settings/snapshots")};
  const dl=$("#hdl");if(dl)dl.onclick=async()=>{dl.disabled=true;const st=await H.enableOfflineAI().catch(()=>"error");toast(st==="available"?tr("offlineai.ready"):st==="language_unsupported"?tr("offlineai.lang_unsupported",{language:langName(window.DoraI18n?window.DoraI18n.lang():"en")}):tr("offlineai.unavailable"));mk.remove()};
  const snb=$("#hsn");if(snb)snb.onclick=async()=>{snb.disabled=true;snb.textContent=tr("snapshot.saving");await H.Snapshots.take("manual",{force:true});mk.remove();hybridPanel()};
  wireDrafts(mk,drafts,()=>{mk.remove();hybridPanel()})}
@@ -1130,9 +895,11 @@ function drawPlan(d,p,run){const pc=d.querySelector(".pc"),admin=ME.role==="admi
   ${p.assets&&p.assets.length?`<div class="li"><i>+</i><span>${p.assets.map(a=>esc(a.replace(/^assets\//,""))).join(" \u2022 ")}</span></div>`:""}
   ${p.risks.length?`<div class="note warnc">${p.risks.map(r=>"\u2022 "+esc(r)).join("<br>")}</div>`:""}
   <div class="cost">Cost: ${p.est_monthly_cost!=null?`~$${esc(p.est_monthly_cost)} / month (estimate)`:"I couldn't estimate this"}. ${p.cost_assumptions?esc(p.cost_assumptions)+" ":""}I will not deploy until you approve.</div>
-  ${admin?`${p.needs_confirm?`<div class="note">This is high-impact. Type <b>${esc(p.confirm_phrase)}</b> to confirm:</div><input class="f cf">`:""}<div class="btns"><button class="ap">Approve</button><button class="rj">Reject</button></div><div class="note err em"></div>`:'<div class="note mut">An admin has to approve this plan.</div>'}`;
+  ${admin?`${p.needs_confirm?`<div class="note">This is high-impact. Type <b>${esc(p.confirm_phrase)}</b> to confirm:</div><input class="f cf">`:""}<label class="plan-ack"><input type="checkbox" class="ack"> I reviewed this plan version and its warnings.</label><div class="btns"><button class="ap" disabled>Approve</button><button class="rj">Reject</button></div><div class="note err em"></div>`:'<div class="note mut">An admin has to approve this plan.</div>'}`;
   if(admin){const err=m=>pc.querySelector(".em").textContent=m||"";
-   pc.querySelector(".ap").onclick=async()=>{try{err();pc.querySelectorAll("button").forEach(b=>b.disabled=true);await api(`/plans/${p.id}/approve`,{method:"POST",body:{plan_hash:p.plan_hash,confirm:(pc.querySelector(".cf")||{}).value||""}});run()}catch(e){err(e.message);pc.querySelectorAll("button").forEach(b=>b.disabled=false)}};
+   const ack=pc.querySelector(".ack"), approve=pc.querySelector(".ap");
+   ack.onchange=()=>{approve.disabled=!ack.checked};
+   approve.onclick=async()=>{if(!ack.checked)return;try{err();pc.querySelectorAll("button").forEach(b=>b.disabled=true);await api(`/plans/${p.id}/approve`,{method:"POST",body:{plan_hash:p.plan_hash,confirm:(pc.querySelector(".cf")||{}).value||""}});run()}catch(e){err(e.message);pc.querySelectorAll("button").forEach(b=>b.disabled=false)}};
    pc.querySelector(".rj").onclick=async()=>{try{await api(`/plans/${p.id}/reject`,{method:"POST"});run()}catch(e){err(e.message)}}}return}
  if(st==="rejected"||st==="expired")return pc.innerHTML=`${head}<div class="mut">${st==="rejected"?"You rejected this plan. Nothing was changed.":"This plan expired. Ask me again and I'll prepare it fresh."}</div>`;
  if(st==="approved"||st==="executing")return pc.innerHTML=`${head}<h3><span class="spin"></span>Building it now...</h3><div class="mut sm">${esc((p.job&&p.job.log_tail||[]).slice(-1)[0]||"Queued")}</div><div class="row" style="margin-top:8px"><button class="sm-btn cx">Cancel</button></div>`,pc.querySelector(".cx").onclick=()=>api(`/plans/${p.id}/cancel`,{method:"POST"}).catch(e=>toast(e.message));
@@ -1148,10 +915,11 @@ function drawPlan(d,p,run){const pc=d.querySelector(".pc"),admin=ME.role==="admi
 
 /* ---------- pages ---------- */
 // Pages render inside #pg. Each shows a loading state, and a retryable error state if its data can't be loaded.
-const PAGE_TITLE={projects:"nav.projects",library:"nav.library",memories:"nav.memories",explore:"nav.explore",plans:"nav.plans",settings:"nav.settings",
+const PAGE_TITLE={projects:"nav.projects",environments:"nav.projects",files:"nav.files",resources:"nav.resources",operations:"nav.operations",library:"nav.library",memories:"nav.memories",explore:"nav.explore",plans:"nav.plans",settings:"nav.settings",
  "settings/accounts":"nav.accounts","settings/integrations":"nav.integrations","settings/appearance":"nav.appearance","settings/snapshots":"nav.snapshots",
  "settings/diagnostics":"nav.diagnostics","settings/activity":"nav.activity"};
-async function openPage(k){const seq=++NAVSEQ;closeDrawer();setRoute("#/"+k);setTitle(tr(PAGE_TITLE[k]||"nav.settings"));
+async function openPage(k){if(k==="settings/diagnostics"&&!ME?.internal_diagnostics)return openPage("settings");
+ const seq=++NAVSEQ;closeDrawer();setRoute("#/"+k);setTitle(tr(PAGE_TITLE[k]||"nav.settings"));
  const sub=k.startsWith("settings/");
  $("#view").innerHTML=`<div class="page"><div class="pgw">${sub?`<button type="button" class="crumb" id="crumb"><svg viewBox="0 0 24 24" aria-hidden="true">${I.back}</svg>${esc(tr("nav.settings"))}</button>`:""}<div id="pg"><div class="pstate"><span class="spin"></span>${esc(tr("status.loading"))}</div></div></div></div>`;
  if(sub)$("#crumb").onclick=()=>go("#/settings");
@@ -1162,7 +930,8 @@ async function openPage(k){const seq=++NAVSEQ;closeDrawer();setRoute("#/"+k);set
   el.querySelector("#pgretry").onclick=()=>openPage(k)}}
 async function pSettings(el){const entries=[["settings/accounts","nav.accounts","settings.accounts_desc","cloud"],["settings/snapshots","nav.snapshots","settings.snapshots_desc","snap"],
  ["settings/integrations","nav.integrations","settings.integrations_desc","link"],["settings/appearance","nav.appearance","settings.appearance_desc","paint"],
- ["settings/diagnostics","nav.diagnostics","settings.diagnostics_desc","diag"],["settings/activity","nav.activity","settings.activity_desc","shield"]];
+ ["settings/activity","nav.activity","settings.activity_desc","shield"]];
+ if(ME.internal_diagnostics)entries.push(["settings/diagnostics","nav.diagnostics","settings.diagnostics_desc","diag"]);
  el.innerHTML=`<h1>${esc(tr("nav.settings"))}</h1><p class="mut">${esc(tr("settings.intro"))}</p><div class="settings-grid">`+entries.map(([href,title,desc,ic])=>`<button type="button" class="settings-link" data-route="${href}"><span class="settings-icon"><svg viewBox="0 0 24 24" aria-hidden="true">${I[ic]}</svg></span><span><b>${esc(tr(title))}</b><small>${esc(tr(desc))}</small></span><span class="settings-chevron"><svg viewBox="0 0 24 24" aria-hidden="true">${I.chev}</svg></span></button>`).join("")+`</div>
  <div class="card" style="margin-top:18px"><div class="row"><span class="av" aria-hidden="true">${esc(initials(ME.name||ME.email))}</span><div class="g"><b>${esc(ME.name||ME.email)}</b><div class="mut sm">${esc(ME.email)} \u2022 ${esc(ME.org||"")} \u2022 ${esc(ME.role)}</div></div><button type="button" class="sm-btn" id="sout">${esc(tr("nav.signout"))}</button></div></div>`;
  el.querySelectorAll("[data-route]").forEach(b=>b.onclick=()=>go("#/"+b.dataset.route));el.querySelector("#sout").onclick=signOut}
@@ -1214,15 +983,61 @@ async function pSnapshots(el){const H=await hyb();
   const pb=el.querySelector("#snprevuse");if(pb)pb.onclick=async()=>{busy(pb,"snapshots.restoring");await H.Snapshots.usePrevious();draw({ok:true,text:tr("snapshots.previous_used")})}};
  await draw()}
 const openFromChat=id=>id?openChat(id):0;
-async function pLibrary(el){const r=await api("/library");el.innerHTML=`<h1>${esc(tr("nav.library"))}</h1><p class="mut">Resources Dora has built for you.</p>`+(r.map(x=>`<div class="card"><div class="row"><b class="g">${esc(x.name)}</b><span class="tag">${esc(x.type)}</span><span class="tag">${esc(LBL[x.provider]||x.provider)} \u2022 ${esc(x.region)}</span></div><div class="mut sm" style="word-break:break-all">${esc(x.identifier)}</div>${x.conversation_id?`<a class="sm" style="color:var(--ac);cursor:pointer" data-c="${x.conversation_id}">Open the chat</a>`:""}</div>`).join("")||'<div class="card mut">Nothing built yet. Start a chat and ask for something.</div>');
- el.querySelectorAll("[data-c]").forEach(a=>a.onclick=()=>openChat(+a.dataset.c))}
+async function pResources(el){
+ const module=await import("/static/resource-inventory.js");
+ await module.inventory(el,{api,esc});
+}
+async function askAboutResource(resource){
+ if(SENDING)throw new Error("Wait for your current response before starting this investigation.");
+ if(HST.net!=="online")throw new Error("Reconnect to start an investigation with the selected account.");
+ const chat=await api("/chats",{method:"POST",body:{force_new:true,workspace_id:resource.workspace_id,
+  account_id:resource.account_id}});
+ await openChat(chat.id);
+ if(CONV?.id!==chat.id || !$("#in"))return;
+ const evidence={record_id:resource.id,identifier:resource.identifier,provider:resource.provider,region:resource.region,
+  resource_type:resource.type,recorded_at:resource.recorded_at,source:resource.source};
+ $("#in").value="Investigate this recorded resource using read-only evidence. Explain its purpose and any uncertainties. Do not propose or execute changes. Resource record: "+JSON.stringify(evidence);
+ await send();
+}
+async function openRecordedResource(id){
+ const seq=++NAVSEQ;
+ closeDrawer();setRoute("#/resources/"+id);setTitle(tr("nav.resources"));
+ $("#view").innerHTML='<div class="page"><div class="pgw" id="pg"><p role="status">Loading resource…</p></div></div>';
+ const el=$("#pg");
+ try{const module=await import("/static/resource-inventory.js");await module.resource(el,id,{api,esc,ask:askAboutResource})}
+ catch(e){if(seq===NAVSEQ){el.innerHTML='<a href="#/resources">Back to Resource Explorer</a><p role="alert"></p>';el.querySelector("p").textContent=e.message}}
+}
+async function pLibrary(el){
+ const module=await import("/static/knowledge.js");
+ await module.library(el,{api,esc,orgId:ME.org_id});
+}
 async function pMemories(el){const m=await api("/memories");const g={pref:"Preferences",deploy:"Past deploys",note:"Notes"};
  el.innerHTML=`<h1>${esc(tr("nav.memories"))}</h1><p class="mut">What I remember about your cloud setup. You can edit or delete anything.</p><div class="card"><div class="row"><input class="f g" id="mk" placeholder="Topic (e.g. default region)"><input class="f g" id="mv" placeholder="What to remember"><button class="sm-btn p" id="ma">Add</button></div><div class="err sm" id="me"></div></div>`+
  Object.keys(g).map(k=>{const r=m.filter(x=>x.kind===k);return r.length?`<div class="sec">${g[k]}</div>`+r.map(x=>`<div class="card"><div class="row"><b class="g">${esc(x.key)}</b><button class="sm-btn" data-e="${x.id}">Edit</button><button class="sm-btn" data-d="${x.id}">Delete</button></div><div class="mut">${esc(x.value)}</div></div>`).join(""):""}).join("")||'<div class="mut">Nothing yet.</div>';
  $("#ma").onclick=async()=>{try{await api("/memories",{method:"POST",body:{kind:"note",key:$("#mk").value,value:$("#mv").value}});pMemories(el)}catch(e){$("#me").textContent=e.message}};
  el.querySelectorAll("[data-d]").forEach(b=>b.onclick=async()=>{await api("/memories/"+b.dataset.d,{method:"DELETE"});pMemories(el)});
  el.querySelectorAll("[data-e]").forEach(b=>b.onclick=async()=>{const x=m.find(y=>y.id==b.dataset.e),v=prompt("Edit",x.value);if(v){try{await api("/memories/"+x.id,{method:"PUT",body:{kind:x.kind,key:x.key,value:v}});pMemories(el)}catch(e){toast(e.message)}}})}
-async function pProjects(el){const p=await api("/projects");el.innerHTML=`<h1>${esc(tr("nav.projects"))}</h1><p class="mut">Everything I've built, grouped by project.</p>`+(p.map(x=>`<div class="card"><div class="row"><b class="g">${esc(x.name)}</b><span class="tag">${esc(LBL[x.provider])} \u2022 ${esc(x.region||"")}</span><span class="tag">${x.deployed?x.resources+" resources":"not deployed"}</span></div><div class="mut sm">${esc(x.account)} \u2022 last: ${esc(x.last_status||"-")}</div>${Object.entries(x.outputs).map(([k,v])=>`<div class="sm"><b>${esc(k)}</b> <span class="mut" style="word-break:break-all">${esc(typeof v==="string"?v:JSON.stringify(v))}</span></div>`).join("")}${x.conversation_id?`<a class="sm" style="color:var(--ac);cursor:pointer" data-c="${x.conversation_id}">Open the chat</a>`:""}</div>`).join("")||'<div class="card mut">No projects yet.</div>');
+async function openProject(id){
+ const seq=++NAVSEQ;
+ closeDrawer();setRoute("#/projects/"+id);setTitle(tr("nav.projects"));
+ $("#view").innerHTML='<div class="page"><div class="pgw" id="pg"><p role="status">Loading project…</p></div></div>';
+ const el=$("#pg");
+ try{const module=await import("/static/projects.js");await module.project(el,id,{api,esc,go})}
+ catch(e){if(seq===NAVSEQ){el.innerHTML='<a href="#/projects">Back to projects</a><p role="alert"></p>';el.querySelector("p").textContent=e.message}}
+}
+async function pFiles(el){
+ const data=await api("/files");
+ el.innerHTML=`<h1>${esc(tr("nav.files"))}</h1><p class="mut">Attachments you own in this context.</p>`+
+    (data.items.map(file=>`<article class="card"><h2>${esc(file.name)}</h2>
+      <p class="mut">${esc(file.size)} bytes · ${file.status==="blocked_secrets"?"Blocked by secret scanning":"Available"}</p>
+      ${file.conversation_id?`<a href="#/chat/${esc(file.conversation_id)}">Open conversation</a>`:""}
+    </article>`).join("")||'<p>No attachments yet. Add a file from the chat composer.</p>');
+}
+async function pProjects(el){
+ const module=await import("/static/projects.js");
+ await module.projects(el,{api,esc,go,orgId:ME.org_id});
+}
+async function pEnvironments(el){const p=await api("/projects");el.innerHTML=`<h1>${esc(tr("nav.projects"))}</h1><p class="mut">OpenTofu environments and their latest deployments.</p>`+(p.map(x=>`<div class="card"><div class="row"><b class="g">${esc(x.name)}</b><span class="tag">${esc(LBL[x.provider])} \u2022 ${esc(x.region||"")}</span><span class="tag">${x.deployed?x.resources+" resources":"not deployed"}</span></div><div class="mut sm">${esc(x.account)} \u2022 last: ${esc(x.last_status||"-")}</div>${Object.entries(x.outputs).map(([k,v])=>`<div class="sm"><b>${esc(k)}</b> <span class="mut" style="word-break:break-all">${esc(typeof v==="string"?v:JSON.stringify(v))}</span></div>`).join("")}${x.conversation_id?`<a class="sm" style="color:var(--ac);cursor:pointer" data-c="${x.conversation_id}">Open the chat</a>`:""}</div>`).join("")||'<div class="card mut">No projects yet.</div>');
  el.querySelectorAll("[data-c]").forEach(a=>a.onclick=()=>openChat(+a.dataset.c))}
 async function pExplore(el){await templates();el.innerHTML=`<h1>${esc(tr("nav.explore"))}</h1><p class="mut">Start from an idea.</p>`+TPL.map(t=>`<div class="card"><div class="row"><div class="g"><b>${esc(t.title)}</b><div class="mut sm">${esc(t.subtitle)}</div></div><button class="sm-btn p" data-t="${t.id}">Start</button></div></div>`).join("");
  el.querySelectorAll("[data-t]").forEach(b=>b.onclick=async()=>{await newChat();$("#in").value=TPL.find(t=>t.id==b.dataset.t).prompt;send()});if(!TPL.length)el.insertAdjacentHTML("beforeend",`<div class="card mut">${esc(tr("explore.empty"))}</div>`)}
@@ -1233,18 +1048,8 @@ async function pAccounts(el){const as=await api("/accounts");const mine=a=>a.own
  el.querySelectorAll("[data-df]").forEach(b=>b.onclick=async()=>{try{if(!CONV)await newChat(true);await api("/chats/"+CONV.id+"/context",{method:"PUT",body:{account_id:+b.dataset.df,make_default:true}});toast("Saved as your default");refreshCtx()}catch(e){toast(e.message)}});
  el.querySelectorAll("[data-s]").forEach(c=>c.onchange=()=>api(`/accounts/${c.dataset.s}/share`,{method:"PUT",body:{shared:c.checked}}).catch(e=>{toast(e.message);c.checked=!c.checked}));
  el.querySelectorAll("[data-r]").forEach(b=>b.onclick=async()=>{if(confirm("Revoke this account? Stored credentials are deleted.")){await api("/accounts/"+b.dataset.r,{method:"DELETE"}).catch(e=>toast(e.message));pAccounts(el);refreshCtx()}});
- if(ME.role!=="admin")return el.insertAdjacentHTML("beforeend",'<p class="mut sm">Only admins can connect new accounts.</p>');
- el.insertAdjacentHTML("beforeend",`<div class="card"><h3 style="margin-top:0">Connect a cloud account</h3><p class="mut sm">Use a dedicated least-privilege identity. Keys are encrypted and never shown again.</p>
- <select class="f" id="pv"><option value="aws">AWS</option><option value="azure">Azure</option><option value="gcp">Google Cloud</option></select><input class="f" id="an" placeholder="Name (e.g. AWS prod)">
- <div id="f-aws"><input class="f" id="ar" value="us-east-1" placeholder="Default region"><input class="f" id="ak" placeholder="Access key ID" autocomplete="off"><input class="f" id="as" type="password" placeholder="Secret access key" autocomplete="off"><input class="f" id="at" type="password" placeholder="Session token (optional)" autocomplete="off"></div>
- <div id="f-azure" class="hide"><input class="f" id="zt" placeholder="Tenant ID"><input class="f" id="zc" placeholder="Client (app) ID"><input class="f" id="zs" type="password" placeholder="Client secret" autocomplete="off"><input class="f" id="zb" placeholder="Subscription ID"></div>
- <div id="f-gcp" class="hide"><textarea class="f" id="gj" rows="5" placeholder="Paste service account JSON key" autocomplete="off"></textarea></div>
- <label class="sm"><input type="checkbox" id="sh"> Share with my organization</label><div class="err sm" id="ce"></div><button class="sm-btn p" id="cn" style="margin-top:8px">Validate and connect</button></div>`);
- const sw=()=>["aws","azure","gcp"].forEach(k=>$("#f-"+k).classList.toggle("hide",$("#pv").value!==k));$("#pv").onchange=sw;
- $("#cn").onclick=async()=>{try{$("#ce").textContent="";const v=$("#pv").value,body={provider:v,name:$("#an").value,shared:$("#sh").checked};
-  if(v==="aws")Object.assign(body,{region:$("#ar").value,access_key_id:$("#ak").value,secret_access_key:$("#as").value,session_token:$("#at").value});
-  if(v==="azure")Object.assign(body,{tenant_id:$("#zt").value,client_id:$("#zc").value,client_secret:$("#zs").value,subscription_id:$("#zb").value});
-  if(v==="gcp")body.service_account_json=$("#gj").value;await api("/accounts",{method:"POST",body});hyb().then(H=>H.event("account_connected"));await refreshCtx();pAccounts(el)}catch(e){$("#ce").textContent=e.message}}}
+ el.insertAdjacentHTML("beforeend",'<p><a href="/static/console.html#/clouds">Open guided cloud connections</a></p>');
+}
 async function pChannels(el){const c=await api("/channels");const n={telegram:"Telegram",slack:"Slack (DMs only)",whatsapp:"WhatsApp"};
  el.innerHTML=`<h1>${esc(tr("nav.integrations"))}</h1><p class="mut">Talk to Dora from WhatsApp, Telegram or Slack. They use the same account, region and approvals as the website.</p>
  <div class="card">${Object.keys(n).map(k=>`<div class="row"><b class="g">${n[k]}</b><span class="tag">${c.configured[k]?"enabled":"not set up on this server"}</span></div>`).join("")}
@@ -1254,12 +1059,16 @@ async function pChannels(el){const c=await api("/channels");const n={telegram:"T
  $("#lc").onclick=async()=>{try{const d=await api("/channels/link-code",{method:"POST"});$("#lco").innerHTML=`Send this to the bot within ${d.expires_minutes} minutes (one-time):<pre id="lk">link ${esc(d.code)}</pre><button class="sm-btn" id="lcp">Copy</button> ${c.telegram_bot?`<a style="color:var(--ac)" href="https://t.me/${esc(c.telegram_bot)}?start=${esc(d.code)}" target="_blank" rel="noopener">Open Telegram bot</a>`:""}`;$("#lcp").onclick=()=>navigator.clipboard.writeText("link "+d.code).then(()=>toast("Copied"))}catch(e){toast(e.message)}};
  el.querySelectorAll("[data-u]").forEach(b=>b.onclick=async()=>{await api("/channels/links/"+b.dataset.u,{method:"DELETE"}).catch(e=>toast(e.message));pChannels(el)});
  const ca=$("#ca");if(ca)ca.onchange=()=>api("/channels/settings",{method:"PUT",body:{chat_approvals:ca.checked}}).catch(e=>{toast(e.message);ca.checked=!ca.checked})}
+async function pOperations(el){
+ const module=await import("/static/operations.js");
+ await module.operations(el,{api,esc,orgId:ME.org_id});
+}
 async function pPlans(el){const ps=await api("/plans");el.innerHTML=`<h1>${esc(tr("nav.plans"))}</h1>`+(ps.map(p=>`<div class="card"><div class="row"><b class="g">#${p.id} ${esc(p.title)}</b><span class="tag">${esc(p.status)}</span></div><div class="mut sm">${esc(LBL[p.provider]||"")} ${esc(p.region||"")} \u2022 ${ago(p.created)}</div>${p.conversation_id?`<a class="sm" style="color:var(--ac);cursor:pointer" data-c="${p.conversation_id}">Open the chat</a>`:""}</div>`).join("")||'<div class="card mut">No plans yet.</div>');
  el.querySelectorAll("[data-c]").forEach(a=>a.onclick=()=>openChat(+a.dataset.c))}
 async function pAudit(el){const a=await api("/audit");el.innerHTML=`<h1>${esc(tr("nav.activity"))}</h1>`+a.map(x=>`<div class="card mut sm">${esc(x.ts)} \u2022 <b>${esc(x.event)}</b> \u2022 user ${esc(x.user_id)}<pre>${esc(JSON.stringify(x.detail))}</pre></div>`).join("")}
 
 // Developer and judge view: where inference actually ran, App Check, model names, snapshot states and latency.
-async function pDiag(el){const H=await hyb();let cfg={};try{cfg=await api("/hybrid/config")}catch{}
+async function pDiag(el){await api("/internal/diagnostics");const H=await hyb();let cfg={};try{cfg=await api("/hybrid/config")}catch{}
  const latRows=L=>{const f=st=>st?`${st.last??"-"} / ${st.median} / ${st.p95} (n=${st.n})`:"no samples";const out=[];
   const add=(label,st)=>out.push(`<tr><td>${esc(label)}</td><td><code>${esc(f(st))}</code></td></tr>`);
   add("UI: send to first visible text",L.ui.first_visible_ms);add("UI: send to finished reply",L.ui.done_ms);
@@ -1268,12 +1077,12 @@ async function pDiag(el){const H=await hyb();let cfg={};try{cfg=await api("/hybr
   add("Nano: availability check",L.nano.availability_ms);add("Nano: time to first chunk",L.nano.first_chunk_ms);add("Nano: total answer",L.nano.total_ms);
   add("Summary on device",L.summary.on_device_ms);add("Summary in cloud",L.summary.in_cloud_ms);return out.join("")};
  const draw=()=>{const d=H.diagnostics();const ac=d.appCheck;const row=(k,v)=>`<tr><td>${esc(k)}</td><td><code>${esc(v==null?"-":typeof v==="object"?JSON.stringify(v):String(v))}</code></td></tr>`;
-  el.innerHTML=`<h1>${esc(tr("nav.diagnostics"))}</h1><p class="mut">Technical details for developers and judges. Nothing here is shown in normal chat.</p>
+  el.innerHTML=`<h1>${esc(tr("nav.diagnostics"))}</h1><p class="mut">Runtime and connectivity details for Dora operators.</p>
   <div class="card"><h3 style="margin-top:0">Inference routing</h3><table class="kv sm">
   ${row("Online chat","Firebase AI Logic, InferenceMode.ONLY_IN_CLOUD, streamed, function calling")}
   ${row("Fast cloud model",d.models&&d.models.fast)}${row("Capable cloud model (build requests, attachments)",d.models&&d.models.deep)}
   ${row("Offline answers","Firebase AI Logic, InferenceMode.ONLY_ON_DEVICE (Gemini Nano), single turn, JSON schema")}
-  ${row("Chat summaries","Firebase AI Logic, InferenceMode.PREFER_ON_DEVICE (on-device when installed, else cloud)")}
+  ${row("Chat summaries","Firebase AI Logic, cloud model")}
   ${row("Firebase JS SDK",d.sdk)}${row("Firebase AI ready",d.aiReady)}${row("Firebase AI error",d.aiError)}${row("Allowed cloud model IDs",(d.models&&d.models.allowed||[]).join(", "))}
   ${row("Firebase project",cfg.firebase&&cfg.firebase.projectId)}</table>
   <div class="row" style="margin-top:10px;gap:8px;flex-wrap:wrap"><button class="sm-btn p" data-t="cloud">Test cloud model</button><button class="sm-btn p" data-t="cloud_stream">Test cloud streaming</button><button class="sm-btn p" data-t="device">Test on-device model</button><button class="sm-btn p" data-t="hybrid">Test hybrid routing</button></div><pre id="dgo" class="sm" style="white-space:pre-wrap;margin:10px 0 0"></pre></div>
@@ -1296,19 +1105,41 @@ async function pDiag(el){const H=await hyb();let cfg={};try{cfg=await api("/hybr
   const lg=$("#dglang");if(lg)lg.onclick=async()=>{lg.disabled=true;await H.deviceLanguages().catch(()=>{});draw()}};
  draw()}
 
-const PAGE_FNS={projects:pProjects,library:pLibrary,memories:pMemories,explore:pExplore,plans:pPlans,settings:pSettings,
+async function pNotifications(el){
+ const result=await api("/notifications");
+ el.innerHTML=`<h1>Notifications</h1>${result.items.length?"":"<p>No notifications yet.</p>"}`+
+  (result.unread?'<button type="button" class="sm-btn" data-read-all>Mark all as read</button>':"")+
+  result.items.map(n=>`<article class="card"><h2>${esc(n.title)}</h2><p>${esc(n.body)}</p><p class="mut sm">${esc(n.created?new Date(n.created).toLocaleString():"")}</p>${n.read?"":`<button type="button" class="sm-btn" data-read="${esc(n.id)}">Mark as read</button>`}</article>`).join("");
+ el.querySelectorAll("[data-read-all],[data-read]").forEach(button=>button.onclick=async()=>{
+  button.disabled=true;
+  try{await api(button.hasAttribute("data-read-all")?"/notifications/read-all":`/notifications/${encodeURIComponent(button.dataset.read)}/read`,{method:"POST"});if(el.isConnected)await pNotifications(el)}
+  catch(e){button.disabled=false;toast(e.message)}
+ });
+}
+const PAGE_FNS={notifications:pNotifications,projects:pProjects,environments:pEnvironments,files:pFiles,resources:pResources,operations:pOperations,library:pLibrary,memories:pMemories,explore:pExplore,plans:pPlans,settings:pSettings,
  "settings/accounts":pAccounts,"settings/integrations":pChannels,"settings/appearance":pAppearance,"settings/snapshots":pSnapshots,
  "settings/diagnostics":pDiag,"settings/activity":pAudit};
 
 /* ---------- start ---------- */
 // Google/GitHub return here: #token=<session> on success, #auth_error=<fixed code> on failure. The fragment is never
 // sent to a server and is removed from the address bar (and history) at once. Unknown codes get a generic message.
-const OAUTH_ERRS=["oauth_unavailable","oauth_cancelled","oauth_state","oauth_expired","oauth_unverified","oauth_failed"];
+const OAUTH_ERRS=["oauth_unavailable","oauth_cancelled","oauth_state","oauth_expired","oauth_unverified","oauth_link_verification_required","oauth_failed"];
 (function(){const h=location.hash,q=new URLSearchParams(h.slice(1));
+ const reset=h.match(/^#\/reset=([A-Za-z0-9_-]{32,80})$/);
+ if(reset){
+  recoveryToken=reset[1];history.replaceState(null,"",location.pathname);
+  $("#login").classList.remove("hide");recoveryScreen("reset");return;
+ }
  if(q.get("token")){T=q.get("token");localStorage.t=T;history.replaceState(null,"",location.pathname)}
  else if(q.has("auth_error")||h.startsWith("#error=")){history.replaceState(null,"",location.pathname);const c=q.get("auth_error");window._e=OAUTH_ERRS.includes(c)?c:"oauth_failed"}
  if(window._e){loginInit().then(()=>i18nReady()).then(()=>lerr(tr("auth."+window._e)))}
  else if(T)boot();
- else if(sessionStorage.dora_auth_notice)loginInit();
+ else if(sessionStorage.dora_auth_notice || h==="#sign-in" || h==="#get-started" || /^#\/(invite|verify)=/.test(h) ||
+         /^#\/(chat(?:\/\d+)?|(?:projects|resources)\/\d+)$/.test(h) ||
+         (h.startsWith("#/") && (Object.hasOwn(PAGE_FNS,h.slice(2)) || Object.hasOwn(ALIAS,h)))){
+  loginInit();
+  if(h==="#get-started")showEmail(true);
+  else if(/^#\/(invite|verify)=/.test(h))showEmail(false);
+ }
  else showLanding()})();
 </script></body></html>

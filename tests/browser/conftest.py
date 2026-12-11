@@ -63,6 +63,7 @@ def server():
            "JWT_SECRET": "b" * 48,
            "FERNET_KEY": "MDEyMzQ1Njc4OTAxMjM0NTY3ODkwMTIzNDU2Nzg5MDE=",
            "S3_BUCKET": "", "S3_ENDPOINT_URL": "",
+           "DORA_GRAPH_ROOT": "",
            "APPCHECK_ENFORCEMENT": "unenforced",
            "APPCHECK_RECAPTCHA_ENTERPRISE_KEY": "", "APPCHECK_RECAPTCHA_V3_KEY": "",
            "FIREBASE_CLOUD_MODEL": "", "FIREBASE_CLOUD_MODEL_DEEP": "",
@@ -157,7 +158,10 @@ NANO_FAKE = """
   const cfg = %s;
   const rec = { availability: [], create: [], prompts: [] };
   window.__nano = rec;
-  if (cfg === null) return;               // Prompt API absent (e.g. Android, Firefox)
+  if (cfg === null) {
+    Object.defineProperty(window, "LanguageModel", { value: undefined, configurable: true });
+    return;
+  }
   const langOf = (o) => ((o && o.expectedOutputs && o.expectedOutputs[0] && o.expectedOutputs[0].languages) || ["en"])[0];
   const supported = ["en", "es", "ja", "de", "fr"];
   const check = (o) => {

@@ -25,6 +25,8 @@ Usage:
   # local testing against a backend on this machine (never for a real deploy):
   python scripts/build_hosting.py --api-origin http://localhost:8000 --allow-localhost
 """
+from __future__ import annotations
+
 import argparse
 import hashlib
 import json
@@ -46,6 +48,7 @@ CACHE_RE = re.compile(r'const CACHE = "dora-shell-v4[^"]*";')
 FORBIDDEN = re.compile(r"(^|/)(\.env.*|.*\.env|.*\.pem|.*\.key|.*\.p12|.*\.db|.*\.sqlite3?|.*\.py|.*\.pyc|.*\.tf|"
                        r".*\.tfstate.*|.*\.tfvars|__pycache__|\.git.*|\.DS_Store)$")
 HOST_RE = re.compile(r"^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$")
+ORIGIN_RE = re.compile(r"https?://[A-Za-z0-9.-]+(?::[0-9]+)?")
 
 
 class BuildError(Exception):
@@ -57,17 +60,23 @@ def check_origin(origin: str, allow_localhost: bool) -> str:
     if not origin:
         raise BuildError("An API origin is required (--api-origin or DORA_API_ORIGIN): the HTTPS address of the "
                          "existing Dora backend, e.g. https://api.your-domain.example")
+    if not ORIGIN_RE.fullmatch(origin):
+        raise BuildError("API origin must be an https://host[:port] origin with no credentials, path, query or fragment")
     u = urlsplit(origin)
-    if u.path not in ("", "/") or u.query or u.fragment or u.username or u.password:
-        raise BuildError(f"API origin must be scheme://host[:port] only, got {origin!r}")
+    try:
+        port = u.port
+    except ValueError:
+        raise BuildError("API origin port must be between 1 and 65535") from None
+    if port == 0:
+        raise BuildError("API origin port must be between 1 and 65535")
     local = u.hostname in ("localhost", "127.0.0.1")
     if not u.hostname or not HOST_RE.match(u.hostname):
-        raise BuildError(f"API origin must be a single exact host (no wildcards), got {origin!r}")
+        raise BuildError("API origin must be a single exact host with no wildcards")
     if u.scheme == "https":
         return origin
     if u.scheme == "http" and local and allow_localhost:
         return origin
-    raise BuildError(f"API origin must use https:// (an HTTPS page cannot call an http:// API): {origin!r}")
+    raise BuildError("API origin must use https:// (an HTTPS page cannot call an http:// API)")
 
 
 def release_id() -> str:
@@ -85,29 +94,32 @@ def build(api_origin: str, out: pathlib.Path = OUT, release: str | None = None, 
     for f in ROOT_FILES:
         if not (SRC / f).is_file():
             raise BuildError(f"missing {SRC / f}")
+    assets = []
+    for p in sorted(SRC.rglob("*")):
+        rel = p.relative_to(SRC).as_posix()
+        if p.is_symlink() or FORBIDDEN.search(rel):
+            raise BuildError(f"refusing to publish non-public file app/static/{rel}")
+        if p.is_file() and rel not in ROOT_FILES:
+            assets.append((p, rel))
+
     if out.exists():
         shutil.rmtree(out)
     (out / "static").mkdir(parents=True)
 
     copied = []
-    for p in sorted(SRC.rglob("*")):
-        rel = p.relative_to(SRC).as_posix()
-        if p.is_dir() or rel in ROOT_FILES:
-            continue
-        if FORBIDDEN.search(rel):
-            raise BuildError(f"refusing to publish non-public file app/static/{rel}")
+    for p, rel in assets:
         dst = out / "static" / rel
         dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(p, dst)
         copied.append("static/" + rel)
 
-    html = (SRC / "index.html").read_text(encoding="utf-8")
-    if len(META_RE.findall(html)) != 1:
-        raise BuildError('index.html must contain exactly one <meta name="dora-api" content="">')
-    html = META_RE.sub(f'<meta name="dora-api" content="{api_origin}">', html)
-    # Let the browser open the TLS connection to the API while the page is still loading.
-    html = html.replace('<meta name="dora-api"', f'<link rel="preconnect" href="{api_origin}">\n<meta name="dora-api"', 1)
-    (out / "index.html").write_text(html, encoding="utf-8")
+    for name, target in (("index.html", out / "index.html"), ("console.html", out / "static" / "console.html")):
+        html = (SRC / name).read_text(encoding="utf-8")
+        if len(META_RE.findall(html)) != 1:
+            raise BuildError(f'{name} must contain exactly one <meta name="dora-api" content="">')
+        html = META_RE.sub(f'<meta name="dora-api" content="{api_origin}">', html)
+        html = html.replace('<meta name="dora-api"', f'<link rel="preconnect" href="{api_origin}">\n<meta name="dora-api"', 1)
+        target.write_text(html, encoding="utf-8")
 
     sw = (SRC / "sw.js").read_text(encoding="utf-8")
     if len(CACHE_RE.findall(sw)) != 1:

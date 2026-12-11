@@ -8,7 +8,8 @@ Flow
   3. The provider redirects to       {PUBLIC_URL}/api/auth/{provider}/callback   (register exactly this URL)
   4. We check state + cookie, exchange the code server-side (client secret never reaches the browser), read the
      identity from the provider over TLS, require a verified email, then find or create the Dora user.
-  5. We redirect to                   {FRONTEND_URL}/#token=<session JWT>
+  5. We redirect to                   {FRONTEND_URL}/#token=<session JWT>, or a configured frontend origin
+     selected at the start of the flow and included in the signed state.
      The token travels in the URL fragment, which browsers never send to any server; the app removes it from the
      address bar immediately. Errors redirect to {FRONTEND_URL}/#auth_error=<code> with a fixed code only.
 
@@ -68,15 +69,19 @@ def redirect_uri(provider: str) -> str:
     return f"{settings.public_url}/api/auth/{provider}/callback"
 
 
-def _front(fragment: str) -> RedirectResponse:
-    r = RedirectResponse(f"{settings.frontend_url}/#{fragment}", status_code=303)
+def _frontend_origin(requested: str = "") -> str:
+    return requested if requested in settings.allowed_origins() else settings.frontend_url
+
+
+def _front(fragment: str, origin: str = "") -> RedirectResponse:
+    r = RedirectResponse(f"{_frontend_origin(origin)}/#{fragment}", status_code=303)
     r.headers["Cache-Control"] = "no-store"
     r.headers["Referrer-Policy"] = "no-referrer"
     return r
 
 
-def _fail(code: str) -> RedirectResponse:
-    r = _front(urlencode({"auth_error": code}))
+def _fail(code: str, origin: str = "") -> RedirectResponse:
+    r = _front(urlencode({"auth_error": code}), origin)
     r.delete_cookie(_COOKIE, path="/api/auth")
     return r
 
@@ -93,13 +98,14 @@ def providers():
 
 
 @router.get("/{provider}/start")
-def start(provider: str):
+def start(provider: str, return_origin: str = ""):
     if provider not in PROVIDERS or not _cfg(provider):
-        return _fail(ERR_UNAVAILABLE)
+        return _fail(ERR_UNAVAILABLE, return_origin)
     cid, _ = _cfg(provider)
     nonce = secrets.token_urlsafe(16)
     verifier, challenge = _pkce()
-    state = jwt.encode({"typ": "oauth_state", "p": provider, "n": nonce, "exp": int(time.time()) + _STATE_TTL},
+    state = jwt.encode({"typ": "oauth_state", "p": provider, "n": nonce, "origin": _frontend_origin(return_origin),
+                        "exp": int(time.time()) + _STATE_TTL},
                        settings.jwt_secret, algorithm="HS256")
     if provider == "google":
         url = "https://accounts.google.com/o/oauth2/v2/auth?" + urlencode({
@@ -211,6 +217,8 @@ def find_or_create_user(db: Session, provider: str, email: str, name: str) -> mo
         db.add(models.Membership(user_id=u.id, org_id=org.id, role="owner"))
         models.audit(db, org.id, u.id, "org.created", via=provider)
     else:
+        if not u.email_verified:
+            raise OAuthError("oauth_link_verification_required", "existing Dora email is unverified")
         if name and not u.name:
             u.name = name
         if u.auth_provider != provider:
@@ -225,30 +233,32 @@ def callback(provider: str, request: Request, code: str = "", state: str = "", e
              db: Session = Depends(get_db)):
     if provider not in PROVIDERS or not _cfg(provider):
         return _fail(ERR_UNAVAILABLE)
-    if error:  # e.g. access_denied when the user cancels on the consent screen
-        log.info("oauth.%s provider_error=%s", provider, error[:60])
-        return _fail(ERR_CANCELLED if error == "access_denied" else ERR_FAILED)
+    origin = ""
+    provider_failure = ERR_CANCELLED if error == "access_denied" else ERR_FAILED
     try:
         cookie = request.cookies.get(_COOKIE) or ""
         nonce, _, verifier = cookie.partition(".")
         try:
-            st = jwt.decode(state, settings.jwt_secret, algorithms=["HS256"])
+            st = jwt.decode(state, settings.jwt_secret, algorithms=["HS256"], options={"require": ["exp"]})
         except jwt.PyJWTError:
             raise OAuthError(ERR_STATE, "state invalid or expired")
         if st.get("typ") != "oauth_state" or st.get("p") != provider or not nonce \
                 or not secrets.compare_digest(str(st.get("n", "")), nonce):
             raise OAuthError(ERR_STATE, "state/cookie mismatch")
+        origin = st.get("origin", "")
+        if error:  # The provider may return access_denied when a user cancels.
+            return _fail(provider_failure, origin)
         if not code:
             raise OAuthError(ERR_FAILED, "no code")
         email, name, _sub = (google_identity if provider == "google" else github_identity)(code, verifier)
         u = find_or_create_user(db, provider, email, name)
     except OAuthError as e:
         log.warning("oauth.%s failed code=%s detail=%s", provider, e.code, e)
-        return _fail(e.code)
+        return _fail(provider_failure if error else e.code, origin)
     except Exception:  # database outage, unexpected provider payload: log it, show the user a clean message
         db.rollback()
         log.exception("oauth.%s unexpected failure", provider)
-        return _fail(ERR_FAILED)
-    r = _front(urlencode({"token": create_token(u.id)}))
+        return _fail(ERR_FAILED, origin)
+    r = _front(urlencode({"token": create_token(u.id)}), origin)
     r.delete_cookie(_COOKIE, path="/api/auth")
     return r

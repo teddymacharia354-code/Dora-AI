@@ -16,7 +16,7 @@ def can_use(user, acct, workspace_id=None) -> bool:
         return False  # connecting, needs attention, disconnected, revoked or error connections are never used
     if (acct.scope or {}).get("group_only"):
         return False  # an organization connection is a group; its per-account entries are the usable accounts
-    if not in_workspace(acct, workspace_id):
+    if workspace_id is not None and not in_workspace(acct, workspace_id):
         return False  # a workspace-scoped account is never used outside its workspace
     return bool(acct.shared or acct.owner_user_id is None or acct.owner_user_id == user.id)
 
@@ -24,13 +24,19 @@ def can_use(user, acct, workspace_id=None) -> bool:
 def in_workspace(acct, workspace_id) -> bool:
     """A workspace-scoped account may only be used from that workspace; organization-wide accounts fit anywhere."""
     if workspace_id is None:
-        return True
+        return getattr(acct, "workspace_id", None) is None
     return getattr(acct, "workspace_id", None) in (None, int(workspace_id))
 
 
 def usable_accounts(db, user, workspace_id=None) -> list:
     rows = db.query(models.CloudAccount).filter_by(org_id=user.org_id, status="active").order_by(models.CloudAccount.id).all()
     return [a for a in rows if can_use(user, a, workspace_id)]
+
+
+def scoped_accounts(db, user, workspace_id):
+    """Accounts usable by a conversation in its exact workspace context."""
+    return [account for account in usable_accounts(db, user, workspace_id)
+            if in_workspace(account, workspace_id)]
 
 
 def get_account(db, user, account_id):
@@ -53,9 +59,11 @@ def resolve(db, user, conv) -> dict:
             return {"account": None, "region": None, "source": "workspace_mismatch"}
         acct, source = candidate, "chat"
     if acct is None and user.default_account_id:
-        acct, source = get_account(db, user, user.default_account_id), "default"
+        candidate = get_account(db, user, user.default_account_id)
+        if candidate is not None and in_workspace(candidate, ws_id):
+            acct, source = candidate, "default"
     if acct is None:
-        acc = usable_accounts(db, user, ws_id)
+        acc = scoped_accounts(db, user, ws_id)
         if len(acc) == 1:
             acct, source = acc[0], "only-account"
     if acct is None:
@@ -80,7 +88,7 @@ def describe(b: dict) -> dict:
 
 def find_account(db, user, *, account_id=None, name=None, provider=None, workspace_id=None):
     """Pick an account the user may use. Raises BindingError with a plain message (never leaks other users' accounts)."""
-    acc = usable_accounts(db, user, workspace_id)
+    acc = scoped_accounts(db, user, workspace_id)
     if account_id:
         a = next((x for x in acc if x.id == int(account_id)), None)
         if not a:

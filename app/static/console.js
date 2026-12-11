@@ -6,6 +6,7 @@ const API = (document.querySelector('meta[name="dora-api"]')?.content || "").tri
 const LBL = { aws: "AWS", gcp: "Google Cloud", azure: "Azure" };
 const STATE = { me: null, contexts: [], active: null, worlds: [], cards: [], notices: [] };
 let TOKEN = localStorage.t || "";
+const INFRASTRUCTURE_ROUTE = "#/infrastructure";
 
 const ta = document.createElement("a");
 
@@ -19,6 +20,11 @@ function toast(msg, ms = 3800) {
 
 function errText(e) {
   return e && e.message ? e.message : "Something went wrong.";
+}
+
+function signInForConsole() {
+  sessionStorage.setItem("dora_console_return", location.hash || (location.pathname === "/infrastructure" ? INFRASTRUCTURE_ROUTE : ""));
+  location.replace("/#sign-in");
 }
 
 async function api(path, opts = {}) {
@@ -35,7 +41,8 @@ async function api(path, opts = {}) {
   const data = await r.json().catch(() => ({}));
   if (r.status === 401 && TOKEN) {
     localStorage.removeItem("t");
-    location.replace("/");
+    sessionStorage.dora_auth_notice = "session_expired";
+    signInForConsole();
     return new Promise(() => {});
   }
   if (!r.ok) {
@@ -91,7 +98,7 @@ $("#themeb").onclick = () => {
 
 /* ---------------------------------------------------------------- boot */
 async function boot() {
-  if (!TOKEN) { location.replace("/"); return; }
+  if (!TOKEN) { signInForConsole(); return; }
   try {
     STATE.me = await api("/me");
   } catch (e) {
@@ -107,7 +114,8 @@ async function boot() {
   refreshWorlds();
   renderNav();
   window.addEventListener("hashchange", route);
-  if (!location.hash) location.hash = STATE.me.onboarding_step && STATE.me.onboarding_step !== "ready" ? "#/start" : "#/org";
+  if (!location.hash) history.replaceState(null, "", location.pathname === "/infrastructure" ? INFRASTRUCTURE_ROUTE :
+    STATE.me.onboarding_step && STATE.me.onboarding_step !== "ready" ? "#/start" : "#/org");
   await route();
 }
 
@@ -143,7 +151,7 @@ function renderWorldBar() {
 const PERSONAL_NAV = [
   ["chats", "#/chats", "Cloud chats"],
   ["automation", "#/automation", "Automation"],
-  ["infrastructure", "#/infrastructure", "Infrastructure"],
+  ["infrastructure", INFRASTRUCTURE_ROUTE, "Infrastructure Intelligence"],
   ["clouds", "#/clouds", "Connected clouds"],
   ["integrations", "#/integrations", "Integrations"],
   ["files", "#/files", "Files"],
@@ -157,7 +165,7 @@ const ORG_NAV = [
   ["teams", "#/teams", "Teams"],
   ["workspaces", "#/workspaces", "Workspaces"],
   ["automation", "#/automation", "Automation"],
-  ["infrastructure", "#/infrastructure", "Infrastructure"],
+  ["infrastructure", INFRASTRUCTURE_ROUTE, "Infrastructure Intelligence"],
   ["clouds", "#/clouds", "Connected clouds"],
   ["policies", "#/policies", "Policies"],
   ["billing", "#/billing", "Billing"],
@@ -581,8 +589,9 @@ async function pageOverview() {
 async function pageMembers() {
   setTitle("Members");
   const [d, org] = await Promise.all([api("/orgs/" + orgId() + "/members"), api("/orgs/" + orgId())]);
-  const canManage = ["owner", "admin"].includes(org.role);
-  $("#cxview").innerHTML = `<div class="wrap"><h1>Members</h1><p class="lead">Roles are enforced by the backend, not by hiding buttons.</p>
+  const canManage = d.can_manage;
+  const canTransfer = !org.is_personal && org.owner_user_id === STATE.me.id;
+  $("#cxview").innerHTML = `<div class="wrap"><h1>Members</h1><p class="lead">Manage organization membership and access.</p>
     ${canManage ? `<div class="card tight"><h3>Invite a member</h3><div class="row"><input class="f" id="ie" placeholder="name@company.com" style="flex:2">
       <select class="f" id="ir" style="flex:1"><option value="developer">Developer</option><option value="admin">Admin</option><option value="viewer">Viewer</option></select>
       <button class="btn p" id="inv">Send invitation</button></div><div class="sm mut" id="imsg"></div></div>` : ""}
@@ -590,13 +599,35 @@ async function pageMembers() {
       ${d.members.map((m) => `<tr><td><b>${esc(m.name || m.email.split("@")[0])}</b><div class="sm mut">${esc(m.email)}</div></td>
         <td>${canManage && !m.is_owner && m.user_id !== STATE.me.id ? `<select class="f" data-role="${m.user_id}" style="height:32px">
             ${["admin", "developer", "viewer"].map((r) => `<option value="${r}" ${m.role === r ? "selected" : ""}>${r}</option>`).join("")}</select>` : `<span class="tag ${m.is_owner ? "ac" : ""}">${esc(m.role)}</span>`}</td>
-        <td class="mut">${ago(m.joined)}</td><td>${canManage && !m.is_owner && m.user_id !== STATE.me.id ? `<button class="btn sm2 danger" data-rm="${m.user_id}">Remove</button>` : ""}</td></tr>`).join("")}</tbody></table>
-    <h2>Pending invitations</h2>${d.pending.length ? `<table class="t"><thead><tr><th>Email</th><th>Role</th><th>Expires</th><th></th></tr></thead><tbody>
+        <td class="mut">${ago(m.joined)}</td><td>${canManage && !m.is_owner && m.user_id !== STATE.me.id ? `<button class="btn sm2" data-perms="${m.user_id}">Permissions</button>
+        <button class="btn sm2 danger" data-rm="${m.user_id}">Remove</button>` : ""}
+        ${canTransfer && m.role === "admin" && m.email_verified ? `<button class="btn sm2" data-owner="${m.user_id}">Transfer ownership</button>` : ""}</td></tr>`).join("")}</tbody></table>
+    <section id="member-permissions" class="card hide" aria-live="polite"></section>
+    ${canManage ? `<h2>Pending invitations</h2>${d.pending.length ? `<table class="t"><thead><tr><th>Email</th><th>Role</th><th>Expires</th><th></th></tr></thead><tbody>
       ${d.pending.map((i) => `<tr><td>${esc(i.email)}</td><td>${esc(i.role)}</td><td class="mut">${esc(i.expires ? new Date(i.expires).toLocaleDateString() : "")}</td>
         <td><button class="btn sm2" data-resend="${i.id}">Resend</button> <button class="btn sm2 danger" data-rev="${i.id}">Revoke</button></td></tr>`).join("")}</tbody></table>` :
-      `<div class="empty3"><b>No pending invitations</b>${canManage ? "Invite someone above." : "Nothing is waiting for a response."}</div>`}
+      `<div class="empty3"><b>No pending invitations</b>Invite someone above.</div>`}` : ""}
     ${org.role !== "owner" ? `<div style="margin-top:18px"><button class="btn danger" id="leave">Leave organization</button></div>` : ""}</div>`;
   const inv = $("#inv");
+  $$("[data-perms]").forEach((b) => (b.onclick = async () => {
+    const panel = $("#member-permissions");
+    panel.classList.remove("hide");
+    panel.textContent = "Loading permissions…";
+    try {
+      const r = await api(`/orgs/${org.id}/effective?user_id=${b.dataset.perms}`);
+      const member = d.members.find((m) => m.user_id === Number(b.dataset.perms));
+      panel.innerHTML = `<h2>${esc(member.name || member.email)}</h2><p>Organization permissions · ${esc(r.role)}</p>
+        <ul>${r.permissions.map((permission) => `<li>${esc(permission.replaceAll("_", " "))}</li>`).join("")}</ul>`;
+    } catch (e) { panel.textContent = errText(e); }
+  }));
+  $$("[data-owner]").forEach((b) => (b.onclick = async () => {
+    if (!confirm("Transfer ownership to this administrator? You will become an administrator.")) return;
+    b.disabled = true;
+    try {
+      await api(`/orgs/${org.id}/ownership`, { method: "POST", body: { user_id: Number(b.dataset.owner) } });
+      location.reload();
+    } catch (e) { toast(errText(e)); b.disabled = false; }
+  }));
   if (inv) inv.onclick = async () => {
     try {
       const r = await api("/orgs/" + orgId() + "/invitations", { method: "POST", body: { email: $("#ie").value, role: $("#ir").value } });
@@ -634,18 +665,29 @@ async function pageMembers() {
 async function pageTeams() {
   setTitle("Teams");
   const [d, m] = await Promise.all([api("/orgs/" + orgId() + "/teams"), api("/orgs/" + orgId() + "/members")]);
-  const canManage = ["owner", "admin"].includes(m.role);
+  const canManage = d.can_manage;
   $("#cxview").innerHTML = `<div class="wrap"><h1>Teams</h1><p class="lead">Teams group members so access is easier to manage.</p>
     ${canManage ? `<div class="card tight"><div class="row"><input class="f" id="tn" placeholder="Team name (e.g. Infrastructure)" style="flex:1">
       <input class="f" id="td" placeholder="Description (optional)" style="flex:2"><button class="btn p" id="tadd">Create team</button></div><div class="sm mut" id="tmsg"></div></div>` : ""}
     ${d.items.length ? d.items.map((t) => `<div class="card"><div class="row"><h3 style="flex:1">${esc(t.name)}</h3>
       ${canManage ? `<button class="btn sm2 danger" data-dt="${t.id}">Delete</button>` : ""}</div>
       <div class="sm mut">${esc(t.description || "No description")}</div>
-      <div class="chips" style="margin:8px 0">${t.members.length ? t.members.map((x) => `<span class="chip">${esc(x.name || x.email)} <a href="#" data-tm="${t.id}:${x.user_id}" title="Remove">×</a></span>`).join("") : '<span class="sm mut">No members yet.</span>'}</div>
+      ${canManage ? `<details><summary>Edit team</summary><form data-team-edit="${t.id}">
+        <label>Name <input class="f" name="name" value="${esc(t.name)}" maxlength="80" required></label>
+        <label>Description <input class="f" name="description" value="${esc(t.description || "")}" maxlength="300"></label>
+        <button class="btn sm2">Save team</button><p role="status"></p></form></details>` : ""}
+      <div class="chips" style="margin:8px 0">${t.members.length ? t.members.map((x) => `<span class="chip">${esc(x.name || x.email)}
+        ${canManage ? `<button type="button" class="btn sm2" data-tm="${t.id}:${x.user_id}" aria-label="Remove ${esc(x.name || x.email)}">×</button>` : ""}</span>`).join("") : '<span class="sm mut">No members yet.</span>'}</div>
       ${canManage ? `<div class="row"><select class="f" data-add="${t.id}" style="max-width:260px"><option value="">Add a member…</option>
         ${m.members.filter((x) => !t.members.some((y) => y.user_id === x.user_id)).map((x) => `<option value="${x.user_id}">${esc(x.name || x.email)}</option>`).join("")}</select></div>` : ""}</div>`).join("") :
       `<div class="empty3"><b>No teams yet</b>Create Infrastructure, Backend, Frontend or DevOps groups.</div>`}</div>`;
   const add = $("#tadd");
+  $$("[data-team-edit]").forEach((form) => (form.onsubmit = async (event) => {
+    event.preventDefault();
+    const body = Object.fromEntries(new FormData(form));
+    try { await api(`/orgs/${orgId()}/teams/${form.dataset.teamEdit}`, {method:"PATCH", body}); route(); }
+    catch (e) { form.querySelector("[role=status]").textContent = errText(e); }
+  }));
   if (add) add.onclick = async () => {
     try { await api("/orgs/" + orgId() + "/teams", { method: "POST", body: { name: $("#tn").value, description: $("#td").value } }); toast("Team created"); route(); }
     catch (e) { $("#tmsg").textContent = errText(e); }

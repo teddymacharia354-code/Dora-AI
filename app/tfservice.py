@@ -8,6 +8,8 @@ NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{1,58}[a-z0-9]$")
 
 
 def propose(db, user, account, ws_name, files, mode="apply", title="", summary="", risks=None, conv_id=None):
+    if settings.infra_execution_paused:
+        raise ValueError("Infrastructure planning and execution are paused on this deployment")
     if mode not in ("apply", "destroy"):
         raise ValueError("mode must be 'apply' or 'destroy'")
     if not NAME_RE.match(ws_name or ""):
@@ -98,6 +100,8 @@ def propose_bound(db, user, conv, binding: dict, ws_name, files, assets_in=None,
                   risks=None, est_cost=None, cost_assumptions="", required_permissions=None, origin=None):
     """Create an IaC plan bound to exactly one user + org + provider + account + region (hash v2).
     `binding` comes from bindings.resolve/switch, NEVER from the model's arguments."""
+    if settings.infra_execution_paused:
+        raise ValueError("Infrastructure planning and execution are paused on this deployment")
     acct, region = binding["account"], binding["region"]
     if acct is None:
         raise ValueError("No cloud account is selected for this chat. Connect one in Cloud Accounts (website) or tell me which to use.")
@@ -150,6 +154,7 @@ def propose_bound(db, user, conv, binding: dict, ws_name, files, assets_in=None,
         actions=[], risks=list(risks or []), est_monthly_cost=est_cost, cost_assumptions=cost_assumptions or "",
         needs_confirm=(mode == "destroy"), plan_hash="pending", status="planning", provider=acct.provider,
         region=region, hash_v=2, tf={"mode": mode, "required_permissions": req, "least_privilege": lp,
+                                     **({"organization_workspace_id": conv.workspace_id} if getattr(conv, "workspace_id", None) else {}),
                                      **({"origin": origin} if origin else {})})
     db.add(plan)
     db.flush()

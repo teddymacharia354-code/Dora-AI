@@ -6,7 +6,7 @@ import json
 from . import authcore, aws, azure_cloud, bindings, gcp_cloud, models
 from .db import get_db
 from . import approvals, connections, contexts, tfservice
-from .security import (create_token, current_user, encrypt_json, hash_password,
+from .security import (can_access_diagnostics, create_token, current_user, encrypt_json, hash_password,
                        require_admin, verify_password)
 
 router = APIRouter(prefix="/api")
@@ -20,6 +20,8 @@ class RegisterIn(BaseModel):
     password: str = ""
     password_confirm: str | None = None  # required; compared with password, then discarded (never stored/logged)
     org_name: str = ""
+    name: str = Field(default="", max_length=120)
+    accept_terms: bool = False
 
 
 class LoginIn(BaseModel):
@@ -43,13 +45,17 @@ def register(b: RegisterIn, request: Request, db: Session = Depends(get_db)):
     db.add(org)
     db.flush()
     u = models.User(email=email, password_hash=hash_password(password), org_id=org.id, role="admin",
-                    email_verified=False, account_type="personal", personal_org_id=org.id,
+                    email_verified=False, name=b.name.strip() or None, account_type="personal", personal_org_id=org.id,
                     onboarding_step="verify")
     db.add(u)
     db.flush()
     org.owner_user_id = u.id
     db.add(models.Membership(user_id=u.id, org_id=org.id, role="owner"))
     models.audit(db, org.id, u.id, "org.created")
+    if b.accept_terms:
+        from . import terms
+
+        terms.record(db, u, org_id=org.id, context_type="personal", event="signup", request=request)
     db.commit()
     from .org_api import issue_verification
     verification = issue_verification(db, u, request)
@@ -90,7 +96,14 @@ def me(u: models.User = Depends(current_user), db: Session = Depends(get_db)):
             "default_account_id": u.default_account_id, "default_region": u.default_region,
             "org_id": u.org_id, "is_personal": bool(org.is_personal), "account_type": u.account_type,
             "email_verified": bool(u.email_verified), "onboarding_step": u.onboarding_step,
-            "deletion_requested": bool(u.deletion_requested_at)}
+            "deletion_requested": bool(u.deletion_requested_at), "internal_diagnostics": can_access_diagnostics(u)}
+
+
+@router.get("/internal/diagnostics", include_in_schema=False)
+def diagnostics_access(user: models.User = Depends(current_user)):
+    if not can_access_diagnostics(user):
+        raise HTTPException(403, "Diagnostics are restricted to Dora operators")
+    return {"allowed": True}
 
 
 # ---------- team ----------
@@ -251,7 +264,7 @@ def _plan(p):
 
 def _get_plan(db, u, pid) -> models.Plan:
     p = db.get(models.Plan, pid)
-    if not p or p.org_id != u.org_id:
+    if not contexts.can_see_plan(db, u, p):
         raise HTTPException(404, "plan not found")
     return p
 
@@ -259,7 +272,7 @@ def _get_plan(db, u, pid) -> models.Plan:
 @router.get("/plans")
 def plans(u: models.User = Depends(current_user), db: Session = Depends(get_db)):
     rows = db.query(models.Plan).filter_by(org_id=u.org_id).order_by(models.Plan.id.desc()).limit(100).all()
-    return [_plan(p) for p in rows]
+    return [_plan(p) for p in rows if contexts.can_see_plan(db, u, p)]
 
 
 @router.get("/plans/{pid}")
@@ -317,8 +330,7 @@ def _job(j):
 @router.get("/plans/{pid}/job")
 def plan_job(pid: int, u: models.User = Depends(current_user), db: Session = Depends(get_db)):
     p = _get_plan(db, u, pid)
-    e = contexts.effective(db, u, p.org_id, p.workspace_id)
-    if "view_audit" not in e["permissions"] and p.created_by != u.id:
+    if not contexts.can_see_plan_logs(db, u, p):
         raise HTTPException(403, {"code": "forbidden",
                                   "message": "Execution logs contain technical detail that your role cannot read."})
     j = db.query(models.Job).filter_by(plan_id=pid).order_by(models.Job.id.desc()).first()
@@ -330,7 +342,7 @@ def plan_job(pid: int, u: models.User = Depends(current_user), db: Session = Dep
 @router.post("/plans/{pid}/cancel")
 def cancel(pid: int, u: models.User = Depends(current_user), db: Session = Depends(get_db)):
     p = _get_plan(db, u, pid)
-    contexts.require(db, u, "approve", org=p.org_id, workspace_id=p.workspace_id)
+    contexts.require(db, u, "approve", org=p.org_id, workspace_id=contexts.plan_workspace_id(db, p))
     j = db.query(models.Job).filter_by(plan_id=pid).order_by(models.Job.id.desc()).first()
     if not j or j.status not in ("queued", "running"):
         raise HTTPException(409, "no running job")
@@ -384,5 +396,7 @@ def tf_propose(b: TfProposeIn, u: models.User = Depends(current_user), db: Sessi
 @router.get("/tf/workspaces")
 def tf_workspaces(u: models.User = Depends(current_user), db: Session = Depends(get_db)):
     rows = db.query(models.TfWorkspace).filter_by(org_id=u.org_id).all()
+    accounts = {account.id for account in bindings.usable_accounts(db, u)}
     return [{"id": w.id, "name": w.name, "account_id": w.account_id, "files": w.files,
-             "has_state": bool(w.state_enc), "state_serial": w.state_serial} for w in rows]
+             "has_state": bool(w.state_enc), "state_serial": w.state_serial} for w in rows
+            if w.account_id in accounts and all(contexts.can_see_plan(db, u, p) for p in contexts.state_plans(db, w).yield_per(50))]

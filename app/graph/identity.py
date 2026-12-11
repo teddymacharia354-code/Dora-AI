@@ -21,3 +21,7 @@ def resource_key(provider: str, account: str, location: str, kind: str, native_i
 def native_account_key(provider: str, account: str) -> str:
     normalized = account.lower() if provider == "azure" else account
     return hashlib.sha256(json.dumps([provider, normalized]).encode()).hexdigest()
+
+
+def discovery_scope_key(account_id: int, workspace_id: int | None) -> str:
+    return hashlib.sha256(f"{account_id}:{workspace_id or 0}".encode()).hexdigest()
