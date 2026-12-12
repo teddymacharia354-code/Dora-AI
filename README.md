@@ -17,6 +17,24 @@ A user can describe an infrastructure goal in ordinary language—for example, *
 
 Dora is designed for both people who are new to cloud engineering and experienced infrastructure teams. Its broader product direction is multicloud, with AWS, Azure, and Google Cloud integrations. AWS is currently the most mature and extensively validated provider path; Azure and Google Cloud integrations have not received the same level of real-cloud validation.
 
+## Quick Test for Judges
+
+Live Dora application: https://dora-ai-6ccc9.web.app
+
+1. Open Dora and sign in using an account i control
+2. Email -test@test.com
+3. password - Test1234!!
+ or create your own account,verify email .
+5. Once inside the dashboard, look above Dora for the cloud connection status. It may show Not connected.
+6. Select the connection option and follow the prompts to connect an AWS account.or press test and apply.
+7. Use an isolated AWS sandbox account with limited IAM permissions for testing.
+8. Run the connection test and apply the connection.
+9. Explore Dora's cloud discovery, infrastructure intelligence, dependency relationships, impact analysis, AI assistance, and other available functionality.
+10. About the “Reconnecting” message: Don't worry—this is part of Dora's connectivity detection. It checks whether you're offline and, when necessary, routes you into offline mode, where Gemini Nano handles AI interactions locally.
+
+Note: Gemini Nano offline mode requires Chrome 139 or later.
+
+
 Core product capabilities include:
 
 - Natural-language interaction for cloud infrastructure tasks.
