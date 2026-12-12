@@ -5,10 +5,11 @@ import os
 import re
 import secrets
 from datetime import datetime, timedelta, timezone
+from math import ceil
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
-from sqlalchemy import inspect, select
+from sqlalchemy import inspect, or_, select, update
 from sqlalchemy.orm import Session
 
 from . import (authcore, catalogs, channels, contexts, mailer, models, secretscan, storage, terms)
@@ -20,6 +21,9 @@ from .recovery_api import revoke_links
 router = APIRouter(prefix="/api")
 INVITE_TTL_DAYS = 7
 VERIFY_TTL_HOURS = 48
+VERIFY_COOLDOWN_SECONDS = 60
+VERIFY_IP_LIMIT = authcore.RateLimiter(12, 60)
+VERIFY_RESEND_IP_LIMIT = authcore.RateLimiter(6, 60)
 
 
 def _h(token: str) -> str:
@@ -40,49 +44,103 @@ def _email_link(path: str, token: str) -> str:
 
 # ---------------------------------------------------------------- verification
 
-def issue_verification(db: Session, user: models.User, request: Request | None = None) -> dict:
+def _revoke_verifications(db: Session, user_id: int):
+    db.execute(update(models.EmailToken).where(models.EmailToken.user_id == user_id,
+               models.EmailToken.kind == "verify", models.EmailToken.used.is_(False)).values(used=True))
+
+
+def issue_verification(db: Session, user: models.User) -> dict:
+    """Issue under a lock on the existing user row, or in the new user's registration transaction."""
+    email = user.email
+    now = models.now()
+    _revoke_verifications(db, user.id)
     token = secrets.token_urlsafe(32)
     db.add(models.EmailToken(user_id=user.id, kind="verify", token_hash=_h(token),
-                             expires=models.now() + timedelta(hours=VERIFY_TTL_HOURS)))
-    user.verify_sent_at = models.now()
+                             issued_email=email, expires=now + timedelta(hours=VERIFY_TTL_HOURS)))
+    user.verify_sent_at = now
     db.commit()
     link = _email_link("/verify", token)
-    result = mailer.send_verification(user.email, link)
+    result = mailer.send_verification(email, link)
+    if result["sent"]:
+        message = "Verification email sent. Check your inbox."
+    elif result["configured"]:
+        message = "We couldn't send the verification email. Try resending it in a minute."
+    else:
+        message = "Verification email is unavailable because email delivery isn't configured."
     out = {"sent": result["sent"], "configured": result["configured"], "error": result["error"],
-           "expires_hours": VERIFY_TTL_HOURS}
-    if settings.dev_email_links and not result["sent"]:
+           "expires_hours": VERIFY_TTL_HOURS, "message": message}
+    if settings.dev_email_links and not settings.production and not result["sent"]:
         out["dev_link"] = link  # development only; never enabled on a public deployment
     return out
 
 
 class VerifyIn(BaseModel):
-    token: str = Field(min_length=10, max_length=200)
+    token: str = Field(pattern=r"^[A-Za-z0-9_-]{43}$")
 
 
-@router.post("/auth/verify")
+def _verification_rate_limit(request: Request, limiter: authcore.RateLimiter):
+    if not limiter.hit(authcore.client_ip(request)):
+        raise HTTPException(429, {"code": "rate_limited", "message": "Too many attempts. Try again in a minute."},
+                            headers={"Retry-After": "60"})
+
+
+def _invalid_verification():
+    return HTTPException(400, {"code": "verification_invalid",
+                              "message": "This verification link is invalid or has expired. Request a new one."})
+
+
+def _limit_verify(request: Request):
+    _verification_rate_limit(request, VERIFY_IP_LIMIT)
+
+
+def _limit_resend(request: Request):
+    _verification_rate_limit(request, VERIFY_RESEND_IP_LIMIT)
+
+
+@router.post("/auth/verify", dependencies=[Depends(_limit_verify)])
 def verify_email(b: VerifyIn, db: Session = Depends(get_db)):
-    row = db.query(models.EmailToken).filter_by(token_hash=_h(b.token), kind="verify", used=False).first()
-    if not row or models.as_utc(row.expires) < models.now():
-        raise HTTPException(400, {"code": "verification_invalid",
-                                  "message": "This verification link is invalid or has expired. Request a new one."})
-    user = db.get(models.User, row.user_id)
-    if not user:
-        raise HTTPException(404, {"code": "account_not_found", "message": "This account no longer exists."})
+    digest = _h(b.token)
+    tokens = models.EmailToken
+    user_id = db.scalar(select(tokens.user_id).where(tokens.token_hash == digest, tokens.kind == "verify",
+                                                     tokens.used.is_(False), tokens.expires > models.now()))
+    if user_id is None:
+        raise _invalid_verification()
+    # Issuing, changing the address and redeeming all lock the user before touching token rows.
+    user = db.scalar(select(models.User).where(models.User.id == user_id).with_for_update())
+    if user is None or user.deletion_requested_at is not None:
+        raise _invalid_verification()
+    claimed = db.execute(update(tokens).where(tokens.user_id == user.id, tokens.kind == "verify",
+                         tokens.token_hash == digest, tokens.issued_email == user.email,
+                         tokens.used.is_(False), tokens.expires > models.now()).values(used=True))
+    if claimed.rowcount != 1:
+        raise _invalid_verification()
+    _revoke_verifications(db, user.id)
     user.email_verified = True
-    row.used = True
     user.onboarding_step = "choose_context" if user.onboarding_step in ("verify", "signup") else user.onboarding_step
     models.audit(db, user.org_id, user.id, "account.email_verified")
     db.commit()
-    return {"verified": True, "email": user.email, "token": create_token(user.id, user.org_id)}
+    return {"verified": True}
 
 
-@router.post("/auth/resend-verification")
-def resend_verification(request: Request, u: models.User = Depends(current_user), db: Session = Depends(get_db)):
+@router.post("/auth/resend-verification", dependencies=[Depends(_limit_resend)])
+def resend_verification(u: models.User = Depends(current_user), db: Session = Depends(get_db)):
+    now = models.now()
+    cutoff = now - timedelta(seconds=VERIFY_COOLDOWN_SECONDS)
+    # Claim the cooldown before issuing. The database rechecks the condition if another request holds the row.
+    claim = db.execute(update(models.User).where(
+        models.User.id == u.id, models.User.email_verified.is_(False), models.User.deletion_requested_at.is_(None),
+        or_(models.User.verify_sent_at.is_(None), models.User.verify_sent_at <= cutoff),
+    ).values(verify_sent_at=now).execution_options(synchronize_session=False))
+    db.refresh(u, attribute_names=["email", "email_verified", "verify_sent_at", "deletion_requested_at"])
+    if claim.rowcount == 1:
+        return issue_verification(db, u)
+    if u.deletion_requested_at is not None:
+        raise HTTPException(403, {"code": "verification_unavailable", "message": "Email verification is unavailable."})
     if u.email_verified:
-        return {"already_verified": True}
-    if u.verify_sent_at and (models.now() - models.as_utc(u.verify_sent_at)).total_seconds() < 60:
-        raise HTTPException(429, {"code": "rate_limited", "message": "Wait a minute before requesting another email."})
-    return issue_verification(db, u, request)
+        return {"already_verified": True, "message": "Your email is already verified."}
+    remaining = VERIFY_COOLDOWN_SECONDS - (models.now() - models.as_utc(u.verify_sent_at)).total_seconds()
+    raise HTTPException(429, {"code": "rate_limited", "message": "Wait a minute before requesting another email."},
+                        headers={"Retry-After": str(max(1, ceil(remaining)))})
 
 
 # ---------------------------------------------------------------- contexts and onboarding
@@ -241,7 +299,7 @@ class EmailIn(BaseModel):
 
 
 @router.put("/me/email")
-def change_email(b: EmailIn, request: Request, u: models.User = Depends(current_user),
+def change_email(b: EmailIn, u: models.User = Depends(current_user),
                  db: Session = Depends(get_db)):
     db.execute(select(models.User.id).where(models.User.id == u.id).with_for_update())
     db.refresh(u, attribute_names=["password_hash", "auth_provider"])
@@ -253,8 +311,7 @@ def change_email(b: EmailIn, request: Request, u: models.User = Depends(current_
     revoke_links(db, u.id)
     u.email, u.email_verified = email, False
     models.audit(db, u.org_id, u.id, "account.email_changed")
-    db.commit()
-    return {"email": u.email, "verification": issue_verification(db, u, request)}
+    return {"email": email, "verification": issue_verification(db, u)}
 
 
 @router.get("/me/sessions")

@@ -7,7 +7,7 @@ from . import authcore, aws, azure_cloud, bindings, gcp_cloud, models
 from .db import get_db
 from . import approvals, connections, contexts, tfservice
 from .security import (can_access_diagnostics, create_token, current_user, encrypt_json, hash_password,
-                       require_admin, verify_password)
+                       require_admin, require_verified, verify_password)
 
 router = APIRouter(prefix="/api")
 
@@ -56,13 +56,11 @@ def register(b: RegisterIn, request: Request, db: Session = Depends(get_db)):
         from . import terms
 
         terms.record(db, u, org_id=org.id, context_type="personal", event="signup", request=request)
-    db.commit()
     from .org_api import issue_verification
-    verification = issue_verification(db, u, request)
+    verification = issue_verification(db, u)
     return {"token": create_token(u.id, org.id), "created": True, "verification": verification,
             "email_verified": False, "onboarding_step": u.onboarding_step,
-            "message": "Check your email for a verification link. You can chat with Dora now; connecting a cloud "
-                       "account needs a verified email."}
+            "message": verification["message"]}
 
 
 # A real bcrypt hash of a random value: checking against it when the email is unknown keeps the response time the
@@ -181,7 +179,7 @@ def share_account(aid: int, b: ShareIn, u: models.User = Depends(current_user), 
 
 
 @router.post("/accounts")
-def connect(b: AccountIn, u: models.User = Depends(current_user), db: Session = Depends(get_db)):
+def connect(b: AccountIn, u: models.User = Depends(require_verified), db: Session = Depends(get_db)):
     if b.provider not in ("aws", "azure", "gcp"):
         raise HTTPException(422, "provider must be aws, azure or gcp")
     contexts.require(db, u, "connect_cloud", org=u.org_id)

@@ -145,7 +145,7 @@ def approve(db, user, pid: int, plan_hash: str, confirm: str = "", via: str = "w
 
 def reject(db, user, pid: int, via: str = "web"):
     p = _plan(db, user, pid)
-    ok, why = contexts.can_approve(db, user, p)
+    ok, why = contexts.can_review_plan(db, user, p)
     if not ok:
         raise ApprovalError(403, why)
     if p.status != "proposed":

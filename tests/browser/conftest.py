@@ -63,6 +63,8 @@ def server():
            "JWT_SECRET": "b" * 48,
            "FERNET_KEY": "MDEyMzQ1Njc4OTAxMjM0NTY3ODkwMTIzNDU2Nzg5MDE=",
            "S3_BUCKET": "", "S3_ENDPOINT_URL": "",
+           "SMTP_HOST": "", "SMTP_PORT": "587", "SMTP_USER": "", "SMTP_PASSWORD": "",
+           "SMTP_FROM": "", "SMTP_TLS": "starttls", "DORA_DEV_EMAIL_LINKS": "false",
            "DORA_GRAPH_ROOT": "",
            "APPCHECK_ENFORCEMENT": "unenforced",
            "APPCHECK_RECAPTCHA_ENTERPRISE_KEY": "", "APPCHECK_RECAPTCHA_V3_KEY": "",

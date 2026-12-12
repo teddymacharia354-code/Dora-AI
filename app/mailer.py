@@ -15,21 +15,26 @@ log = logging.getLogger("dora.mailer")
 
 
 def configured() -> bool:
-    return bool(settings.smtp_host)
+    if not settings.smtp_host.strip() or not settings.smtp_from.strip():
+        return False
+    has_user, has_password = bool(settings.smtp_user.strip()), bool(settings.smtp_password)
+    if settings.smtp_host.strip().lower() == "smtp.gmail.com":
+        return has_user and has_password
+    return has_user == has_password
 
 
 def send(to: str, subject: str, text: str, html_body: str | None = None) -> dict:
     if not configured():
         log.warning("email not sent (SMTP not configured): %s", subject)
         return {"sent": False, "configured": False, "error": "email_not_configured"}
-    msg = EmailMessage()
-    msg["From"] = settings.smtp_from
-    msg["To"] = to
-    msg["Subject"] = subject
-    msg.set_content(text)
-    if html_body:
-        msg.add_alternative(html_body, subtype="html")
     try:
+        msg = EmailMessage()
+        msg["From"] = settings.smtp_from
+        msg["To"] = to
+        msg["Subject"] = subject
+        msg.set_content(text)
+        if html_body:
+            msg.add_alternative(html_body, subtype="html")
         tls = ssl.create_default_context()
         if settings.smtp_tls == "ssl":
             server = smtplib.SMTP_SSL(settings.smtp_host, settings.smtp_port, timeout=20, context=tls)

@@ -33,7 +33,7 @@ AWS discovery was exercised against a real account in an isolated environment. O
 
 ## Deployment and operations
 
-Set `DORA_GRAPH_ROOT` to a private directory owned by the service user. Dora uses `relate-db==1.4.0` in embedded directory mode and stores one graph in each `$DORA_GRAPH_ROOT/<organization_id>/` directory. The EC2 host mounts `/var/lib/dora-relate/graphs` at `/var/lib/dora/graphs` in the API and worker. The API mounts it read-only and the worker owns writes. A fresh full-product installation runs `alembic upgrade head` (revision `0016` for this checkout). For the deployed profile see [EC2 operations](../infra/relate-ec2/README.md).
+Set `DORA_GRAPH_ROOT` to a private directory owned by the service user. Dora uses `relate-db==1.4.0` in embedded directory mode and stores one graph in each `$DORA_GRAPH_ROOT/<organization_id>/` directory. The EC2 host mounts `/var/lib/dora-relate/graphs` at `/var/lib/dora/graphs` in the API and worker. The API mounts it read-only and the worker owns writes. A fresh full-product installation runs `alembic upgrade head`. For the deployed profile see [EC2 operations](../infra/relate-ec2/README.md).
 
 Relate is an embedded engine with a bounded working set. Each API traversal opens a new read-only snapshot. Observations older than 24 hours are marked stale. The projection worker uses an organization lock and the engine's writer lock. Traversal bounds include same-scope endpoints, depth, result count, and a cooperative time budget between queries. Native interruption and production-scale throughput have not been verified.
 

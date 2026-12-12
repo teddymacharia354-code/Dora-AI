@@ -1,5 +1,9 @@
 """Sign-in screen in a real browser: messages, password visibility, confirmation, session expiry, OAuth errors."""
 import json
+from hashlib import sha256
+from pathlib import Path
+import secrets
+import sqlite3
 import time
 import urllib.request
 
@@ -46,6 +50,61 @@ def _err(pg):
 
 def _email():
     return f"b{int(time.time() * 1000)}@example.test"
+
+
+def test_signed_out_verification_and_link_reuse(anon, server, user):
+    token = secrets.token_urlsafe(32)
+    with sqlite3.connect(Path(server["tmp"]) / "dora.db") as db:
+        db.execute(
+            "UPDATE email_tokens SET token_hash=? WHERE kind='verify' AND "
+            "user_id=(SELECT id FROM users WHERE email=?)",
+            (sha256(token.encode()).hexdigest(), user["email"]),
+        )
+    pg = anon(f"/#/verify={token}")
+    pg.wait_for_selector("#verify-email", state="visible")
+    assert not pg.evaluate("Boolean(location.hash || localStorage.getItem('t'))")
+    assert not pg.locator("#emailbox").is_visible()
+    with pg.expect_request(lambda request: request.url.endswith("/api/auth/verify")) as call:
+        pg.click("#verify-email")
+    assert "authorization" not in call.value.headers
+    pg.get_by_text("Email verified. You can continue to Dora.").wait_for()
+    assert not pg.evaluate("Boolean(localStorage.getItem('t'))")
+    pg.get_by_role("link", name="Continue to Dora").click()
+    pg.wait_for_url("**/#sign-in")
+    pg.get_by_role("button", name="Continue with Email").wait_for()
+    pg.goto(f"{server['base']}/#/verify={token}")
+    pg.reload()
+    pg.click("#verify-email")
+    pg.get_by_text("This verification link is invalid or expired.").wait_for()
+
+
+def test_signup_delivery_failure_and_resend_feedback(anon, server):
+    pg = anon()
+    failed = {
+        "sent": False, "configured": True, "error": "email_delivery_failed",
+        "message": "We couldn't send the verification email. Try resending it in a minute.",
+    }
+
+    def simulate_delivery_failure(route):
+        response = route.fetch()
+        payload = response.json()
+        payload["verification"].update(failed)
+        route.fulfill(response=response, json=payload)
+
+    pg.route("**/api/auth/register", simulate_delivery_failure)
+    _open_email(pg, register=True)
+    pg.fill("#em", _email())
+    pg.fill("#pw", PW)
+    pg.fill("#pw2", PW)
+    pg.click("#dologin")
+    pg.get_by_text(failed["message"], exact=True).wait_for()
+    pg.goto(f"{server['base']}/static/console.html#/start")
+    pg.get_by_role("button", name="Resend verification email").wait_for()
+    pg.click("#resend")
+    pg.get_by_text("Wait a minute before requesting another email.", exact=True).wait_for()
+    pg.route("**/api/auth/resend-verification", lambda route: route.fulfill(status=200, json=failed))
+    pg.click("#resend")
+    pg.get_by_text(failed["message"], exact=True).wait_for()
 
 
 def test_password_toggle_shows_and_hides_without_submitting(anon):

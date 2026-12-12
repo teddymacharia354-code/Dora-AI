@@ -1122,7 +1122,7 @@ async function pageStart() {
     try {
       const r = await api("/auth/resend-verification", { method: "POST" });
       $("#resendmsg").innerHTML = r.dev_link ? `Development link: <a href="${esc(r.dev_link)}">verify email</a>` :
-        (r.sent ? "Email sent. Check your inbox." : "Email is not configured on this server, so no message was sent.");
+        esc(r.message);
       if (r.dev_link) STATE.notices.push(r.dev_link);
     } catch (e) { $("#resendmsg").textContent = errText(e); }
     b.disabled = false;
@@ -1248,15 +1248,19 @@ async function pageAccount() {
   };
   const rs = $("#resend");
   if (rs) rs.onclick = async () => {
-    const r = await api("/auth/resend-verification", { method: "POST" });
-    toast(r.dev_link ? "Development verification link created" : (r.sent ? "Email sent" : "Email is not configured on this server"));
+    rs.disabled = true;
+    try {
+      const r = await api("/auth/resend-verification", { method: "POST" });
+      toast(r.dev_link ? "Development verification link created" : r.message);
+    } catch (e) { toast(errText(e)); }
+    finally { rs.disabled = false; }
   };
   $("#ce").onclick = async () => {
     try {
       const body = { email: $("#ne").value };
       const pw = $("#nepw"); if (pw) body.password = pw.value;
       const r = await api("/me/email", { method: "PUT", body });
-      $("#cemsg").textContent = r.verification.dev_link || (r.verification.sent ? "Verification email sent." : "Email is not configured on this server; the change is saved but unverified.");
+      $("#cemsg").textContent = r.verification.dev_link || r.verification.message;
     } catch (e) { $("#cemsg").textContent = errText(e); }
   };
   $("#spw").onclick = async () => {

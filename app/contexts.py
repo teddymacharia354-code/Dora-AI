@@ -300,6 +300,12 @@ def require(db: Session, user, perm: str, *, org: int | None = None, workspace_i
 
 
 def can_approve(db: Session, user, plan) -> tuple[bool, str]:
+    if not user.email_verified:
+        return False, "Verify your email address before approving plans."
+    return can_review_plan(db, user, plan)
+
+
+def can_review_plan(db: Session, user, plan) -> tuple[bool, str]:
     """Approval is separate from proposing. Production adds its own restriction."""
     if not can_see_plan(db, user, plan):
         return False, "This plan's workspace is no longer available."

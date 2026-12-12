@@ -339,6 +339,7 @@ class EmailToken(Base):
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
     kind: Mapped[str] = mapped_column(String(20), default="verify")
     token_hash: Mapped[str] = mapped_column(String(64), index=True)
+    issued_email: Mapped[str | None] = mapped_column(String(255), nullable=True)
     expires: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     used: Mapped[bool] = mapped_column(Boolean, default=False)
     created: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)

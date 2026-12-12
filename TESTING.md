@@ -58,6 +58,15 @@ Browser tests (`DORA_BROWSER_TESTS=1 python -m pytest tests/browser`), `tests/br
 eye toggle (keyboard, ARIA, never submits), every sign-up message, server errors never shown as JSON, sign-up then
 sign-in, wrong password, existing account, expired session notice, OAuth error fragments and the mobile layout.
 
+Email verification tests stub delivery and use isolated SQLite by default. To run the PostgreSQL transaction and
+migration cases, set `DORA_TEST_POSTGRES_DSN` to a disposable PostgreSQL database named `dora_verification_test`.
+The suite creates and removes a test schema inside that database.
+
+```sh
+python -m pytest -q tests/test_email_verification.py
+DORA_BROWSER_TESTS=1 python -m pytest -q tests/browser/test_auth_browser.py
+```
+
 ### S3 snapshot storage (no real bucket, nothing deleted)
 
 Snapshots go to `org/<org_id>/snapshots/user-<user_id>.json` with a single `PutObject` per change. The body is

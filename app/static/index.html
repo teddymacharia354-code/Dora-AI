@@ -286,6 +286,12 @@ body.offline{--nb:32px}
   <button class="sm-btn p" type="submit">Update password</button> <button class="sm-btn" type="button" data-recovery-back>Back to sign in</button>
   <p role="status"></p>
  </form>
+ <section id="email-verification" class="card hide" aria-labelledby="verification-title">
+  <h2 id="verification-title">Verify your email</h2>
+  <p id="verification-status" role="status">Confirm this email address for your Dora account.</p>
+  <button id="verify-email" class="sm-btn p" type="button">Verify email</button>
+  <a id="verification-continue" class="sm-btn" href="/#sign-in">Continue to Dora</a>
+ </section>
  <a class="sl" id="signin">Sign in</a><div class="lock"> Your cloud keys are encrypted.</div>
 </div>
 
@@ -326,7 +332,7 @@ function reqMessage(status,code,det){
  const text=typeof det==="string"?det:det&&typeof det.message==="string"?det.message:"";
  if(text&&status<500&&text.length<300&&!/^\s*[\[{<]|Traceback|Exception|Error:/.test(text))return text;
  return tr(REQ_ERR[status]||"req.server_error")}
-async function api(p,o={}){let r;try{r=await fetch(API+"/api"+p,{...o,headers:{"Content-Type":"application/json",...(T?{Authorization:"Bearer "+T}:{})},body:o.body&&JSON.stringify(o.body)})}
+async function api(p,{anonymous=false,...o}={}){let r;try{r=await fetch(API+"/api"+p,{...o,headers:{"Content-Type":"application/json",...(T&&!anonymous?{Authorization:"Bearer "+T}:{})},body:o.body&&JSON.stringify(o.body)})}
  catch(e){throw Object.assign(new Error(tr(navigator.onLine?"req.network":"error.offline")),{code:navigator.onLine?"network":"offline",network:true})}
  const d=await r.json().catch(()=>({}));
  // Expired or revoked session: forget the token and return to sign-in with a clear explanation.
@@ -411,6 +417,7 @@ function validateAuth(em,pw,pw2){
 // Sign-in happens only when the user presses the Sign in button. Enter, autofill and password managers never submit:
 // Enter in the email field moves to the password field, Enter in the password field does nothing.
 let LOGIN_BUSY=false;
+let signupVerificationMessage="";
 [["em","pw"],["pw","pw2"],["pw2","org"],["org",null]].forEach(([id,next])=>$("#"+id).addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();if(next&&(id==="em"||REG))$("#"+next).focus()}}));
 $("#emailbox").addEventListener("submit",async e=>{e.preventDefault();
  if(e.submitter!==$("#dologin")||!e.isTrusted)return; // only an explicit, real click on Sign in
@@ -422,13 +429,42 @@ $("#emailbox").addEventListener("submit",async e=>{e.preventDefault();
  try{const body=reg?{email:em,password:pw,password_confirm:pw2,org_name:$("#org").value.trim(),name:$("#signup-name").value.trim(),accept_terms:$("#signup-terms").checked}:{email:em,password:pw};
   const d=await api("/auth/"+(reg?"register":"login"),{method:"POST",body});
   T=d.token;localStorage.t=T;$("#pw").value="";$("#pw2").value="";resetPwVisibility();
-  if(reg)sessionStorage.dora_welcome="1";$("#login").classList.add("hide");boot()}
+  if(reg){signupVerificationMessage=d.verification?.message||"";sessionStorage.dora_welcome="1"}
+  $("#login").classList.add("hide");boot()}
  catch(er){lerr(authMessage(er));const f=AUTH_FIELD[er.code];if(f)fieldErr(f);
   // A failed sign-in clears only the password; the email stays so the user can correct it.
   if(!reg&&er.status===401){$("#pw").value="";$("#pw").focus()}}
  finally{LOGIN_BUSY=false;btn.disabled=false;btn.removeAttribute("aria-busy");btn.textContent=label}});
 
 let recoveryToken="";
+function verificationScreen(token){
+ history.replaceState(null,"",location.pathname);
+ $("#login").classList.remove("hide");
+ $("#bemail").classList.add("hide");
+ $("#signin").classList.add("hide");
+ $("#email-verification").classList.remove("hide");
+ const verify=$("#verify-email"),status=$("#verification-status"),next=$("#verification-continue");
+ if(T)next.href="/#/chat";
+ next.onclick=e=>{e.preventDefault();history.replaceState(null,"",next.href);location.reload()};
+ if(!/^[A-Za-z0-9_-]{43}$/.test(token)){
+  verify.classList.add("hide");status.textContent="This verification link is invalid. Sign in to request a new one.";return;
+ }
+ verify.focus();
+ verify.onclick=async()=>{
+  verify.disabled=true;
+  try{
+   await api("/auth/verify",{method:"POST",body:{token},anonymous:true});
+   token="";verify.classList.add("hide");
+   status.textContent="Email verified. You can continue to Dora.";
+   next.focus();
+  }catch(e){
+   if(e.status===400||e.status===422){
+    token="";verify.classList.add("hide");
+    status.textContent="This verification link is invalid or expired. Sign in to request a new one.";
+   }else status.textContent=e.status===429?"Too many attempts. Try again in a minute.":e.message;
+  }finally{verify.disabled=false}
+ };
+}
 function recoveryScreen(mode){
  for(const id of ["emailbox","bemail","bgoogle","bgithub","signin","forgot-password","recovery-request","recovery-reset"]){
   $("#"+id).classList.add("hide");
@@ -511,9 +547,10 @@ async function boot(){
   location.replace("/static/console.html"+(consoleRoute.startsWith("#/")?consoleRoute:""));return}
  await lang;applyI18n();
  showApp();renderNav();
- const linked=await handleEmailLink();
+ const linked=await handleInvitationLink();
  await loadChatWorkspaces();
- if(sessionStorage.dora_welcome){sessionStorage.removeItem("dora_welcome");toast(tr("login.welcome"),5000)}
+ if(sessionStorage.dora_welcome){sessionStorage.removeItem("dora_welcome");
+  toast(signupVerificationMessage||tr("login.welcome"),7000);signupVerificationMessage=""}
  // Background work: none of it blocks the first page. Each part renders its own loading and error state.
  hyb().then(wireStatus).catch(()=>{});
  templates().catch(()=>{});
@@ -527,21 +564,14 @@ async function boot(){
   try{const draft=JSON.parse(graphQuestion);if(CONV?.id===draft.chat&&$("#in")){$("#in").value=draft.text;$("#in").focus()}}catch{}}
  if(pending&&CONV){sessionStorage.removeItem("dora_pending_prompt");$("#in").value=pending;await send()}}
 
-/* Email links: /#/verify=<token> and /#/invite=<token>. The fragment is never sent to a server. */
-async function handleEmailLink(){
- const m=location.hash.match(/^#\/(verify|invite)=([A-Za-z0-9_-]{10,200})/);if(!m)return;
+/* Invitation links require a signed-in account. Verification links use the public confirmation screen. */
+async function handleInvitationLink(){
+ const m=location.hash.match(/^#\/invite=([A-Za-z0-9_-]{10,200})$/);if(!m)return;
  history.replaceState(null,"","#/");
  try{
-  if(m[1]==="verify"){
-   const r=await api("/auth/verify",{method:"POST",body:{token:m[2]}});
-   if(r.token){T=r.token;localStorage.t=T}
-   ME=await api("/me");localStorage.dora_me=JSON.stringify(ME);renderNav();
-   toast("Email verified. You can now connect cloud accounts, approve changes and join organizations.",7000)
-  }else{
-   const p=await api("/invitations/"+m[2]);
-   showInvitation(p,m[2]);
-   return true;
-  }
+  const p=await api("/invitations/"+m[1]);
+  showInvitation(p,m[1]);
+  return true;
  }catch(e){toast(e.message||"That link could not be used.",9000)}
 }
 
@@ -1125,6 +1155,7 @@ const PAGE_FNS={notifications:pNotifications,projects:pProjects,environments:pEn
 // sent to a server and is removed from the address bar (and history) at once. Unknown codes get a generic message.
 const OAUTH_ERRS=["oauth_unavailable","oauth_cancelled","oauth_state","oauth_expired","oauth_unverified","oauth_link_verification_required","oauth_failed"];
 (function(){const h=location.hash,q=new URLSearchParams(h.slice(1));
+ if(h.startsWith("#/verify=")){verificationScreen(h.slice("#/verify=".length));return;}
  const reset=h.match(/^#\/reset=([A-Za-z0-9_-]{32,80})$/);
  if(reset){
   recoveryToken=reset[1];history.replaceState(null,"",location.pathname);
@@ -1134,12 +1165,12 @@ const OAUTH_ERRS=["oauth_unavailable","oauth_cancelled","oauth_state","oauth_exp
  else if(q.has("auth_error")||h.startsWith("#error=")){history.replaceState(null,"",location.pathname);const c=q.get("auth_error");window._e=OAUTH_ERRS.includes(c)?c:"oauth_failed"}
  if(window._e){loginInit().then(()=>i18nReady()).then(()=>lerr(tr("auth."+window._e)))}
  else if(T)boot();
- else if(sessionStorage.dora_auth_notice || h==="#sign-in" || h==="#get-started" || /^#\/(invite|verify)=/.test(h) ||
+ else if(sessionStorage.dora_auth_notice || h==="#sign-in" || h==="#get-started" || h.startsWith("#/invite=") ||
          /^#\/(chat(?:\/\d+)?|(?:projects|resources)\/\d+)$/.test(h) ||
          (h.startsWith("#/") && (Object.hasOwn(PAGE_FNS,h.slice(2)) || Object.hasOwn(ALIAS,h)))){
   loginInit();
   if(h==="#get-started")showEmail(true);
-  else if(/^#\/(invite|verify)=/.test(h))showEmail(false);
+  else if(h.startsWith("#/invite="))showEmail(false);
  }
  else showLanding()})();
 </script></body></html>
