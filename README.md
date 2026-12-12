@@ -35,7 +35,7 @@ Live Dora application: https://dora-ai-6ccc9.web.app
 Note: Gemini Nano offline mode requires Chrome 139 or later.
 
 
-Core product capabilities include:
+## Core product capabilities include:
 
 - Natural-language interaction for cloud infrastructure tasks.
 - Cloud account connection, resource inspection, and infrastructure discovery.
